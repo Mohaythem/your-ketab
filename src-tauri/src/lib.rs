@@ -1,0 +1,110 @@
+mod db;
+mod library;
+mod models;
+
+use std::path::Path;
+
+use tauri::{ipc::Response, Manager, State};
+
+use crate::db::Database;
+use crate::models::{AppInfo, Book, BookInput, BookPatch, Shelf};
+
+#[tauri::command]
+fn get_app_info(db: State<'_, Database>) -> AppInfo {
+    AppInfo {
+        name: "Your Ketab".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        platform: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        db_path: db.path_string(),
+    }
+}
+
+#[tauri::command]
+fn list_shelves(db: State<'_, Database>) -> Result<Vec<Shelf>, String> {
+    db.list_shelves().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_shelf(db: State<'_, Database>, name: String) -> Result<Shelf, String> {
+    db.create_shelf(&name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_shelf(db: State<'_, Database>, id: String) -> Result<(), String> {
+    db.delete_shelf(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_books(db: State<'_, Database>) -> Result<Vec<Book>, String> {
+    db.list_books().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_book(db: State<'_, Database>, input: BookInput) -> Result<Book, String> {
+    db.add_book(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_book(db: State<'_, Database>, id: String, patch: BookPatch) -> Result<Book, String> {
+    db.update_book(&id, patch).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_book(db: State<'_, Database>, id: String) -> Result<(), String> {
+    db.delete_book(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn scan_pdf_folder(folder_path: String) -> Result<Vec<String>, String> {
+    library::scan_pdf_folder(Path::new(&folder_path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn read_file_bytes(file_path: String) -> Result<Response, String> {
+    let bytes = library::read_file_bytes(Path::new(&file_path)).map_err(|e| e.to_string())?;
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
+fn get_setting(db: State<'_, Database>, key: String) -> Result<Option<String>, String> {
+    db.get_setting(&key).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_setting(db: State<'_, Database>, key: String, value: String) -> Result<(), String> {
+    db.set_setting(&key, &value).map_err(|e| e.to_string())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .setup(|app| {
+            let app_data_dir = app
+                .path()
+                .app_data_dir()
+                .expect("failed to resolve app data dir");
+            let db_path = app_data_dir.join("your-ketab.sqlite");
+            let database = Database::open(&db_path).expect("failed to initialize SQLite database");
+            app.manage(database);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_app_info,
+            list_shelves,
+            create_shelf,
+            delete_shelf,
+            list_books,
+            add_book,
+            update_book,
+            delete_book,
+            scan_pdf_folder,
+            read_file_bytes,
+            get_setting,
+            set_setting,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Your Ketab");
+}
