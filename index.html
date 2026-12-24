@@ -78,12 +78,13 @@
 
         <button
           id="btn-shelf-atmosphere"
-          class="btn btn-atmosphere"
+          class="btn btn-atmosphere btn-with-icon"
           type="button"
           aria-haspopup="dialog"
           aria-expanded="false"
         >
-          Atmosphere
+          <span class="ui-icon" data-icon="atmosphere"></span>
+          <span>Atmosphere</span>
         </button>
       </div>
     </header>
@@ -208,8 +209,9 @@
     <!-- Wave 2 Reader HUD -->
     <div id="reader-hud" class="reader-hud hidden" aria-hidden="true">
       <header class="reader-topbar">
-        <button id="reader-back-btn" class="btn" type="button">
-          &larr; Shelf
+        <button id="reader-back-btn" class="btn btn-with-icon" type="button" title="Return to bookshelf (Esc)">
+          <span class="ui-icon" data-icon="shelfBack"></span>
+          <span>Shelf</span>
         </button>
 
         <div class="reader-book-info">
@@ -243,43 +245,47 @@
 
           <button
             id="btn-reader-search"
-            class="btn"
+            class="btn btn-with-icon"
             type="button"
             title="Search in book (Ctrl+F)"
             aria-haspopup="dialog"
             aria-expanded="false"
           >
-            Search
+            <span class="ui-icon" data-icon="search"></span>
+            <span>Search</span>
           </button>
 
           <button
             id="btn-reader-bookmarks"
-            class="btn"
+            class="btn btn-with-icon"
             type="button"
             title="Bookmarks"
             aria-haspopup="dialog"
             aria-expanded="false"
           >
-            Bookmarks
+            <span class="ui-icon" data-icon="bookmark"></span>
+            <span>Bookmarks</span>
           </button>
 
           <button
             id="btn-reader-export"
-            class="btn"
+            class="btn btn-with-icon"
             type="button"
             title="Export annotated PDF"
           >
-            Export PDF
+            <span class="ui-icon" data-icon="export"></span>
+            <span>Export PDF</span>
           </button>
 
           <button
             id="btn-reader-atmosphere"
-            class="btn btn-atmosphere"
+            class="btn btn-atmosphere btn-with-icon"
             type="button"
             aria-haspopup="dialog"
             aria-expanded="false"
           >
-            Atmosphere
+            <span class="ui-icon" data-icon="atmosphere"></span>
+            <span>Atmosphere</span>
           </button>
 
           <div class="reader-zoom-controls" aria-label="Zoom controls">
@@ -290,7 +296,7 @@
             title="Zoom out (-)"
             aria-label="Zoom out"
           >
-            &minus;
+            <span class="ui-icon" data-icon="zoomOut"></span>
           </button>
           <button
             id="reader-zoom-reset"
@@ -307,7 +313,7 @@
             title="Zoom in (+)"
             aria-label="Zoom in"
           >
-            +
+            <span class="ui-icon" data-icon="zoomIn"></span>
           </button>
         </div>
         </div>
@@ -317,39 +323,44 @@
         <!-- Wave 4 Ink & Tools Tray -->
         <div class="reader-tools-tray" role="toolbar" aria-label="Annotation and reading tools">
           <button class="btn tool-btn" type="button" data-ink-tool="pen" aria-pressed="false" title="Pen">
-            <span class="tool-dot tool-dot-pen" aria-hidden="true"></span>
+            <span class="ui-icon" data-icon="pen"></span>
             <span>Pen</span>
           </button>
           <button class="btn tool-btn" type="button" data-ink-tool="pencil" aria-pressed="false" title="Pencil">
-            <span class="tool-dot tool-dot-pencil" aria-hidden="true"></span>
+            <span class="ui-icon" data-icon="pencil"></span>
             <span>Pencil</span>
           </button>
           <button class="btn tool-btn" type="button" data-ink-tool="yellow" aria-pressed="false" title="Yellow Highlighter">
             <span class="tool-dot tool-dot-yellow" aria-hidden="true"></span>
+            <span class="ui-icon" data-icon="highlighter"></span>
             <span>Yellow</span>
           </button>
           <button class="btn tool-btn" type="button" data-ink-tool="pink" aria-pressed="false" title="Pink Highlighter">
             <span class="tool-dot tool-dot-pink" aria-hidden="true"></span>
+            <span class="ui-icon" data-icon="highlighter"></span>
             <span>Pink</span>
           </button>
           <button class="btn tool-btn" type="button" data-ink-tool="eraser" aria-pressed="false" title="Eraser">
-            <span class="tool-dot tool-dot-eraser" aria-hidden="true"></span>
+            <span class="ui-icon" data-icon="eraser"></span>
             <span>Eraser</span>
           </button>
 
           <span class="tray-divider" aria-hidden="true"></span>
 
           <button id="reader-undo-btn" class="btn tool-btn" type="button" disabled title="Undo (Ctrl+Z)">
-            Undo
+            <span class="ui-icon" data-icon="undo"></span>
+            <span>Undo</span>
           </button>
           <button id="reader-redo-btn" class="btn tool-btn" type="button" disabled title="Redo (Ctrl+Shift+Z)">
-            Redo
+            <span class="ui-icon" data-icon="redo"></span>
+            <span>Redo</span>
           </button>
 
           <span class="tray-divider" aria-hidden="true"></span>
 
           <button id="reader-loupe-btn" class="btn tool-btn" type="button" aria-pressed="false" title="Reading Loupe">
-            Loupe
+            <span class="ui-icon" data-icon="loupe"></span>
+            <span>Loupe</span>
           </button>
         </div>
 

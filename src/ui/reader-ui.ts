@@ -81,6 +81,7 @@ export class ReaderUI {
   private searchOpen = false;
   private bookmarksOpen = false;
   private bookmarks: Bookmark[] = [];
+  private idleTimer: number | null = null;
 
   constructor(handlers: ReaderUIHandlers) {
     this.handlers = handlers;
@@ -202,6 +203,10 @@ export class ReaderUI {
     this.pageInput.addEventListener('change', () => {
       this.submitPageInput();
     });
+
+    window.addEventListener('pointermove', () => this.bumpHudActivity());
+    window.addEventListener('pointerdown', () => this.bumpHudActivity());
+    window.addEventListener('keydown', () => this.bumpHudActivity());
 
     window.addEventListener('pointerdown', (e) => {
       const target = e.target as Node | null;
@@ -377,6 +382,30 @@ export class ReaderUI {
     if (after) container.appendChild(document.createTextNode(after));
   }
 
+  private bumpHudActivity(): void {
+    if (!this.visible) return;
+    this.root.classList.remove('hud-dimmed');
+    this.scheduleHudDim();
+  }
+
+  private scheduleHudDim(): void {
+    if (this.idleTimer !== null) {
+      window.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    if (!this.visible) return;
+    this.idleTimer = window.setTimeout(() => {
+      if (!this.visible) return;
+      const atmosphereOpen = !document
+        .getElementById('atmosphere-popover')
+        ?.classList.contains('hidden');
+      if (this.searchOpen || this.bookmarksOpen || atmosphereOpen || this.activeInkTool !== 'none') {
+        return;
+      }
+      this.root.classList.add('hud-dimmed');
+    }, 4000);
+  }
+
   private setSearchOpen(open: boolean): void {
     this.searchOpen = open;
     if (open) {
@@ -386,6 +415,7 @@ export class ReaderUI {
     this.searchPopover.setAttribute('aria-hidden', open ? 'false' : 'true');
     this.searchTrigger.classList.toggle('active', open);
     this.searchTrigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+    this.bumpHudActivity();
     if (open) {
       requestAnimationFrame(() => {
         this.searchInput.focus();
@@ -403,6 +433,7 @@ export class ReaderUI {
     this.bookmarksPopover.setAttribute('aria-hidden', open ? 'false' : 'true');
     this.bookmarksTrigger.classList.toggle('active', open);
     this.bookmarksTrigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+    this.bumpHudActivity();
   }
 
   closePopovers(): void {
@@ -441,6 +472,7 @@ export class ReaderUI {
     this.authorEl.textContent = book.author || '';
     this.authorEl.classList.toggle('hidden', !book.author);
     this.rtlBadge.classList.toggle('hidden', !this.isRtl);
+    this.scrubber.dir = this.isRtl ? 'rtl' : 'ltr';
 
     const isTypeset = Boolean(options?.isTypeset);
     this.typesetSelect.classList.toggle('hidden', !isTypeset);
@@ -461,12 +493,19 @@ export class ReaderUI {
     this.closePopovers();
 
     this.root.classList.remove('hidden');
+    this.root.classList.remove('hud-dimmed');
     this.root.setAttribute('aria-hidden', 'false');
+    this.scheduleHudDim();
   }
 
   hide(): void {
     this.visible = false;
+    if (this.idleTimer !== null) {
+      window.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
     this.closePopovers();
+    this.root.classList.remove('hud-dimmed');
     this.root.classList.add('hidden');
     this.root.setAttribute('aria-hidden', 'true');
   }
@@ -514,6 +553,7 @@ export class ReaderUI {
       btn.classList.toggle('active', isMatch);
       btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
     }
+    this.bumpHudActivity();
   }
 
   setInkHistory(state: { canUndo: boolean; canRedo: boolean }): void {

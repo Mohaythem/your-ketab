@@ -13,12 +13,25 @@ import { LibraryUI } from './ui/library-ui';
 import type { SortMode } from './ui/library-ui';
 import { ReaderUI } from './ui/reader-ui';
 import { AtmosphereUI } from './ui/atmosphere-ui';
+import { hydrateIcons } from './ui/icons';
 import { filterAndSortBooks } from './ui/library-filters';
 import { SAMPLE_BOOKS } from './ui/sample-books';
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('stage') as HTMLCanvasElement | null;
   if (!canvas) throw new Error('Missing #stage canvas element');
+
+  hydrateIcons();
+
+  const applyHudTone = (settings: AtmosphereSettings): void => {
+    const tone =
+      settings.darkPages || settings.lightMode === 'candle' || settings.lightMode === 'oil'
+        ? 'dark'
+        : settings.lightMode === 'desk' || settings.lightMode === 'sun'
+          ? 'warm'
+          : 'light';
+    document.body.dataset.hudTone = tone;
+  };
 
   const stage = new Stage(canvas);
   const bridge = getBridge();
@@ -525,6 +538,7 @@ async function bootstrap(): Promise<void> {
 
   const atmosphereUI = new AtmosphereUI({
     onChange: (next: AtmosphereSettings) => {
+      applyHudTone(next);
       stage.applyAtmosphere(next);
       void bridge.setSetting('atmosphere', JSON.stringify(next)).catch((err) => {
         console.warn('Failed to persist atmosphere settings:', err);
@@ -685,6 +699,7 @@ async function bootstrap(): Promise<void> {
     ]);
 
     const atmosphere = parseAtmosphereSettings(rawAtmosphere);
+    applyHudTone(atmosphere);
     atmosphereUI.setSettings(atmosphere);
     stage.applyAtmosphere(atmosphere);
 
@@ -697,6 +712,7 @@ async function bootstrap(): Promise<void> {
 
     refreshView();
   } catch (err) {
+    applyHudTone(DEFAULT_ATMOSPHERE);
     atmosphereUI.setSettings(DEFAULT_ATMOSPHERE);
     stage.applyAtmosphere(DEFAULT_ATMOSPHERE);
     const msg = err instanceof Error ? err.message : String(err);

@@ -647,6 +647,17 @@ export class SamplePageSource implements PageSource {
       Math.max(1, Math.ceil((this.pageCount - 2) / PAGES_PER_CHAPTER)),
     );
 
+    // Measure the widest Arabic chapter prefix so every TOC row aligns cleanly with breathing room
+    ctx.font = `600 20px ${ARABIC_FONT_STACK}`;
+    let maxLabelWidth = 128;
+    for (let i = 0; i < maxChapters; i++) {
+      const ord = ARABIC_ORDINALS[i] ?? `${i + 1}`;
+      const labelW = ctx.measureText(`الفصل ${ord}:`).width;
+      if (labelW > maxLabelWidth) maxLabelWidth = labelW;
+    }
+    const titleOffsetX = Math.ceil(maxLabelWidth) + 20;
+    const titleMaxWidth = Math.max(180, contentW - titleOffsetX - 54);
+
     for (let i = 0; i < maxChapters; i++) {
       const startPage = 3 + i * PAGES_PER_CHAPTER;
       if (startPage > this.pageCount) break;
@@ -660,7 +671,7 @@ export class SamplePageSource implements PageSource {
 
       ctx.fillStyle = '#2c231b';
       ctx.font = `22px ${ARABIC_FONT_STACK}`;
-      ctx.fillText(chapterTitle, w - marginX - 122, y);
+      ctx.fillText(chapterTitle, w - marginX - titleOffsetX, y, titleMaxWidth);
 
       ctx.fillStyle = '#6f5f4e';
       ctx.font = `19px ${ARABIC_FONT_STACK}`;
@@ -988,13 +999,13 @@ export class SamplePageSource implements PageSource {
       paraOffset++;
 
       if (firstPara && isChapterStart) {
-        // Ornamental drop cap
+        // Ornamental drop cap with measured horizontal clearance
         const initial = text.charAt(0);
         const rest = text.slice(1);
-        const dropW = 54;
 
         ctx.fillStyle = accent;
         ctx.font = '600 66px Georgia, "Times New Roman", serif';
+        const dropW = Math.max(46, Math.ceil(ctx.measureText(initial).width) + 14);
         ctx.fillText(initial, leftX, y + 48);
 
         ctx.fillStyle = '#2a221b';

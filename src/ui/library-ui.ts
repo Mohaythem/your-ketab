@@ -306,6 +306,7 @@ export class LibraryUI {
     if (!book) {
       this.inspector.classList.remove('open');
       this.inspector.setAttribute('aria-hidden', 'true');
+      document.body.classList.remove('inspector-open');
       return;
     }
 
@@ -348,6 +349,7 @@ export class LibraryUI {
     this.renderInspectorShelfOptions(book.shelfId);
     this.inspector.classList.add('open');
     this.inspector.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('inspector-open');
   }
 
   private renderInspectorShelfOptions(selectedShelfId: string | null): void {
