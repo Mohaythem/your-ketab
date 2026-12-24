@@ -5,6 +5,7 @@ import { Stage } from './scene/stage';
 import { extractPdfMetadata } from './reader/pdf-meta';
 import { LibraryUI } from './ui/library-ui';
 import type { SortMode } from './ui/library-ui';
+import { filterAndSortBooks } from './ui/library-filters';
 import { SAMPLE_BOOKS } from './ui/sample-books';
 
 async function bootstrap(): Promise<void> {
@@ -27,34 +28,12 @@ async function bootstrap(): Promise<void> {
     return shelves[0]?.id ?? null;
   };
 
-  const getFilteredBooks = (): Book[] => {
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = allBooks.filter((book) => {
-      if (activeShelfId !== 'all' && book.shelfId !== activeShelfId) {
-        return false;
-      }
-      if (q) {
-        const inTitle = book.title.toLowerCase().includes(q);
-        const inAuthor = book.author.toLowerCase().includes(q);
-        if (!inTitle && !inAuthor) return false;
-      }
-      return true;
+  const getFilteredBooks = (): Book[] =>
+    filterAndSortBooks(allBooks, {
+      activeShelfId,
+      searchQuery,
+      sortMode,
     });
-
-    return [...filtered].sort((a, b) => {
-      switch (sortMode) {
-        case 'title':
-          return a.title.localeCompare(b.title);
-        case 'author':
-          return (a.author || 'zzz').localeCompare(b.author || 'zzz') || a.title.localeCompare(b.title);
-        case 'pages':
-          return b.pageCount - a.pageCount;
-        case 'recent':
-        default:
-          return b.addedAt - a.addedAt;
-      }
-    });
-  };
 
   const refreshView = (): void => {
     const visible = getFilteredBooks();
