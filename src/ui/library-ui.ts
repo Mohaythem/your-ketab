@@ -27,6 +27,8 @@ function getEl<T extends HTMLElement>(id: string): T {
 export class LibraryUI {
   private readonly handlers: LibraryUIHandlers;
 
+  private readonly hudTop: HTMLElement;
+  private readonly hudBottom: HTMLElement;
   private readonly webPdfInput: HTMLInputElement;
   private readonly libraryCount: HTMLElement;
   private readonly btnAddPdfs: HTMLButtonElement;
@@ -71,10 +73,14 @@ export class LibraryUI {
 
   private currentBook: Book | null = null;
   private shelves: Shelf[] = [];
+  private shelfModeVisible = true;
+  private lastCounts = { total: 0, visible: 0, hasFilter: false };
 
   constructor(handlers: LibraryUIHandlers) {
     this.handlers = handlers;
 
+    this.hudTop = getEl<HTMLElement>('hud-top');
+    this.hudBottom = getEl<HTMLElement>('hud-bottom');
     this.webPdfInput = getEl<HTMLInputElement>('web-pdf-input');
     this.libraryCount = getEl<HTMLElement>('library-count');
     this.btnAddPdfs = getEl<HTMLButtonElement>('btn-add-pdfs');
@@ -165,6 +171,12 @@ export class LibraryUI {
       }
     });
 
+    this.inspectorCover.addEventListener('dblclick', () => {
+      if (this.currentBook) {
+        this.handlers.onOpenBook(this.currentBook);
+      }
+    });
+
     this.inspectorDeleteBtn.addEventListener('click', () => {
       if (this.currentBook) {
         void this.handlers.onDeleteBook(this.currentBook.id);
@@ -185,7 +197,7 @@ export class LibraryUI {
     });
 
     window.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
+      if (!this.shelfModeVisible || e.key !== 'Escape') return;
       if (!this.shelfModal.classList.contains('hidden')) {
         this.closeShelfModal();
         return;
@@ -236,10 +248,29 @@ export class LibraryUI {
     }
   }
 
+  setShelfModeVisible(visible: boolean): void {
+    this.shelfModeVisible = visible;
+    this.hudTop.classList.toggle('hidden', !visible);
+    this.hudBottom.classList.toggle('hidden', !visible);
+    if (!visible) {
+      this.emptyState.classList.add('hidden');
+      this.hoverTooltip.classList.remove('visible');
+      this.setInspectedBook(null);
+      this.closeShelfModal();
+    } else {
+      this.setBookCounts(
+        this.lastCounts.total,
+        this.lastCounts.visible,
+        this.lastCounts.hasFilter,
+      );
+    }
+  }
+
   setBookCounts(totalCount: number, visibleCount: number, hasActiveFilter: boolean): void {
+    this.lastCounts = { total: totalCount, visible: visibleCount, hasFilter: hasActiveFilter };
     this.libraryCount.textContent = String(totalCount);
 
-    if (visibleCount > 0) {
+    if (!this.shelfModeVisible || visibleCount > 0) {
       this.emptyState.classList.add('hidden');
       return;
     }

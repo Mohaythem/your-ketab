@@ -1,0 +1,282 @@
+/// <reference types="vite/client" />
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type { Book, PlatformBridge } from '../bridge/types';
+import { SamplePageSource } from './sample-pages';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+export interface PageSource {
+  readonly pageCount: number;
+  readonly aspect: number;
+  renderPage(pageNum: number, scale?: number): Promise<HTMLCanvasElement>;
+  prefetchAround(pageNum: number): void;
+  dispose(): void;
+}
+
+export interface SpreadPages {
+  left: number;
+  right: number | null;
+}
+
+/**
+ * Normalizes any 1-indexed page number into a dual-page spread (1-2, 3-4, 5-6...).
+ */
+export function normalizeSpread(page: number, pageCount: number): SpreadPages {
+  const safeCount = Math.max(1, Math.floor(Number.isFinite(pageCount) ? pageCount : 1));
+  const raw = Number.isFinite(page) ? Math.floor(page) : 1;
+  const clamped = Math.max(1, Math.min(safeCount, raw));
+  const left = clamped % 2 === 1 ? clamped : clamped - 1;
+  const right = left + 1 <= safeCount ? left + 1 : null;
+  return { left, right };
+}
+
+/**
+ * Returns the left page number of the next spread, clamped to the last spread.
+ */
+export function nextSpreadPage(current: number, pageCount: number): number {
+  const safeCount = Math.max(1, Math.floor(Number.isFinite(pageCount) ? pageCount : 1));
+  const { left } = normalizeSpread(current, safeCount);
+  const next = left + 2;
+  return next <= safeCount ? next : left;
+}
+
+/**
+ * Returns the left page number of the previous spread, clamped to page 1.
+ */
+export function prevSpreadPage(current: number, pageCount: number): number {
+  const { left } = normalizeSpread(current, pageCount);
+  return Math.max(1, left - 2);
+}
+
+/**
+ * Lightweight LRU cache for rendered page canvases.
+ */
+export class LruPageCache<T> {
+  private readonly maxEntries: number;
+  private readonly onEvict?: (value: T) => void;
+  private readonly map = new Map<string, T>();
+
+  constructor(maxEntries = 12, onEvict?: (value: T) => void) {
+    this.maxEntries = Math.max(1, Math.floor(maxEntries));
+    this.onEvict = onEvict;
+  }
+
+  get size(): number {
+    return this.map.size;
+  }
+
+  has(key: string): boolean {
+    return this.map.has(key);
+  }
+
+  get(key: string): T | undefined {
+    const value = this.map.get(key);
+    if (value === undefined) return undefined;
+    // Refresh recency
+    this.map.delete(key);
+    this.map.set(key, value);
+    return value;
+  }
+
+  set(key: string, value: T): void {
+    if (this.map.has(key)) {
+      const prev = this.map.get(key)!;
+      this.map.delete(key);
+      if (prev !== value && this.onEvict) {
+        this.onEvict(prev);
+      }
+    }
+    this.map.set(key, value);
+
+    while (this.map.size > this.maxEntries) {
+      const oldestKey = this.map.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldestVal = this.map.get(oldestKey)!;
+      this.map.delete(oldestKey);
+      this.onEvict?.(oldestVal);
+    }
+  }
+
+  delete(key: string): boolean {
+    const existing = this.map.get(key);
+    if (existing === undefined) return false;
+    this.map.delete(key);
+    this.onEvict?.(existing);
+    return true;
+  }
+
+  clear(): void {
+    if (this.onEvict) {
+      for (const value of this.map.values()) {
+        this.onEvict(value);
+      }
+    }
+    this.map.clear();
+  }
+}
+
+const BASE_PAGE_WIDTH = 900;
+const MAX_CANVAS_DIM = 2400;
+
+export class PdfPageSource implements PageSource {
+  readonly pageCount: number;
+  readonly aspect: number;
+
+  private readonly loadingTask: pdfjsLib.PDFDocumentLoadingTask;
+  private readonly pdf: pdfjsLib.PDFDocumentProxy;
+  private readonly cache: LruPageCache<HTMLCanvasElement>;
+  private readonly inFlight = new Map<string, Promise<HTMLCanvasElement>>();
+  private disposed = false;
+
+  private constructor(
+    loadingTask: pdfjsLib.PDFDocumentLoadingTask,
+    pdf: pdfjsLib.PDFDocumentProxy,
+    aspect: number,
+    maxCacheEntries = 12,
+  ) {
+    this.loadingTask = loadingTask;
+    this.pdf = pdf;
+    this.pageCount = Math.max(1, pdf.numPages);
+    this.aspect = aspect;
+    this.cache = new LruPageCache<HTMLCanvasElement>(maxCacheEntries, (canvas) => {
+      canvas.width = 0;
+      canvas.height = 0;
+    });
+  }
+
+  static async open(
+    bytes: Uint8Array,
+    fallbackAspect = 0.72,
+  ): Promise<PdfPageSource> {
+    const copy = bytes.slice();
+    const loadingTask = pdfjsLib.getDocument({ data: copy });
+    const pdf = await loadingTask.promise;
+
+    let aspect =
+      Number.isFinite(fallbackAspect) && fallbackAspect > 0 ? fallbackAspect : 0.72;
+    try {
+      const page1 = await pdf.getPage(1);
+      const vp = page1.getViewport({ scale: 1 });
+      if (vp.width > 0 && vp.height > 0) {
+        aspect = Math.max(0.45, Math.min(1.4, vp.width / vp.height));
+      }
+      page1.cleanup();
+    } catch {
+      // Keep fallback aspect if page 1 inspection fails
+    }
+
+    return new PdfPageSource(loadingTask, pdf, aspect);
+  }
+
+  async renderPage(pageNum: number, scale = 1): Promise<HTMLCanvasElement> {
+    if (this.disposed) {
+      throw new Error('PdfPageSource has been disposed');
+    }
+
+    const clampedPage = Math.max(1, Math.min(this.pageCount, Math.floor(pageNum)));
+    const safeScale = Math.max(0.5, Math.min(2.5, Number.isFinite(scale) ? scale : 1));
+    const cacheKey = `${clampedPage}@${safeScale.toFixed(2)}`;
+
+    const cached = this.cache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const pending = this.inFlight.get(cacheKey);
+    if (pending) {
+      return pending;
+    }
+
+    const job = this.renderPageUncached(clampedPage, safeScale, cacheKey).finally(() => {
+      this.inFlight.delete(cacheKey);
+    });
+    this.inFlight.set(cacheKey, job);
+    return job;
+  }
+
+  private async renderPageUncached(
+    pageNum: number,
+    scale: number,
+    cacheKey: string,
+  ): Promise<HTMLCanvasElement> {
+    const page = await this.pdf.getPage(pageNum);
+    try {
+      const baseVp = page.getViewport({ scale: 1 });
+      const targetWidth = BASE_PAGE_WIDTH * scale;
+      let renderScale = baseVp.width > 0 ? targetWidth / baseVp.width : scale;
+
+      const maxDim = Math.max(baseVp.width * renderScale, baseVp.height * renderScale);
+      if (maxDim > MAX_CANVAS_DIM && maxDim > 0) {
+        renderScale *= MAX_CANVAS_DIM / maxDim;
+      }
+
+      const viewport = page.getViewport({ scale: renderScale });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#faf7f0';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        await page.render({
+          canvas,
+          canvasContext: ctx,
+          viewport,
+        }).promise;
+      }
+
+      if (this.disposed) {
+        canvas.width = 0;
+        canvas.height = 0;
+        throw new Error('PdfPageSource has been disposed');
+      }
+
+      this.cache.set(cacheKey, canvas);
+      return canvas;
+    } finally {
+      page.cleanup();
+    }
+  }
+
+  prefetchAround(pageNum: number): void {
+    if (this.disposed) return;
+    const { left } = normalizeSpread(pageNum, this.pageCount);
+    const neighbors = [left, left + 1, left + 2, left + 3, left - 2, left - 1].filter(
+      (p) => p >= 1 && p <= this.pageCount,
+    );
+
+    queueMicrotask(() => {
+      if (this.disposed) return;
+      for (const p of neighbors) {
+        if (this.disposed) break;
+        const key = `${p}@1.00`;
+        if (!this.cache.has(key) && !this.inFlight.has(key)) {
+          void this.renderPage(p, 1).catch(() => {});
+        }
+      }
+    });
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.inFlight.clear();
+    this.cache.clear();
+    void this.pdf.cleanup().catch(() => {});
+    void this.loadingTask.destroy().catch(() => {});
+  }
+}
+
+export async function openBookSource(
+  book: Book,
+  bridge: PlatformBridge,
+): Promise<PageSource> {
+  if (book.filePath.startsWith('sample://')) {
+    return new SamplePageSource(book);
+  }
+  const bytes = await bridge.readFileBytes(book.filePath);
+  return PdfPageSource.open(bytes, book.aspect);
+}

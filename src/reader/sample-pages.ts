@@ -1,0 +1,704 @@
+import type { Book } from '../bridge/types';
+import { LruPageCache, normalizeSpread, type PageSource } from './pdf-engine';
+
+const CHAPTER_THEMES: Record<
+  string,
+  {
+    epigraph: string;
+    epigraphSource: string;
+    chapters: string[];
+    paragraphs: string[];
+  }
+> = {
+  architecture: {
+    epigraph:
+      'A room is not a box of walls; it is a vessel shaped to hold stillness, daylight, and the cadence of footsteps.',
+    epigraphSource: 'Notebook IV, Stockholm',
+    chapters: [
+      'Thresholds of Daylight',
+      'Timber, Lime, and Acoustic Calm',
+      'The Proportion of Reading Rooms',
+      'Courtyards and Borrowed Views',
+      'Materials That Age with Grace',
+      'On Shadow as a Building Material',
+    ],
+    paragraphs: [
+      'When daylight enters a quiet room through a deep timber reveal, it does not arrive all at once. It brushes the plaster cheek of the jamb, softens into a pale gradient, and settles across the oak floorboards like water finding its level.',
+      'Good proportions are rarely noticed directly. One senses them instead as an absence of haste: the ceiling sits neither too low to press upon the shoulders nor too high to scatter the warmth of a desk lamp in winter.',
+      'Across northern libraries and monastic cloisters alike, builders understood that silence has a texture. Heavy lime plaster, oiled wood, woven wool, and rows of cloth-bound volumes absorb the brittle edges of sound without deadening the room.',
+      'A well-placed window bench invites the reader to pause between chapters. Looking up from the printed leaf to a strip of sky or a courtyard birch tree restores the eye and anchors the memory of what was just read.',
+      'Stone thresholds worn smooth by a century of visits carry a quiet reassurance. Architecture endures best when its surfaces welcome touch rather than demanding to remain untouched behind glass.',
+      'Between the public hall and the private study lies the threshold—a slight narrowing, a drop in ceiling height, or a shift from stone to timber that signals to the body that it is time to slow down.',
+    ],
+  },
+  observatory: {
+    epigraph:
+      'Far from the lamps of the harbor, the sea and the meridian become a single instrument.',
+    epigraphSource: 'Logbook of the North Point',
+    chapters: [
+      'Arrival on the Autumn Ferry',
+      'Brass, Glass, and the Meridian Circle',
+      'Winter Gales and Clear Air',
+      'Notes on Variable Stars',
+      'The Keeper of the Chronometer',
+      'Spring Tides and Returning Birds',
+    ],
+    paragraphs: [
+      'The shutter of the dome opens with a low iron groan, revealing a band of frost-sharp sky above the breakwater. Within minutes the brass tube cools to match the night air, and the first stars settle into steady points.',
+      'Living on a small island alters one’s sense of distance. The mainland ferry appears twice a week, yet through the eyepiece the moons of Jupiter complete their silent circuits with punctual fidelity every evening.',
+      'In the logbook I record barometric pressure, wind direction, and the clarity of the horizon before entering a single transit time. Even on overcast nights, the rhythm of keeping watch steadies the mind.',
+      'Salt mist finds its way into every hinge and screw thread, so the mornings belong to linen rags, light machine oil, and the quiet maintenance that keeps delicate instruments faithful through the winter.',
+      'Sometimes at dawn, after closing the dome, I walk down to the jetty with a mug of black coffee and watch the lighthouse lamp blink out against the pale apricot rim of the eastern sea.',
+    ],
+  },
+  cartography: {
+    epigraph:
+      'To map the heavens is to draw a bridge between the fleeting hour and the long turning of the spheres.',
+    epigraphSource: 'Preface to the Star Atlas',
+    chapters: [
+      'Early Astrolabes and Brass Horizons',
+      'The Great Observatories of Samarkand and Baghdad',
+      'Copperplate Constellations of the Seventeenth Century',
+      'Projections of the Celestial Sphere',
+      'Catalogues of Faint Nebulae',
+      'Color, Engraving, and the Art of the Atlas',
+    ],
+    paragraphs: [
+      'Long before photographic plates captured faint dust lanes, celestial cartographers translated painstaking angular measurements into copperplate engravings of extraordinary poise and clarity.',
+      'Each star magnitude required its own burin cut and symbol, allowing an observer working by a shielded lantern to distinguish first-magnitude beacons from sixth-magnitude companions at a single glance.',
+      'The choice of projection was both mathematical and aesthetic. A stereographic chart preserves local shapes and angles across the sky, letting constellations retain the familiar silhouettes recognized by navigators.',
+      'Marginal tables of right ascension, declination, and precession remind the reader that even the fixed stars drift slowly across centuries, turning every atlas into a dated portrait of an epoch.',
+      'In the finest folio editions, subtle hand-tinting along the ecliptic and Milky Way guided the eye without obscuring the delicate grid of celestial coordinates beneath.',
+    ],
+  },
+  joinery: {
+    epigraph:
+      'A joint cut cleanly with a sharp chisel needs neither nail nor boast; gravity and grain hold it together.',
+    epigraphSource: 'Workshop Notes, Kyoto',
+    chapters: [
+      'Reading the Grain of Hinoki and Keyaki',
+      'The Discipline of the Pull Saw',
+      'Mortise, Tenon, and Wedged Keys',
+      'Splicing Beams: Kanawa-tsugi',
+      'Planes, Stones, and Translucent Shavings',
+      'Movement with the Seasons',
+    ],
+    paragraphs: [
+      'Wood never truly stops breathing. Even decades after felling, a cedar beam swells gently during the summer rains and contracts in the dry weeks of January; honest joinery anticipates this motion and turns it into strength.',
+      'Before a single layout line is struck in ink, the carpenter studies the end grain and heartwood orientation so that natural cupping locks the joint tighter rather than prying it apart.',
+      'The Japanese pull saw cuts on the draw stroke, keeping the thin blade in tension. Its narrow kerf removes very little fiber, leaving crisp shoulders that mate with scarcely a whisper of daylight between them.',
+      'Sharpening is not an interruption to woodworking but its foundation. A plane iron lapped flat on a fine natural waterstone leaves a cedar surface so lustrous that it sheds rain without varnish.',
+      'When a complex scarf joint finally slides home under the tap of a wooden mallet, the crisp sound changes pitch—a quiet acoustic signature telling the craftsman that every hidden bearing face has seated.',
+    ],
+  },
+  typography: {
+    epigraph:
+      'Typography exists to honor content: when letterforms, margins, and paper agree, the reader forgets the page and enters the voice.',
+    epigraphSource: 'Milan Lectures on the Book',
+    chapters: [
+      'The Rhythm of Proportions and Margins',
+      'Old-Style Serifs and the Broad-Nibbed Pen',
+      'Leading, Measure, and the Eye’s Return',
+      'Cotton Rag, Laid Lines, and Grain Direction',
+      'Running Heads, Folios, and Quiet Structure',
+      'Binding, Sewing, and How a Book Opens',
+    ],
+    paragraphs: [
+      'A comfortable line of text holds roughly sixty to seventy characters. Shorter lines break the cadence of thought into choppy fragments; longer lines tire the eye on its return sweep to the left margin.',
+      'Paper grain should always run parallel to the spine. When folded against the grain, leaves resist turning and spring shut; when folded with the grain, an open volume lies calm and welcoming on the desk.',
+      'Generous outer and bottom margins are not wasted paper. They frame the text block, give thumbs a clean place to rest without covering a word, and create the calm white space that lets ink breathe.',
+      'True italic began not as slanted roman, but as a lively cursive companion cut to save space in portable pocket editions. Paired thoughtfully, roman and italic create a natural dialogue on the page.',
+      'Even the faint impression of metal type into dampened cotton rag catches raking afternoon light, reminding us that a printed book is a three-dimensional sculpture built from ink, thread, and fiber.',
+    ],
+  },
+  botany: {
+    epigraph:
+      'Along dry limestone terraces where little else endures, rosemary, olive, and wild fig turn sunlight into scent.',
+    epigraphSource: 'Field Herbarium, Andalusia',
+    chapters: [
+      'Limestone Slopes and Silver Leaves',
+      'The Olive Groves of the Foothills',
+      'Aromatic Scrub: Thyme, Sage, and Cistus',
+      'Coastal Pines and Salt Winds',
+      'Pressing and Drawing Specimens in the Field',
+      'Rain After the Long Summer',
+    ],
+    paragraphs: [
+      'Mediterranean flora speaks the language of conservation. Fine silvery hairs on the underside of an olive leaf reflect harsh midday glare while trapping a microscopic layer of still air over the stomata.',
+      'In April, before the summer heat seals the hillsides, rockrose and wild lavender embroider the stony paths with brief, luminous color. By July, the same slopes hold their strength deep in woody roots and fragrant oils.',
+      'Drawing a specimen from life reveals structures a hasty glance misses: the subtle twist of a petiole, the papery bract sheltering a bud, and the exact branching angle that gives each species its silhouette.',
+      'After the first October squall sweeps off the sea, dry earth releases an unmistakable resinous perfume, and dormant bulbs push pale green spears through the red clay within a single week.',
+      'Old herbarium sheets preserve not only pressed petals and seeds, but the handwriting, altitude, and date of the botanist who knelt beside a hillside wall to gather them.',
+    ],
+  },
+  time: {
+    epigraph:
+      'Memory does not store the past in a locked vault; it revisits and re-illuminates it each time we turn back.',
+    epigraphSource: 'Essays on Duration',
+    chapters: [
+      'Clocks and Experienced Duration',
+      'The Architecture of Recollection',
+      'Why Certain Afternoons Remain Vivid',
+      'Reading as a Folding of Time',
+      'Habit, Novelty, and the Pace of Years',
+      'Returning to an Old Margin Note',
+    ],
+    paragraphs: [
+      'Two hours spent waiting in an unfamiliar station can feel endless, yet a month of identical routines vanishes almost without trace. Clock time marches evenly; human duration expands with attention.',
+      'When we open a book we first read ten years ago, we encounter two texts at once: the printed sentences of the author and the quieter palimpsest of who we were when we last underlined a passage.',
+      'Philosophers and neuroscientists alike note that remembering is an act of reconstruction. Each recollection carries the warmth of the present moment, subtly braiding yesterday into today.',
+      'A slow afternoon with a physical volume restores a rarer tempo. Unlike a scrolling feed, the stack of pages beneath the left thumb and right fingers makes duration tangible and calm.',
+      'To mark a page, pause at a sentence, and look out the window is to step briefly outside the rush of schedules into what the ancients called leisure—the unhurried space in which understanding ripens.',
+    ],
+  },
+  default: {
+    epigraph:
+      'A library is a quiet conversation conducted across centuries, waiting patiently for the next reader to pull up a chair.',
+    epigraphSource: 'Reading Room Commonplace Book',
+    chapters: [
+      'On Opening a New Volume',
+      'The Quiet Discipline of Attention',
+      'Notes Kept in the Margins',
+      'Light, Paper, and the Desk',
+      'Chapters Remembered Years Later',
+      'Returning the Book to the Shelf',
+    ],
+    paragraphs: [
+      'Every book begins with a small physical ceremony: lifting the volume from its shelf, feeling its weight settle into the palms, and parting the boards until the title page meets the light.',
+      'In a quiet reading room, time slows to the cadence of turned leaves. Each paragraph invites a measured breath, offering space to weigh an idea before moving onward to the next.',
+      'Careful readers develop an instinct for landmarks—a memorable phrase near the top of a verso page, a sudden shift of tone at a chapter break, or a quiet sentence that lingers long after closing the cover.',
+      'Between the author’s intent and the reader’s experience lies a generous collaboration. No two readers walk away with the exact same mental map, yet the shared ink keeps them in conversation.',
+      'When evening gathers and the reading lamp casts a warm pool across the desk, the open spread becomes a small sanctuary—self-contained, tactile, and unhurried.',
+    ],
+  },
+};
+
+function selectTheme(book: Book) {
+  const haystack = `${book.title} ${book.filePath}`.toLowerCase();
+  if (haystack.includes('architecture') || haystack.includes('quiet spaces')) {
+    return CHAPTER_THEMES.architecture;
+  }
+  if (haystack.includes('observatory') || haystack.includes('island')) {
+    return CHAPTER_THEMES.observatory;
+  }
+  if (haystack.includes('celestial') || haystack.includes('cartography')) {
+    return CHAPTER_THEMES.cartography;
+  }
+  if (haystack.includes('joinery') || haystack.includes('japanese')) {
+    return CHAPTER_THEMES.joinery;
+  }
+  if (haystack.includes('typography') || haystack.includes('paper')) {
+    return CHAPTER_THEMES.typography;
+  }
+  if (haystack.includes('botanical') || haystack.includes('mediterranean')) {
+    return CHAPTER_THEMES.botany;
+  }
+  if (haystack.includes('time') || haystack.includes('memory')) {
+    return CHAPTER_THEMES.time;
+  }
+  return CHAPTER_THEMES.default;
+}
+
+function toRoman(num: number): string {
+  const numerals: [number, string][] = [
+    [50, 'L'],
+    [40, 'XL'],
+    [10, 'X'],
+    [9, 'IX'],
+    [5, 'V'],
+    [4, 'IV'],
+    [1, 'I'],
+  ];
+  let n = Math.max(1, Math.floor(num));
+  let out = '';
+  for (const [val, sym] of numerals) {
+    while (n >= val) {
+      out += sym;
+      n -= val;
+    }
+  }
+  return out;
+}
+
+function wrapLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  firstLineIndent = 0,
+): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    const limit = lines.length === 0 ? maxWidth - firstLineIndent : maxWidth;
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= limit || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+const PAGES_PER_CHAPTER = 16;
+
+export class SamplePageSource implements PageSource {
+  readonly pageCount: number;
+  readonly aspect: number;
+
+  private readonly book: Book;
+  private readonly theme: (typeof CHAPTER_THEMES)['default'];
+  private readonly cache: LruPageCache<HTMLCanvasElement>;
+  private disposed = false;
+
+  constructor(book: Book, maxCacheEntries = 12) {
+    this.book = book;
+    this.pageCount = Math.max(1, Math.floor(book.pageCount || 1));
+    this.aspect =
+      Number.isFinite(book.aspect) && book.aspect > 0
+        ? Math.max(0.5, Math.min(1.1, book.aspect))
+        : 0.707;
+    this.theme = selectTheme(book);
+    this.cache = new LruPageCache<HTMLCanvasElement>(maxCacheEntries, (canvas) => {
+      canvas.width = 0;
+      canvas.height = 0;
+    });
+  }
+
+  async renderPage(pageNum: number, scale = 1): Promise<HTMLCanvasElement> {
+    if (this.disposed) {
+      throw new Error('SamplePageSource has been disposed');
+    }
+
+    const clampedPage = Math.max(1, Math.min(this.pageCount, Math.floor(pageNum)));
+    const safeScale = Math.max(0.5, Math.min(2.5, Number.isFinite(scale) ? scale : 1));
+    const scaleKey = safeScale.toFixed(2);
+    const cacheKey = `${clampedPage}@${scaleKey}`;
+
+    const cached = this.cache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const baseHeight = 1280;
+    const baseWidth = Math.round(baseHeight * this.aspect);
+    const width = Math.max(240, Math.round(baseWidth * safeScale));
+    const height = Math.max(320, Math.round(baseHeight * safeScale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.save();
+      ctx.scale(width / baseWidth, height / baseHeight);
+      this.drawPage(ctx, clampedPage, baseWidth, baseHeight);
+      ctx.restore();
+    }
+
+    this.cache.set(cacheKey, canvas);
+    return canvas;
+  }
+
+  prefetchAround(pageNum: number): void {
+    if (this.disposed) return;
+    const { left } = normalizeSpread(pageNum, this.pageCount);
+    const candidates = [left, left + 1, left + 2, left + 3, left - 2, left - 1].filter(
+      (p) => p >= 1 && p <= this.pageCount,
+    );
+
+    queueMicrotask(() => {
+      if (this.disposed) return;
+      for (const p of candidates) {
+        if (this.disposed) break;
+        if (!this.cache.has(`${p}@1.00`)) {
+          void this.renderPage(p, 1).catch(() => {});
+        }
+      }
+    });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.cache.clear();
+  }
+
+  private drawPaperBackground(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    pageNum: number,
+  ): void {
+    // Warm archival cream paper
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    bg.addColorStop(0, '#faf6ec');
+    bg.addColorStop(0.5, '#f6f0e2');
+    bg.addColorStop(1, '#efe7d6');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle gutter shadow on inner edge (odd = left page -> right edge is gutter;
+    // even = right page -> left edge is gutter)
+    const isLeftPage = pageNum % 2 === 1;
+    const gutterWidth = w * 0.085;
+    const gutterGrad = isLeftPage
+      ? ctx.createLinearGradient(w - gutterWidth, 0, w, 0)
+      : ctx.createLinearGradient(0, 0, gutterWidth, 0);
+    if (isLeftPage) {
+      gutterGrad.addColorStop(0, 'rgba(65, 48, 30, 0)');
+      gutterGrad.addColorStop(1, 'rgba(65, 48, 30, 0.09)');
+      ctx.fillStyle = gutterGrad;
+      ctx.fillRect(w - gutterWidth, 0, gutterWidth, h);
+    } else {
+      gutterGrad.addColorStop(0, 'rgba(65, 48, 30, 0.09)');
+      gutterGrad.addColorStop(1, 'rgba(65, 48, 30, 0)');
+      ctx.fillStyle = gutterGrad;
+      ctx.fillRect(0, 0, gutterWidth, h);
+    }
+
+    // Very subtle warm paper fibers
+    ctx.fillStyle = 'rgba(130, 108, 78, 0.028)';
+    let seed = pageNum * 7919 + 17;
+    for (let i = 0; i < 120; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const x = (seed % 1000) / 1000 * w;
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const y = (seed % 1000) / 1000 * h;
+      const rw = 2 + (seed % 5);
+      ctx.fillRect(x, y, rw, 1);
+    }
+  }
+
+  private drawPage(
+    ctx: CanvasRenderingContext2D,
+    pageNum: number,
+    w: number,
+    h: number,
+  ): void {
+    this.drawPaperBackground(ctx, w, h, pageNum);
+
+    if (pageNum === 1) {
+      this.drawTitlePage(ctx, w, h);
+      return;
+    }
+    if (pageNum === 2) {
+      this.drawContentsPage(ctx, w, h);
+      return;
+    }
+
+    const chapterIndex = Math.floor((pageNum - 3) / PAGES_PER_CHAPTER);
+    const isChapterStart = (pageNum - 3) % PAGES_PER_CHAPTER === 0;
+    const chapterName =
+      this.theme.chapters[chapterIndex % this.theme.chapters.length];
+
+    this.drawBodyPage(ctx, pageNum, w, h, chapterIndex + 1, chapterName, isChapterStart);
+  }
+
+  private drawTitlePage(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const accent = this.book.spineColor || '#4f3829';
+
+    // Double editorial frame
+    ctx.strokeStyle = 'rgba(92, 74, 54, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(58, 58, w - 116, h - 116);
+    ctx.strokeStyle = 'rgba(92, 74, 54, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(68, 68, w - 136, h - 136);
+
+    // Top imprint label
+    ctx.fillStyle = '#7a6855';
+    ctx.font = '600 15px Georgia, "Times New Roman", serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Y O U R   K E T A B   E D I T I O N', w / 2, 160);
+
+    // Accent rule
+    ctx.fillStyle = accent;
+    ctx.fillRect(w / 2 - 44, 186, 88, 2);
+
+    // Book title (wrapped)
+    ctx.fillStyle = '#241c15';
+    ctx.font = '600 48px Georgia, "Times New Roman", serif';
+    const titleLines = wrapLines(ctx, this.book.title, w - 200);
+    let y = 340;
+    for (const line of titleLines) {
+      ctx.fillText(line, w / 2, y);
+      y += 62;
+    }
+
+    // Subtle ornament divider
+    y += 28;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(w / 2 - 64, y);
+    ctx.lineTo(w / 2 - 14, y);
+    ctx.moveTo(w / 2 + 14, y);
+    ctx.lineTo(w / 2 + 64, y);
+    ctx.stroke();
+
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(w / 2, y - 6);
+    ctx.lineTo(w / 2 + 6, y);
+    ctx.lineTo(w / 2, y + 6);
+    ctx.lineTo(w / 2 - 6, y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Author
+    y += 68;
+    ctx.fillStyle = '#4a3d31';
+    ctx.font = 'italic 28px Georgia, "Times New Roman", serif';
+    ctx.fillText(this.book.author || 'Anonymous', w / 2, y);
+
+    // Colophon emblem near lower third
+    const emblemY = h - 300;
+    ctx.strokeStyle = 'rgba(92, 74, 54, 0.35)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(w / 2, emblemY, 26, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(w / 2, emblemY, 18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(w / 2, emblemY, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bottom publisher line
+    ctx.fillStyle = '#7a6855';
+    ctx.font = '15px Georgia, "Times New Roman", serif';
+    ctx.fillText(`${this.pageCount} PAGES · READING ROOM ARCHIVE`, w / 2, h - 140);
+    ctx.textAlign = 'left';
+  }
+
+  private drawContentsPage(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const marginX = 96;
+    const contentW = w - marginX * 2;
+    const accent = this.book.spineColor || '#4f3829';
+
+    // Epigraph block
+    ctx.fillStyle = '#534538';
+    ctx.font = 'italic 21px Georgia, "Times New Roman", serif';
+    const epigraphLines = wrapLines(ctx, `“${this.theme.epigraph}”`, contentW - 40);
+    let y = 180;
+    for (const line of epigraphLines) {
+      ctx.fillText(line, marginX + 20, y);
+      y += 33;
+    }
+
+    ctx.fillStyle = '#7b6b59';
+    ctx.font = '16px Georgia, "Times New Roman", serif';
+    ctx.fillText(`— ${this.theme.epigraphSource}`, marginX + 20, y + 14);
+
+    // Divider
+    y += 78;
+    ctx.fillStyle = accent;
+    ctx.fillRect(marginX, y, 56, 2);
+
+    // Contents heading
+    y += 58;
+    ctx.fillStyle = '#241c15';
+    ctx.font = '600 22px Georgia, "Times New Roman", serif';
+    ctx.fillText('C O N T E N T S', marginX, y);
+    y += 48;
+
+    const maxChapters = Math.min(
+      this.theme.chapters.length,
+      Math.max(1, Math.ceil((this.pageCount - 2) / PAGES_PER_CHAPTER)),
+    );
+
+    for (let i = 0; i < maxChapters; i++) {
+      const startPage = 3 + i * PAGES_PER_CHAPTER;
+      if (startPage > this.pageCount) break;
+      const roman = toRoman(i + 1);
+      const chapterTitle = this.theme.chapters[i];
+
+      ctx.fillStyle = accent;
+      ctx.font = '600 17px Georgia, "Times New Roman", serif';
+      ctx.fillText(roman, marginX, y);
+
+      ctx.fillStyle = '#2c231b';
+      ctx.font = '20px Georgia, "Times New Roman", serif';
+      ctx.fillText(chapterTitle, marginX + 54, y);
+
+      ctx.fillStyle = '#6f5f4e';
+      ctx.font = '18px Georgia, "Times New Roman", serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(String(startPage), w - marginX, y);
+      ctx.textAlign = 'left';
+
+      // Subtle dotted leader
+      ctx.fillStyle = 'rgba(110, 95, 78, 0.28)';
+      ctx.fillRect(marginX + 54, y + 12, contentW - 54, 1);
+
+      y += 54;
+    }
+
+    // Folio at bottom
+    ctx.fillStyle = '#7a6855';
+    ctx.font = '16px Georgia, "Times New Roman", serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('ii', w / 2, h - 72);
+    ctx.textAlign = 'left';
+  }
+
+  private drawBodyPage(
+    ctx: CanvasRenderingContext2D,
+    pageNum: number,
+    w: number,
+    h: number,
+    chapterNumber: number,
+    chapterName: string,
+    isChapterStart: boolean,
+  ): void {
+    const isLeftPage = pageNum % 2 === 1;
+    const outerMargin = 92;
+    const innerMargin = 108;
+    const leftX = isLeftPage ? outerMargin : innerMargin;
+    const rightX = w - (isLeftPage ? innerMargin : outerMargin);
+    const contentW = rightX - leftX;
+    const accent = this.book.spineColor || '#4f3829';
+
+    // Running header (suppressed on chapter opening pages)
+    if (!isChapterStart) {
+      ctx.fillStyle = '#7b6b59';
+      ctx.font = '14px Georgia, "Times New Roman", serif';
+      ctx.textAlign = 'center';
+      const headerText = isLeftPage
+        ? this.book.title.toUpperCase()
+        : `CHAPTER ${toRoman(chapterNumber)} · ${chapterName.toUpperCase()}`;
+      ctx.fillText(headerText, (leftX + rightX) / 2, 86, contentW);
+
+      ctx.strokeStyle = 'rgba(110, 95, 78, 0.2)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(leftX, 102);
+      ctx.lineTo(rightX, 102);
+      ctx.stroke();
+      ctx.textAlign = 'left';
+    }
+
+    let y = isChapterStart ? 176 : 154;
+
+    if (isChapterStart) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = accent;
+      ctx.font = '600 15px Georgia, "Times New Roman", serif';
+      ctx.fillText(`C H A P T E R   ${toRoman(chapterNumber)}`, (leftX + rightX) / 2, y);
+      y += 46;
+
+      ctx.fillStyle = '#241c15';
+      ctx.font = '600 32px Georgia, "Times New Roman", serif';
+      const headingLines = wrapLines(ctx, chapterName, contentW - 40);
+      for (const line of headingLines) {
+        ctx.fillText(line, (leftX + rightX) / 2, y);
+        y += 42;
+      }
+
+      ctx.fillStyle = accent;
+      ctx.fillRect((leftX + rightX) / 2 - 32, y + 6, 64, 2);
+      y += 58;
+      ctx.textAlign = 'left';
+    }
+
+    // Body paragraphs
+    const bodyFont = '22px Georgia, "Times New Roman", serif';
+    const lineHeight = 35;
+    const paraGap = 18;
+    const bottomLimit = h - 126;
+    const pool = this.theme.paragraphs;
+    let paraOffset = (pageNum * 3 + chapterNumber) % pool.length;
+    let firstPara = true;
+
+    while (y + lineHeight * 3 < bottomLimit) {
+      const text = pool[paraOffset % pool.length];
+      paraOffset++;
+
+      if (firstPara && isChapterStart) {
+        // Ornamental drop cap
+        const initial = text.charAt(0);
+        const rest = text.slice(1);
+        const dropW = 54;
+
+        ctx.fillStyle = accent;
+        ctx.font = '600 66px Georgia, "Times New Roman", serif';
+        ctx.fillText(initial, leftX, y + 48);
+
+        ctx.fillStyle = '#2a221b';
+        ctx.font = bodyFont;
+
+        // First two lines beside drop cap
+        const words = rest.split(/\s+/);
+        let idx = 0;
+        for (let row = 0; row < 2 && idx < words.length; row++) {
+          let line = '';
+          while (idx < words.length) {
+            const next = line ? `${line} ${words[idx]}` : words[idx];
+            if (ctx.measureText(next).width <= contentW - dropW || !line) {
+              line = next;
+              idx++;
+            } else {
+              break;
+            }
+          }
+          ctx.fillText(line, leftX + dropW, y);
+          y += lineHeight;
+        }
+
+        // Remaining lines full width
+        const remainingText = words.slice(idx).join(' ');
+        if (remainingText) {
+          const restLines = wrapLines(ctx, remainingText, contentW);
+          for (const line of restLines) {
+            if (y > bottomLimit) break;
+            ctx.fillText(line, leftX, y);
+            y += lineHeight;
+          }
+        }
+      } else {
+        ctx.fillStyle = '#2a221b';
+        ctx.font = bodyFont;
+        const indent = firstPara ? 0 : 34;
+        const lines = wrapLines(ctx, text, contentW, indent);
+        for (let i = 0; i < lines.length; i++) {
+          if (y > bottomLimit) break;
+          ctx.fillText(lines[i], leftX + (i === 0 ? indent : 0), y);
+          y += lineHeight;
+        }
+      }
+
+      y += paraGap;
+      firstPara = false;
+
+      // Occasional tasteful editorial pull-quote every 5th page
+      if (!isChapterStart && pageNum % 5 === 0 && y + 110 < bottomLimit && paraOffset % 2 === 0) {
+        y += 8;
+        ctx.fillStyle = accent;
+        ctx.fillRect(leftX + 12, y - 16, 3, 66);
+
+        ctx.fillStyle = '#4f4236';
+        ctx.font = 'italic 20px Georgia, "Times New Roman", serif';
+        const qLines = wrapLines(ctx, this.theme.epigraph, contentW - 44).slice(0, 2);
+        for (const ql of qLines) {
+          ctx.fillText(ql, leftX + 28, y);
+          y += 30;
+        }
+        y += 22;
+      }
+    }
+
+    // Page folio at bottom
+    ctx.fillStyle = '#6f5f4e';
+    ctx.font = '16px Georgia, "Times New Roman", serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(pageNum), (leftX + rightX) / 2, h - 68);
+    ctx.textAlign = 'left';
+  }
+}

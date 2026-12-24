@@ -143,7 +143,7 @@
 
         <div class="inspector-actions">
           <button id="inspector-open-btn" class="btn btn-primary full-width" type="button">
-            Open Book (Wave 2)
+            Open Book
           </button>
           <button id="inspector-delete-btn" class="btn btn-danger full-width" type="button">
             Delete from Library
@@ -186,6 +186,99 @@
     <footer id="hud-bottom" class="status-pill">
       <span id="status-line">Connecting…</span>
     </footer>
+
+    <!-- Wave 2 Reader HUD -->
+    <div id="reader-hud" class="reader-hud hidden" aria-hidden="true">
+      <header class="reader-topbar">
+        <button id="reader-back-btn" class="btn" type="button">
+          &larr; Shelf
+        </button>
+
+        <div class="reader-book-info">
+          <span id="reader-title" class="reader-title"></span>
+          <span id="reader-author" class="reader-author"></span>
+        </div>
+
+        <div class="reader-zoom-controls" aria-label="Zoom controls">
+          <button
+            id="reader-zoom-out"
+            class="btn btn-icon-pill"
+            type="button"
+            title="Zoom out (-)"
+            aria-label="Zoom out"
+          >
+            &minus;
+          </button>
+          <button
+            id="reader-zoom-reset"
+            class="btn btn-zoom-readout"
+            type="button"
+            title="Reset zoom (0)"
+          >
+            100%
+          </button>
+          <button
+            id="reader-zoom-in"
+            class="btn btn-icon-pill"
+            type="button"
+            title="Zoom in (+)"
+            aria-label="Zoom in"
+          >
+            +
+          </button>
+        </div>
+      </header>
+
+      <footer class="reader-bottombar">
+        <button
+          id="reader-prev-btn"
+          class="btn btn-nav"
+          type="button"
+          title="Previous spread (Left Arrow)"
+          aria-label="Previous spread"
+        >
+          &lsaquo;
+        </button>
+
+        <div class="reader-scrubber-wrap">
+          <input
+            id="reader-scrubber"
+            class="reader-scrubber"
+            type="range"
+            min="1"
+            max="1"
+            step="2"
+            value="1"
+            aria-label="Page scrubber"
+          />
+          <div class="reader-page-readout">
+            <span id="reader-page-label">Pages 1–2 of 1</span>
+            <form id="reader-jump-form" class="reader-jump-form">
+              <label class="sr-only" for="reader-page-input">Go to page</label>
+              <input
+                id="reader-page-input"
+                class="reader-page-input"
+                type="number"
+                min="1"
+                max="1"
+                value="1"
+                aria-label="Jump to page number"
+              />
+            </form>
+          </div>
+        </div>
+
+        <button
+          id="reader-next-btn"
+          class="btn btn-nav"
+          type="button"
+          title="Next spread (Right Arrow)"
+          aria-label="Next spread"
+        >
+          &rsaquo;
+        </button>
+      </footer>
+    </div>
 
     <!-- Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite"></div>

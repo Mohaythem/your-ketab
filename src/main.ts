@@ -3,8 +3,10 @@ import { getBridge } from './bridge';
 import type { Book, Shelf } from './bridge';
 import { Stage } from './scene/stage';
 import { extractPdfMetadata } from './reader/pdf-meta';
+import { openBookSource } from './reader/pdf-engine';
 import { LibraryUI } from './ui/library-ui';
 import type { SortMode } from './ui/library-ui';
+import { ReaderUI } from './ui/reader-ui';
 import { filterAndSortBooks } from './ui/library-filters';
 import { SAMPLE_BOOKS } from './ui/sample-books';
 
@@ -21,7 +23,46 @@ async function bootstrap(): Promise<void> {
   let sortMode: SortMode = 'recent';
   let searchQuery = '';
   let selectedBookId: string | null = null;
+  let readerBook: Book | null = null;
+  let openingBook = false;
+  let pageSaveTimer: number | null = null;
+  let pendingSavePage: { bookId: string; page: number } | null = null;
   let runtimeLabel = '';
+
+  const flushPendingPageSave = (): void => {
+    if (pageSaveTimer !== null) {
+      window.clearTimeout(pageSaveTimer);
+      pageSaveTimer = null;
+    }
+    if (!pendingSavePage) return;
+    const { bookId, page } = pendingSavePage;
+    pendingSavePage = null;
+    void bridge
+      .updateBook(bookId, { currentPage: page })
+      .then((updated) => {
+        allBooks = allBooks.map((b) => (b.id === bookId ? updated : b));
+        if (readerBook?.id === bookId) {
+          readerBook = updated;
+        }
+      })
+      .catch((err) => {
+        console.warn('Failed to persist currentPage:', err);
+      });
+  };
+
+  const schedulePageSave = (bookId: string, page: number): void => {
+    pendingSavePage = { bookId, page };
+    allBooks = allBooks.map((b) => (b.id === bookId ? { ...b, currentPage: page } : b));
+    if (readerBook?.id === bookId) {
+      readerBook = { ...readerBook, currentPage: page };
+    }
+    if (pageSaveTimer !== null) {
+      window.clearTimeout(pageSaveTimer);
+    }
+    pageSaveTimer = window.setTimeout(() => {
+      flushPendingPageSave();
+    }, 350);
+  };
 
   const getDefaultShelfId = (): string | null => {
     if (activeShelfId !== 'all') return activeShelfId;
@@ -270,7 +311,7 @@ async function bootstrap(): Promise<void> {
     },
 
     onOpenBook: (book) => {
-      ui.showToast(`"${book.title}" — 3D Book Reader is coming in Wave 2`);
+      void openBookInReader(book);
     },
 
     onCloseInspector: () => {
@@ -287,13 +328,103 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  const readerUI = new ReaderUI({
+    onClose: () => closeReader(),
+    onPrevSpread: () => {
+      void stage.prevSpread();
+    },
+    onNextSpread: () => {
+      void stage.nextSpread();
+    },
+    onGoToPage: (page) => {
+      void stage.goToPage(page);
+    },
+    onZoomChange: (zoom) => {
+      stage.setZoom(zoom);
+    },
+  });
+
+  const openBookInReader = async (book: Book): Promise<void> => {
+    if (openingBook || readerBook?.id === book.id) return;
+    openingBook = true;
+    try {
+      const latestBook = allBooks.find((b) => b.id === book.id) ?? book;
+      readerBook = latestBook;
+      selectedBookId = null;
+      stage.selectBook(null);
+      ui.setShelfModeVisible(false);
+      readerUI.show(latestBook);
+
+      const source = await openBookSource(latestBook, bridge);
+      await stage.openBook(latestBook, source);
+
+      const now = Date.now();
+      void bridge
+        .updateBook(latestBook.id, { lastOpenedAt: now })
+        .then((updated) => {
+          allBooks = allBooks.map((b) => (b.id === latestBook.id ? updated : b));
+          if (readerBook?.id === latestBook.id) {
+            readerBook = updated;
+          }
+        })
+        .catch((err) => {
+          console.warn('Failed to persist lastOpenedAt:', err);
+        });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('Failed to open book:', err);
+      readerBook = null;
+      stage.closeBook();
+      readerUI.hide();
+      ui.setShelfModeVisible(true);
+      refreshView();
+      ui.showToast(`Could not open "${book.title}": ${msg}`, 'error');
+    } finally {
+      openingBook = false;
+    }
+  };
+
+  const closeReader = (): void => {
+    if (!readerBook && !readerUI.isVisible()) return;
+    flushPendingPageSave();
+    stage.closeBook();
+    stage.selectBook(null);
+    selectedBookId = null;
+    readerBook = null;
+    readerUI.hide();
+    ui.setShelfModeVisible(true);
+    refreshView();
+  };
+
   stage.onBookHover((book) => {
-    ui.setHoveredBook(book);
+    if (!readerBook) {
+      ui.setHoveredBook(book);
+    }
   });
 
   stage.onBookSelect((book) => {
+    if (readerBook) return;
     selectedBookId = book?.id ?? null;
     ui.setInspectedBook(book);
+  });
+
+  stage.onPageChange(({ leftPage, rightPage, pageCount }) => {
+    if (!readerBook) return;
+    readerUI.setSpread(leftPage, rightPage, pageCount);
+    schedulePageSave(readerBook.id, leftPage);
+  });
+
+  stage.onZoomChange((zoom) => {
+    if (!readerBook) return;
+    readerUI.setZoom(zoom);
+  });
+
+  canvas.addEventListener('dblclick', () => {
+    if (readerBook || !selectedBookId) return;
+    const book = allBooks.find((b) => b.id === selectedBookId);
+    if (book) {
+      void openBookInReader(book);
+    }
   });
 
   try {
