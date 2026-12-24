@@ -41,7 +41,9 @@ export class ReaderUI {
   private readonly zoomResetBtn: HTMLButtonElement;
   private readonly zoomInBtn: HTMLButtonElement;
   private readonly prevBtn: HTMLButtonElement;
+  private readonly pageTrigger: HTMLButtonElement;
   private readonly nextBtn: HTMLButtonElement;
+  private readonly gotoPopover: HTMLElement;
   private readonly scrubber: HTMLInputElement;
   private readonly pageLabel: HTMLElement;
   private readonly jumpForm: HTMLFormElement;
@@ -80,6 +82,7 @@ export class ReaderUI {
   private loupeEnabled = false;
   private searchOpen = false;
   private bookmarksOpen = false;
+  private gotoOpen = false;
   private bookmarks: Bookmark[] = [];
   private idleTimer: number | null = null;
 
@@ -96,7 +99,9 @@ export class ReaderUI {
     this.zoomResetBtn = getEl<HTMLButtonElement>('reader-zoom-reset');
     this.zoomInBtn = getEl<HTMLButtonElement>('reader-zoom-in');
     this.prevBtn = getEl<HTMLButtonElement>('reader-prev-btn');
+    this.pageTrigger = getEl<HTMLButtonElement>('reader-page-trigger');
     this.nextBtn = getEl<HTMLButtonElement>('reader-next-btn');
+    this.gotoPopover = getEl<HTMLElement>('goto-page-popover');
     this.scrubber = getEl<HTMLInputElement>('reader-scrubber');
     this.pageLabel = getEl<HTMLElement>('reader-page-label');
     this.jumpForm = getEl<HTMLFormElement>('reader-jump-form');
@@ -132,6 +137,10 @@ export class ReaderUI {
     this.backBtn.addEventListener('click', () => this.handlers.onClose());
     this.prevBtn.addEventListener('click', () => this.handlers.onPrevSpread());
     this.nextBtn.addEventListener('click', () => this.handlers.onNextSpread());
+    this.pageTrigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setGotoOpen(!this.gotoOpen);
+    });
 
     this.zoomOutBtn.addEventListener('click', () => this.stepZoom(-ZOOM_STEP));
     this.zoomInBtn.addEventListener('click', () => this.stepZoom(ZOOM_STEP));
@@ -225,6 +234,13 @@ export class ReaderUI {
       ) {
         this.setBookmarksOpen(false);
       }
+      if (
+        this.gotoOpen &&
+        !this.gotoPopover.contains(target) &&
+        !this.pageTrigger.contains(target)
+      ) {
+        this.setGotoOpen(false);
+      }
     });
 
     window.addEventListener('keydown', (e) => {
@@ -244,7 +260,7 @@ export class ReaderUI {
 
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (this.searchOpen || this.bookmarksOpen) {
+        if (this.searchOpen || this.bookmarksOpen || this.gotoOpen) {
           this.closePopovers();
           return;
         }
@@ -399,7 +415,13 @@ export class ReaderUI {
       const atmosphereOpen = !document
         .getElementById('atmosphere-popover')
         ?.classList.contains('hidden');
-      if (this.searchOpen || this.bookmarksOpen || atmosphereOpen || this.activeInkTool !== 'none') {
+      if (
+        this.searchOpen ||
+        this.bookmarksOpen ||
+        this.gotoOpen ||
+        atmosphereOpen ||
+        this.activeInkTool !== 'none'
+      ) {
         return;
       }
       this.root.classList.add('hud-dimmed');
@@ -410,6 +432,7 @@ export class ReaderUI {
     this.searchOpen = open;
     if (open) {
       this.setBookmarksOpen(false);
+      this.setGotoOpen(false);
     }
     this.searchPopover.classList.toggle('hidden', !open);
     this.searchPopover.setAttribute('aria-hidden', open ? 'false' : 'true');
@@ -428,6 +451,7 @@ export class ReaderUI {
     this.bookmarksOpen = open;
     if (open) {
       this.setSearchOpen(false);
+      this.setGotoOpen(false);
     }
     this.bookmarksPopover.classList.toggle('hidden', !open);
     this.bookmarksPopover.setAttribute('aria-hidden', open ? 'false' : 'true');
@@ -436,9 +460,23 @@ export class ReaderUI {
     this.bumpHudActivity();
   }
 
+  private setGotoOpen(open: boolean): void {
+    this.gotoOpen = open;
+    if (open) {
+      this.setSearchOpen(false);
+      this.setBookmarksOpen(false);
+    }
+    this.gotoPopover.classList.toggle('hidden', !open);
+    this.gotoPopover.setAttribute('aria-hidden', open ? 'false' : 'true');
+    this.pageTrigger.classList.toggle('active', open);
+    this.pageTrigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+    this.bumpHudActivity();
+  }
+
   closePopovers(): void {
     this.setSearchOpen(false);
     this.setBookmarksOpen(false);
+    this.setGotoOpen(false);
   }
 
   private submitPageInput(): void {
@@ -532,6 +570,7 @@ export class ReaderUI {
     this.pageLabel.textContent = rightPage
       ? `Pages ${leftPage}–${rightPage} of ${this.pageCount}`
       : `Page ${leftPage} of ${this.pageCount}`;
+    this.pageTrigger.textContent = rightPage ? `${leftPage}–${rightPage}` : `${leftPage}`;
 
     this.prevBtn.disabled = leftPage <= 1;
     this.nextBtn.disabled = rightPage === null || rightPage >= this.pageCount;
@@ -569,7 +608,7 @@ export class ReaderUI {
 
   setExportBusy(busy: boolean): void {
     this.exportBtn.disabled = busy;
-    this.exportBtn.textContent = busy ? 'Exporting…' : 'Export PDF';
+    this.exportBtn.title = busy ? 'Exporting PDF…' : 'Export annotated PDF';
   }
 
   setBookmarks(bookmarks: Bookmark[]): void {

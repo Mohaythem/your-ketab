@@ -32,8 +32,15 @@ export class LibraryUI {
   private readonly hudBottom: HTMLElement;
   private readonly webPdfInput: HTMLInputElement;
   private readonly libraryCount: HTMLElement;
+  private readonly btnAddMenu: HTMLButtonElement;
+  private readonly addMenuPopover: HTMLElement;
   private readonly btnAddPdfs: HTMLButtonElement;
   private readonly btnAddFolder: HTMLButtonElement;
+  private readonly shelfSearchWrap: HTMLElement;
+  private readonly btnShelfSearch: HTMLButtonElement;
+  private readonly btnArrangeMenu: HTMLButtonElement;
+  private readonly arrangePopover: HTMLElement;
+  private readonly arrangeClose: HTMLButtonElement;
   private readonly shelfSelect: HTMLSelectElement;
   private readonly btnNewShelf: HTMLButtonElement;
   private readonly sortSelect: HTMLSelectElement;
@@ -76,6 +83,9 @@ export class LibraryUI {
   private currentBook: Book | null = null;
   private shelves: Shelf[] = [];
   private shelfModeVisible = true;
+  private addMenuOpen = false;
+  private arrangeOpen = false;
+  private searchExpanded = false;
   private lastCounts = { total: 0, visible: 0, hasFilter: false };
 
   constructor(handlers: LibraryUIHandlers) {
@@ -85,8 +95,15 @@ export class LibraryUI {
     this.hudBottom = getEl<HTMLElement>('hud-bottom');
     this.webPdfInput = getEl<HTMLInputElement>('web-file-input');
     this.libraryCount = getEl<HTMLElement>('library-count');
+    this.btnAddMenu = getEl<HTMLButtonElement>('btn-add-menu');
+    this.addMenuPopover = getEl<HTMLElement>('add-menu-popover');
     this.btnAddPdfs = getEl<HTMLButtonElement>('btn-add-pdfs');
     this.btnAddFolder = getEl<HTMLButtonElement>('btn-add-folder');
+    this.shelfSearchWrap = getEl<HTMLElement>('shelf-search-wrap');
+    this.btnShelfSearch = getEl<HTMLButtonElement>('btn-shelf-search');
+    this.btnArrangeMenu = getEl<HTMLButtonElement>('btn-arrange-menu');
+    this.arrangePopover = getEl<HTMLElement>('arrange-popover');
+    this.arrangeClose = getEl<HTMLButtonElement>('arrange-close');
     this.shelfSelect = getEl<HTMLSelectElement>('shelf-select');
     this.btnNewShelf = getEl<HTMLButtonElement>('btn-new-shelf');
     this.sortSelect = getEl<HTMLSelectElement>('sort-select');
@@ -130,12 +147,44 @@ export class LibraryUI {
   }
 
   private bindEvents(): void {
-    this.btnAddPdfs.addEventListener('click', () => this.handlers.onAddPdfs());
-    this.btnAddFolder.addEventListener('click', () => this.handlers.onAddFolder());
+    this.btnAddMenu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setAddMenuOpen(!this.addMenuOpen);
+    });
+
+    this.btnAddPdfs.addEventListener('click', () => {
+      this.setAddMenuOpen(false);
+      this.handlers.onAddPdfs();
+    });
+    this.btnAddFolder.addEventListener('click', () => {
+      this.setAddMenuOpen(false);
+      this.handlers.onAddFolder();
+    });
     this.emptyBtnPdfs.addEventListener('click', () => this.handlers.onAddPdfs());
     this.emptyBtnFolder.addEventListener('click', () => this.handlers.onAddFolder());
     this.emptyBtnSamples.addEventListener('click', () => this.handlers.onLoadSampleBooks());
     this.emptyBtnClear.addEventListener('click', () => this.handlers.onClearFilters());
+
+    this.btnShelfSearch.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (this.searchExpanded && this.searchInput.value.trim() === '') {
+        this.setSearchExpanded(false);
+      } else {
+        this.setSearchExpanded(true);
+      }
+    });
+
+    this.searchInput.addEventListener('blur', () => {
+      if (this.searchInput.value.trim() === '') {
+        this.setSearchExpanded(false);
+      }
+    });
+
+    this.btnArrangeMenu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setArrangeOpen(!this.arrangeOpen);
+    });
+    this.arrangeClose.addEventListener('click', () => this.setArrangeOpen(false));
 
     this.webPdfInput.addEventListener('change', () => {
       if (this.webPdfInput.files && this.webPdfInput.files.length > 0) {
@@ -147,7 +196,10 @@ export class LibraryUI {
       this.handlers.onSelectShelf(this.shelfSelect.value);
     });
 
-    this.btnNewShelf.addEventListener('click', () => this.openShelfModal());
+    this.btnNewShelf.addEventListener('click', () => {
+      this.setArrangeOpen(false);
+      this.openShelfModal();
+    });
 
     this.sortSelect.addEventListener('change', () => {
       this.handlers.onSortChange(this.sortSelect.value as SortMode);
@@ -204,16 +256,79 @@ export class LibraryUI {
       void this.handlers.onCreateShelf(name);
     });
 
+    window.addEventListener('pointerdown', (e) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        this.addMenuOpen &&
+        !this.addMenuPopover.contains(target) &&
+        !this.btnAddMenu.contains(target)
+      ) {
+        this.setAddMenuOpen(false);
+      }
+      if (
+        this.arrangeOpen &&
+        !this.arrangePopover.contains(target) &&
+        !this.btnArrangeMenu.contains(target)
+      ) {
+        this.setArrangeOpen(false);
+      }
+    });
+
     window.addEventListener('keydown', (e) => {
       if (e.defaultPrevented || !this.shelfModeVisible || e.key !== 'Escape') return;
       if (!this.shelfModal.classList.contains('hidden')) {
         this.closeShelfModal();
         return;
       }
+      if (this.addMenuOpen || this.arrangeOpen) {
+        this.closeShelfPopovers();
+        return;
+      }
+      if (this.searchExpanded) {
+        this.searchInput.blur();
+        if (this.searchInput.value.trim() === '') {
+          this.setSearchExpanded(false);
+        }
+        return;
+      }
       if (this.currentBook) {
         this.handlers.onCloseInspector();
       }
     });
+  }
+
+  private setAddMenuOpen(open: boolean): void {
+    this.addMenuOpen = open;
+    if (open) this.setArrangeOpen(false);
+    this.addMenuPopover.classList.toggle('hidden', !open);
+    this.addMenuPopover.setAttribute('aria-hidden', open ? 'false' : 'true');
+    this.btnAddMenu.classList.toggle('active', open);
+    this.btnAddMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  private setArrangeOpen(open: boolean): void {
+    this.arrangeOpen = open;
+    if (open) this.setAddMenuOpen(false);
+    this.arrangePopover.classList.toggle('hidden', !open);
+    this.arrangePopover.setAttribute('aria-hidden', open ? 'false' : 'true');
+    this.btnArrangeMenu.classList.toggle('active', open);
+    this.btnArrangeMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  private setSearchExpanded(expanded: boolean): void {
+    this.searchExpanded = expanded;
+    this.shelfSearchWrap.classList.toggle('open', expanded);
+    this.btnShelfSearch.classList.toggle('active', expanded);
+    this.btnShelfSearch.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    if (expanded) {
+      requestAnimationFrame(() => this.searchInput.focus());
+    }
+  }
+
+  private closeShelfPopovers(): void {
+    this.setAddMenuOpen(false);
+    this.setArrangeOpen(false);
   }
 
   openWebFilePicker(): void {
@@ -265,6 +380,7 @@ export class LibraryUI {
       this.hoverTooltip.classList.remove('visible');
       this.setInspectedBook(null);
       this.closeShelfModal();
+      this.closeShelfPopovers();
     } else {
       this.setBookCounts(
         this.lastCounts.total,
@@ -401,6 +517,7 @@ export class LibraryUI {
   resetFilterControls(): void {
     this.shelfSelect.value = 'all';
     this.searchInput.value = '';
+    this.setSearchExpanded(false);
   }
 
   showToast(message: string, variant: 'info' | 'error' = 'info'): void {

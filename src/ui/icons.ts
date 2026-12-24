@@ -1,5 +1,11 @@
 export type IconName =
+  | 'plus'
+  | 'filePlus'
+  | 'folder'
+  | 'arrange'
   | 'shelfBack'
+  | 'chevronLeft'
+  | 'chevronRight'
   | 'search'
   | 'bookmark'
   | 'export'
@@ -15,7 +21,13 @@ export type IconName =
   | 'loupe';
 
 const ICON_PATHS: Record<IconName, string> = {
-  shelfBack: '<path d="M11 4L5 8l6 4"/><path d="M5 8h8"/>',
+  plus: '<path d="M8 3.2v9.6M3.2 8h9.6"/>',
+  filePlus: '<path d="M4 2.5h5.2L12.5 5.8V13a1 1 0 0 1-1 1h-7.5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1z"/><path d="M9 2.5V6h3.5"/><path d="M8 8v3.5M6.25 9.75h3.5"/>',
+  folder: '<path d="M2.5 4.5a1 1 0 0 1 1-1h3.2l1.3 1.5h4.5a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V4.5z"/>',
+  arrange: '<path d="M3 4.5h10M3 8h10M3 11.5h10"/><circle cx="6" cy="4.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="10.5" cy="8" r="1.4" fill="currentColor" stroke="none"/><circle cx="7.2" cy="11.5" r="1.4" fill="currentColor" stroke="none"/>',
+  shelfBack: '<path d="M10.5 3.8L5.5 8l5 4.2"/><path d="M5.8 8h7.4"/>',
+  chevronLeft: '<path d="M9.8 3.8L5.6 8l4.2 4.2"/>',
+  chevronRight: '<path d="M6.2 3.8L10.4 8l-4.2 4.2"/>',
   search: '<circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L14 14"/>',
   bookmark: '<path d="M4.5 2.5h7a1 1 0 0 1 1 1v10.5l-4.5-3-4.5 3V3.5a1 1 0 0 1 1-1z"/>',
   export: '<path d="M8 2.5v7.5"/><path d="M5.2 5.3L8 2.5l2.8 2.8"/><path d="M3 10.5v2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2"/>',

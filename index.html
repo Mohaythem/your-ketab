@@ -22,72 +22,140 @@
       hidden
     />
 
-    <!-- Editorial Top Bar -->
+    <!-- Whisper-Quiet Editorial Shelf Top Bar -->
     <header id="hud-top" class="topbar">
       <div class="topbar-left">
-        <div class="brand">
+        <div class="brand-wordmark">
           <span class="brand-mark" aria-hidden="true"></span>
           <h1>Your Ketab</h1>
           <span id="library-count" class="count-pill">0</span>
         </div>
 
-        <div class="toolbar-actions">
-          <button id="btn-add-pdfs" class="btn btn-primary" type="button">
-            + Add Books
-          </button>
-          <button id="btn-add-folder" class="btn" type="button">
-            + Folder
-          </button>
-        </div>
+        <button
+          id="btn-add-menu"
+          class="btn circle-btn"
+          type="button"
+          title="Add books or folder"
+          aria-label="Add books"
+          aria-haspopup="menu"
+          aria-expanded="false"
+        >
+          <span class="ui-icon" data-icon="plus"></span>
+        </button>
       </div>
 
       <div class="topbar-right">
-        <div class="shelf-control">
-          <label class="sr-only" for="shelf-select">Shelf</label>
-          <select id="shelf-select" class="select-input" aria-label="Filter by shelf">
-            <option value="all">All Shelves</option>
-          </select>
-          <button
-            id="btn-new-shelf"
-            class="btn btn-ghost"
-            type="button"
-            title="Create a new shelf"
-          >
-            + New Shelf
-          </button>
-        </div>
-
-        <label class="sr-only" for="sort-select">Sort books</label>
-        <select id="sort-select" class="select-input" aria-label="Sort books">
-          <option value="recent">Sort: Recent</option>
-          <option value="title">Sort: Title</option>
-          <option value="author">Sort: Author</option>
-          <option value="pages">Sort: Pages</option>
-        </select>
-
-        <div class="search-box">
+        <div id="shelf-search-wrap" class="search-expand">
           <label class="sr-only" for="search-input">Search library</label>
           <input
             id="search-input"
-            class="search-input"
+            class="search-input search-collapsible"
             type="search"
-            placeholder="Search books…"
+            placeholder="Search library…"
             autocomplete="off"
           />
+          <button
+            id="btn-shelf-search"
+            class="btn circle-btn"
+            type="button"
+            title="Search library"
+            aria-label="Search library"
+            aria-expanded="false"
+          >
+            <span class="ui-icon" data-icon="search"></span>
+          </button>
         </div>
 
         <button
-          id="btn-shelf-atmosphere"
-          class="btn btn-atmosphere btn-with-icon"
+          id="btn-arrange-menu"
+          class="btn circle-btn"
           type="button"
+          title="Shelves & Sort"
+          aria-label="Shelves and sort"
+          aria-haspopup="dialog"
+          aria-expanded="false"
+        >
+          <span class="ui-icon" data-icon="arrange"></span>
+        </button>
+
+        <button
+          id="btn-shelf-atmosphere"
+          class="btn circle-btn btn-atmosphere"
+          type="button"
+          title="Reading Atmosphere"
+          aria-label="Reading atmosphere"
           aria-haspopup="dialog"
           aria-expanded="false"
         >
           <span class="ui-icon" data-icon="atmosphere"></span>
-          <span>Atmosphere</span>
         </button>
       </div>
     </header>
+
+    <!-- Shelf Add Menu Popover -->
+    <div
+      id="add-menu-popover"
+      class="shelf-popover shelf-popover-left hidden"
+      role="menu"
+      aria-label="Add books menu"
+      aria-hidden="true"
+    >
+      <button id="btn-add-pdfs" class="menu-item-btn" type="button" role="menuitem">
+        <span class="ui-icon" data-icon="filePlus"></span>
+        <span>Add Books</span>
+      </button>
+      <button id="btn-add-folder" class="menu-item-btn" type="button" role="menuitem">
+        <span class="ui-icon" data-icon="folder"></span>
+        <span>Add a Folder</span>
+      </button>
+    </div>
+
+    <!-- Shelf Arrange & Shelves Popover -->
+    <section
+      id="arrange-popover"
+      class="shelf-popover shelf-popover-right hidden"
+      role="dialog"
+      aria-label="Shelves and sort options"
+      aria-hidden="true"
+    >
+      <div class="atmosphere-header">
+        <span class="atmosphere-eyebrow">Shelves &amp; Sort</span>
+        <button
+          id="arrange-close"
+          class="icon-btn"
+          type="button"
+          aria-label="Close arrange menu"
+        >
+          &times;
+        </button>
+      </div>
+      <div class="shelf-popover-body">
+        <div class="inspector-field">
+          <label for="shelf-select">Shelf</label>
+          <select id="shelf-select" class="select-input full-width" aria-label="Filter by shelf">
+            <option value="all">All Shelves</option>
+          </select>
+        </div>
+
+        <button
+          id="btn-new-shelf"
+          class="btn btn-ghost full-width"
+          type="button"
+        >
+          + New Shelf
+        </button>
+
+        <div class="inspector-field">
+          <label for="sort-select">Sort By</label>
+          <select id="sort-select" class="select-input full-width" aria-label="Sort books">
+            <option value="recent">Recent</option>
+            <option value="title">Title</option>
+            <option value="author">Author</option>
+            <option value="pages">Pages</option>
+          </select>
+        </div>
+      </div>
+    </section>
 
     <!-- Empty State Overlay -->
     <section id="empty-state" class="empty-overlay hidden" aria-live="polite">
@@ -206,32 +274,40 @@
       <span id="status-line">Connecting…</span>
     </footer>
 
-    <!-- Wave 2 Reader HUD -->
+    <!-- Whisper-Quiet Reader HUD -->
     <div id="reader-hud" class="reader-hud hidden" aria-hidden="true">
-      <header class="reader-topbar">
-        <button id="reader-back-btn" class="btn btn-with-icon" type="button" title="Return to bookshelf (Esc)">
-          <span class="ui-icon" data-icon="shelfBack"></span>
-          <span>Shelf</span>
-        </button>
+      <header id="reader-hud-top" class="reader-topbar">
+        <div class="reader-topbar-left">
+          <button
+            id="reader-back-btn"
+            class="btn circle-btn"
+            type="button"
+            title="Back to Shelf (Esc)"
+            aria-label="Back to shelf"
+          >
+            <span class="ui-icon" data-icon="shelfBack"></span>
+          </button>
 
-        <div class="reader-book-info">
-          <span id="reader-title" class="reader-title"></span>
-          <span id="reader-author" class="reader-author"></span>
-          <span id="reader-rtl-badge" class="rtl-badge hidden">RTL · عربي</span>
-        </div>
+          <div class="reader-book-heading">
+            <span id="reader-title" class="reader-title"></span>
+            <span id="reader-author" class="reader-author"></span>
+            <span id="reader-rtl-badge" class="rtl-badge hidden">RTL</span>
+          </div>
 
-        <div class="reader-topbar-right">
           <select
             id="reader-typeset-select"
             class="select-input reader-typeset-select hidden"
             aria-label="Typography style"
             title="Typography style"
           >
-            <option value="classic">Style: Classic</option>
-            <option value="modern">Style: Modern</option>
-            <option value="manuscript">Style: Manuscript</option>
-            <option value="arabic">Style: Arabic</option>
+            <option value="classic">Classic</option>
+            <option value="modern">Modern</option>
+            <option value="manuscript">Manuscript</option>
+            <option value="arabic">Arabic</option>
           </select>
+        </div>
+
+        <div class="reader-topbar-right">
           <button
             id="reader-candle-pill"
             class="btn candle-pill hidden"
@@ -245,177 +321,187 @@
 
           <button
             id="btn-reader-search"
-            class="btn btn-with-icon"
+            class="btn circle-btn"
             type="button"
             title="Search in book (Ctrl+F)"
+            aria-label="Search in book"
             aria-haspopup="dialog"
             aria-expanded="false"
           >
             <span class="ui-icon" data-icon="search"></span>
-            <span>Search</span>
           </button>
 
           <button
             id="btn-reader-bookmarks"
-            class="btn btn-with-icon"
+            class="btn circle-btn"
             type="button"
             title="Bookmarks"
+            aria-label="Bookmarks"
             aria-haspopup="dialog"
             aria-expanded="false"
           >
             <span class="ui-icon" data-icon="bookmark"></span>
-            <span>Bookmarks</span>
           </button>
 
           <button
             id="btn-reader-export"
-            class="btn btn-with-icon"
+            class="btn circle-btn"
             type="button"
             title="Export annotated PDF"
+            aria-label="Export annotated PDF"
           >
             <span class="ui-icon" data-icon="export"></span>
-            <span>Export PDF</span>
           </button>
 
           <button
             id="btn-reader-atmosphere"
-            class="btn btn-atmosphere btn-with-icon"
+            class="btn circle-btn btn-atmosphere"
             type="button"
+            title="Reading Atmosphere"
+            aria-label="Reading atmosphere"
             aria-haspopup="dialog"
             aria-expanded="false"
           >
             <span class="ui-icon" data-icon="atmosphere"></span>
-            <span>Atmosphere</span>
           </button>
 
           <div class="reader-zoom-controls" aria-label="Zoom controls">
-          <button
-            id="reader-zoom-out"
-            class="btn btn-icon-pill"
-            type="button"
-            title="Zoom out (-)"
-            aria-label="Zoom out"
-          >
-            <span class="ui-icon" data-icon="zoomOut"></span>
-          </button>
-          <button
-            id="reader-zoom-reset"
-            class="btn btn-zoom-readout"
-            type="button"
-            title="Reset zoom (0)"
-          >
-            100%
-          </button>
-          <button
-            id="reader-zoom-in"
-            class="btn btn-icon-pill"
-            type="button"
-            title="Zoom in (+)"
-            aria-label="Zoom in"
-          >
-            <span class="ui-icon" data-icon="zoomIn"></span>
-          </button>
-        </div>
+            <button
+              id="reader-zoom-out"
+              class="btn btn-icon-pill"
+              type="button"
+              title="Zoom out (-)"
+              aria-label="Zoom out"
+            >
+              <span class="ui-icon" data-icon="zoomOut"></span>
+            </button>
+            <button
+              id="reader-zoom-reset"
+              class="btn btn-zoom-readout"
+              type="button"
+              title="Reset zoom (0)"
+            >
+              100%
+            </button>
+            <button
+              id="reader-zoom-in"
+              class="btn btn-icon-pill"
+              type="button"
+              title="Zoom in (+)"
+              aria-label="Zoom in"
+            >
+              <span class="ui-icon" data-icon="zoomIn"></span>
+            </button>
+          </div>
         </div>
       </header>
 
-      <div class="reader-bottom-stack">
-        <!-- Wave 4 Ink & Tools Tray -->
-        <div class="reader-tools-tray" role="toolbar" aria-label="Annotation and reading tools">
-          <button class="btn tool-btn" type="button" data-ink-tool="pen" aria-pressed="false" title="Pen">
+      <!-- Single Compact Bottom Reader Tray -->
+      <footer id="reader-tray" class="reader-tray" role="toolbar" aria-label="Reading controls">
+        <div class="tray-cluster">
+          <button
+            id="reader-prev-btn"
+            class="btn tray-icon-btn"
+            type="button"
+            title="Previous spread (Left Arrow)"
+            aria-label="Previous spread"
+          >
+            <span class="ui-icon" data-icon="chevronLeft"></span>
+          </button>
+
+          <button
+            id="reader-page-trigger"
+            class="btn tray-page-btn"
+            type="button"
+            title="Go to page"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+          >
+            1–2
+          </button>
+
+          <button
+            id="reader-next-btn"
+            class="btn tray-icon-btn"
+            type="button"
+            title="Next spread (Right Arrow)"
+            aria-label="Next spread"
+          >
+            <span class="ui-icon" data-icon="chevronRight"></span>
+          </button>
+        </div>
+
+        <span class="tray-divider" aria-hidden="true"></span>
+
+        <div class="tray-cluster" role="group" aria-label="Ink tools">
+          <button class="btn tray-icon-btn tool-btn" type="button" data-ink-tool="pen" aria-pressed="false" title="Pen" aria-label="Pen">
             <span class="ui-icon" data-icon="pen"></span>
-            <span>Pen</span>
           </button>
-          <button class="btn tool-btn" type="button" data-ink-tool="pencil" aria-pressed="false" title="Pencil">
+          <button class="btn tray-icon-btn tool-btn" type="button" data-ink-tool="pencil" aria-pressed="false" title="Pencil" aria-label="Pencil">
             <span class="ui-icon" data-icon="pencil"></span>
-            <span>Pencil</span>
           </button>
-          <button class="btn tool-btn" type="button" data-ink-tool="yellow" aria-pressed="false" title="Yellow Highlighter">
-            <span class="tool-dot tool-dot-yellow" aria-hidden="true"></span>
-            <span class="ui-icon" data-icon="highlighter"></span>
-            <span>Yellow</span>
+          <button class="btn tray-icon-btn tool-btn" type="button" data-ink-tool="yellow" aria-pressed="false" title="Yellow Highlighter" aria-label="Yellow highlighter">
+            <span class="ink-dot ink-dot-yellow" aria-hidden="true"></span>
           </button>
-          <button class="btn tool-btn" type="button" data-ink-tool="pink" aria-pressed="false" title="Pink Highlighter">
-            <span class="tool-dot tool-dot-pink" aria-hidden="true"></span>
-            <span class="ui-icon" data-icon="highlighter"></span>
-            <span>Pink</span>
+          <button class="btn tray-icon-btn tool-btn" type="button" data-ink-tool="pink" aria-pressed="false" title="Pink Highlighter" aria-label="Pink highlighter">
+            <span class="ink-dot ink-dot-pink" aria-hidden="true"></span>
           </button>
-          <button class="btn tool-btn" type="button" data-ink-tool="eraser" aria-pressed="false" title="Eraser">
+          <button class="btn tray-icon-btn tool-btn" type="button" data-ink-tool="eraser" aria-pressed="false" title="Eraser" aria-label="Eraser">
             <span class="ui-icon" data-icon="eraser"></span>
-            <span>Eraser</span>
           </button>
+        </div>
 
-          <span class="tray-divider" aria-hidden="true"></span>
+        <span class="tray-divider" aria-hidden="true"></span>
 
-          <button id="reader-undo-btn" class="btn tool-btn" type="button" disabled title="Undo (Ctrl+Z)">
+        <div class="tray-cluster" role="group" aria-label="History and reading glass">
+          <button id="reader-undo-btn" class="btn tray-icon-btn tool-btn" type="button" disabled title="Undo (Ctrl+Z)" aria-label="Undo">
             <span class="ui-icon" data-icon="undo"></span>
-            <span>Undo</span>
           </button>
-          <button id="reader-redo-btn" class="btn tool-btn" type="button" disabled title="Redo (Ctrl+Shift+Z)">
+          <button id="reader-redo-btn" class="btn tray-icon-btn tool-btn" type="button" disabled title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
             <span class="ui-icon" data-icon="redo"></span>
-            <span>Redo</span>
           </button>
-
-          <span class="tray-divider" aria-hidden="true"></span>
-
-          <button id="reader-loupe-btn" class="btn tool-btn" type="button" aria-pressed="false" title="Reading Loupe">
+          <button id="reader-loupe-btn" class="btn tray-icon-btn tool-btn" type="button" aria-pressed="false" title="Reading Loupe" aria-label="Reading loupe">
             <span class="ui-icon" data-icon="loupe"></span>
-            <span>Loupe</span>
           </button>
         </div>
-
-        <footer class="reader-bottombar">
-        <button
-          id="reader-prev-btn"
-          class="btn btn-nav"
-          type="button"
-          title="Previous spread (Left Arrow)"
-          aria-label="Previous spread"
-        >
-          &lsaquo;
-        </button>
-
-        <div class="reader-scrubber-wrap">
-          <input
-            id="reader-scrubber"
-            class="reader-scrubber"
-            type="range"
-            min="1"
-            max="1"
-            step="2"
-            value="1"
-            aria-label="Page scrubber"
-          />
-          <div class="reader-page-readout">
-            <span id="reader-page-label">Pages 1–2 of 1</span>
-            <form id="reader-jump-form" class="reader-jump-form">
-              <label class="sr-only" for="reader-page-input">Go to page</label>
-              <input
-                id="reader-page-input"
-                class="reader-page-input"
-                type="number"
-                min="1"
-                max="1"
-                value="1"
-                aria-label="Jump to page number"
-              />
-            </form>
-          </div>
-        </div>
-
-        <button
-          id="reader-next-btn"
-          class="btn btn-nav"
-          type="button"
-          title="Next spread (Right Arrow)"
-          aria-label="Next spread"
-        >
-          &rsaquo;
-        </button>
       </footer>
-      </div>
 
-      <!-- Wave 4 Search Popover -->
+      <!-- Go to Page Scrubber Popover -->
+      <section
+        id="goto-page-popover"
+        class="goto-popover hidden"
+        role="dialog"
+        aria-label="Go to page"
+        aria-hidden="true"
+      >
+        <input
+          id="reader-scrubber"
+          class="reader-scrubber"
+          type="range"
+          min="1"
+          max="1"
+          step="2"
+          value="1"
+          aria-label="Page scrubber"
+        />
+        <div class="reader-page-readout">
+          <span id="reader-page-label">Pages 1–2 of 1</span>
+          <form id="reader-jump-form" class="reader-jump-form">
+            <label class="sr-only" for="reader-page-input">Go to page</label>
+            <input
+              id="reader-page-input"
+              class="reader-page-input"
+              type="number"
+              min="1"
+              max="1"
+              value="1"
+              aria-label="Jump to page number"
+            />
+          </form>
+        </div>
+      </section>
+
+      <!-- Search Popover -->
       <section
         id="search-popover"
         class="reader-popover hidden"
@@ -450,7 +536,7 @@
         </div>
       </section>
 
-      <!-- Wave 4 Bookmarks Popover -->
+      <!-- Bookmarks Popover -->
       <section
         id="bookmarks-popover"
         class="reader-popover hidden"
@@ -478,7 +564,7 @@
       </section>
     </div>
 
-    <!-- Wave 3 Atmosphere & Paper Popover -->
+    <!-- Atmosphere & Paper Popover -->
     <section
       id="atmosphere-popover"
       class="atmosphere-popover hidden"
