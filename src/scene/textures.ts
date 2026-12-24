@@ -405,6 +405,26 @@ function wrapLines(
   return lines;
 }
 
+const ARABIC_OR_HEBREW_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0590-\u05FF]/;
+
+function isRtlBook(book: BookLike, sampleText?: string): boolean {
+  if (book.rtl) return true;
+  const text = sampleText ?? `${book.title ?? ''} ${book.author ?? ''}`;
+  return ARABIC_OR_HEBREW_RE.test(text);
+}
+
+function getTitleFont(sizePx: number, rtl: boolean): string {
+  return rtl
+    ? `600 ${sizePx}px "Amiri", "Noto Naskh Arabic", "Geeza Pro", "Tahoma", Georgia, serif`
+    : `600 ${sizePx}px Georgia, "Times New Roman", serif`;
+}
+
+function getAuthorFont(sizePx: number, rtl: boolean): string {
+  return rtl
+    ? `500 ${sizePx}px "Amiri", "Noto Naskh Arabic", "Geeza Pro", "Tahoma", sans-serif`
+    : `500 ${sizePx}px "Inter", system-ui, sans-serif`;
+}
+
 /**
  * Generates a realistic book spine CanvasTexture with title, author,
  * decorative gold/debossed bands, and subtle cylindrical shading.
@@ -416,6 +436,7 @@ export function createSpineTexture(book: BookLike): THREE.CanvasTexture {
   const baseRgb = parseColor(book.spineColor, book.id);
   const ink = getInkColors(baseRgb);
   const seed = hashString(`spine:${book.id}`);
+  const rtl = isRtlBook(book);
 
   // Base cloth color
   ctx.fillStyle = rgbToCss(baseRgb);
@@ -464,6 +485,7 @@ export function createSpineTexture(book: BookLike): THREE.CanvasTexture {
   const maxTitleSpan = authorText ? 590 : 720;
 
   ctx.save();
+  ctx.direction = rtl ? 'rtl' : 'ltr';
   ctx.translate(w / 2, authorText ? 450 : 512);
   ctx.rotate(Math.PI / 2);
   ctx.textAlign = 'center';
@@ -472,7 +494,7 @@ export function createSpineTexture(book: BookLike): THREE.CanvasTexture {
   let fontSize = 52;
   let lines: string[] = [];
   while (fontSize >= 26) {
-    ctx.font = `600 ${fontSize}px Georgia, "Times New Roman", serif`;
+    ctx.font = getTitleFont(fontSize, rtl);
     lines = wrapLines(ctx, titleText, maxTitleSpan, 2);
     if (lines.length <= 2) {
       const longest = Math.max(...lines.map((l) => ctx.measureText(l).width), 0);
@@ -497,12 +519,14 @@ export function createSpineTexture(book: BookLike): THREE.CanvasTexture {
   // Author near lower section of spine
   if (authorText) {
     ctx.save();
+    ctx.direction = rtl ? 'rtl' : 'ltr';
     ctx.translate(w / 2, h - 185);
     ctx.rotate(Math.PI / 2);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '500 26px "Inter", system-ui, sans-serif';
-    const authorLines = wrapLines(ctx, authorText.toUpperCase(), 170, 1);
+    ctx.font = getAuthorFont(26, rtl);
+    const displayAuthor = rtl ? authorText : authorText.toUpperCase();
+    const authorLines = wrapLines(ctx, displayAuthor, 170, 1);
     ctx.fillStyle = ink.secondary;
     if (authorLines[0]) {
       ctx.fillText(authorLines[0], 0, 0);
@@ -552,12 +576,15 @@ function drawTypographicCover(
   ctx.globalAlpha = 1;
 
   // Title block
+  const rtl = isRtlBook(book);
   const titleText = (book.title || 'Untitled').trim();
   const maxTextW = w - 132;
+  ctx.save();
+  ctx.direction = rtl ? 'rtl' : 'ltr';
   let fontSize = 48;
   let lines: string[] = [];
   while (fontSize >= 26) {
-    ctx.font = `600 ${fontSize}px Georgia, "Times New Roman", serif`;
+    ctx.font = getTitleFont(fontSize, rtl);
     lines = wrapLines(ctx, titleText, maxTextW, 4);
     const longest = Math.max(...lines.map((l) => ctx.measureText(l).width), 0);
     if (longest <= maxTextW && lines.length <= 4) break;
@@ -566,7 +593,7 @@ function drawTypographicCover(
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const lh = fontSize * 1.26;
+  const lh = fontSize * (rtl ? 1.38 : 1.26);
   const centerY = 290;
   const firstY = centerY - ((lines.length - 1) * lh) / 2;
   for (let i = 0; i < lines.length; i++) {
@@ -576,6 +603,7 @@ function drawTypographicCover(
     ctx.fillStyle = ink.primary;
     ctx.fillText(lines[i], w / 2, y);
   }
+  ctx.restore();
 
   // Small center diamond motif
   const motifY = firstY + lines.length * lh + 38;
@@ -590,20 +618,30 @@ function drawTypographicCover(
   // Author
   const authorText = (book.author || '').trim();
   if (authorText) {
-    ctx.font = '500 22px "Inter", system-ui, sans-serif';
+    ctx.save();
+    ctx.direction = rtl ? 'rtl' : 'ltr';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = getAuthorFont(22, rtl);
     ctx.fillStyle = ink.secondary;
-    const authorLines = wrapLines(ctx, authorText.toUpperCase(), maxTextW, 2);
+    const displayAuthor = rtl ? authorText : authorText.toUpperCase();
+    const authorLines = wrapLines(ctx, displayAuthor, maxTextW, 2);
     authorLines.forEach((line, idx) => {
-      ctx.fillText(line, w / 2, motifY + 58 + idx * 30);
+      ctx.fillText(line, w / 2, motifY + 58 + idx * 32);
     });
+    ctx.restore();
   }
 
   // Subtle format / colophon at foot
+  ctx.save();
+  ctx.direction = 'ltr';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.font = '600 14px "Inter", system-ui, sans-serif';
   ctx.fillStyle = ink.foil;
   ctx.globalAlpha = 0.65;
   ctx.fillText((book.format || 'PDF').toUpperCase(), w / 2, h - 82);
-  ctx.globalAlpha = 1;
+  ctx.restore();
 }
 
 function drawSpineHingeCrease(ctx: CanvasRenderingContext2D, w: number, h: number, rtl: boolean): void {

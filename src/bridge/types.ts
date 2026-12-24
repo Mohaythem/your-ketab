@@ -93,9 +93,11 @@ export interface PlatformBridge {
   updateBook(id: string, patch: BookPatch): Promise<Book>;
   deleteBook(id: string): Promise<void>;
   pickPdfFiles(): Promise<string[]>;
+  pickBookFiles(): Promise<string[]>;
   pickFolder(): Promise<string | null>;
   scanPdfFolder(folderPath: string): Promise<string[]>;
   readFileBytes(filePath: string): Promise<Uint8Array>;
+  cacheFileBytes?(filePath: string, bytes: Uint8Array): void;
   getSetting(key: string): Promise<string | null>;
   setSetting(key: string, value: string): Promise<void>;
   getPageMarks(bookId: string, page: number): Promise<InkStroke[]>;

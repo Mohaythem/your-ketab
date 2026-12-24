@@ -5,6 +5,7 @@ import {
   normalizeSpread,
   type PageSource,
 } from './pdf-engine';
+import { ARABIC_FONT_STACK, detectRtl } from '../typeset/styles';
 
 const CHAPTER_THEMES: Record<
   string,
@@ -176,10 +177,73 @@ const CHAPTER_THEMES: Record<
       'When evening gathers and the reading lamp casts a warm pool across the desk, the open spread becomes a small sanctuary—self-contained, tactile, and unhurried.',
     ],
   },
+  arabicArchitecture: {
+    epigraph:
+      'العمارة والخط العربي ينبعان من هندسة واحدة: تناغم النسبة، وسكينة الضوء، وإيقاع الفراغ.',
+    epigraphSource: 'دفاتر قرطبة والقاهرة',
+    chapters: [
+      'هندسة النور في الفناء الداخلي',
+      'إيقاع القلم وجماليات خط الثلث',
+      'المقرنصات والقباب: الحساب والشعر',
+      'المشربية والظل المتحرك عبر النهار',
+      'الأحبار الطبيعية وورق الكتان المعتّق',
+      'الحرف العربي في عمارة المكتبات',
+    ],
+    paragraphs: [
+      'حين ينساب ضوء الصباح عبر المشربية الخشبية إلى قاعة المطالعة، لا يدخل دفعة واحدة، بل يتكسّر إلى نقوش ناعمة تمنح العين راحةً وتُضفي على الجدران الجيرية دفئاً هادئاً يرافق القارئ طوال النهار.',
+      'لقد أدرك المعماريون والخطاطون في العصور الإسلامية أن النسبة الذهبية ليست قاعدة جامدة، بل إيقاع حيّ يصل بين امتداد الألف المرسومة بقصبة القصب وبين ارتفاع القوس المدبب في الأروقة الهادئة.',
+      'في صناعة المخطوطات، كان اختيار الورق المصقول بالنشا وبياض البيض يسبق كتابة السطر الأول؛ فكلما استقام سطح الورق، جرى حبر الجوز الأسود بسلاسة تحفظ للحرف وضوحه وبهاءه قروناً طويلة.',
+      'الفناء الداخلي بمائه الساكن وظلّ شجرة النارنج يُعيد ترتيب إيقاع الوقت، فيتحوّل المكان من ممرّ عابر إلى خلوة فكرية يتجاور فيها الكتاب والضوء والصمت في وئام بديع.',
+      'وما تزال المكتبات التاريخية في فاس ودمشق والقاهرة تشهد بأن الجمال الأصيل يولد من الصدق في الخامات: حجرٌ مصقول، وخشب أرز معطّر، ورفوف تحمل ذاكرة الأجيال بوقار.',
+    ],
+  },
+  arabicAlexandria: {
+    epigraph:
+      'في كل رسالةٍ تُحفظ بين دفّتي كتاب، يعبر صوتٌ إنسانيٌّ البحر والزمن ليصل إلى قارئ لم يلتقِ به قط.',
+    epigraphSource: 'أوراق من ميناء الإسكندرية',
+    chapters: [
+      'نسمات المتوسط عند الفجر',
+      'النسّاخون وأسرار الرقوق القديمة',
+      'فهارس النجوم وخرائط الملاحين',
+      'حوارات المساء في رواق القراءة',
+      'رحلة المخطوطات بين الشرق والغرب',
+      'الكتاب بوصفه منارةً لا تنطفئ',
+    ],
+    paragraphs: [
+      'عندما تهدأ أمواج البحر المتوسط في ساعات الصباح الأولى، تنعكس زرقة السماء على نوافذ القاعة الكبرى، فيجلس القارئ أمام منضدة الخشب الدافئة وكأنه يستعد لرحلة بحرية هادئة عبر الصفحات.',
+      'كان أمناء المكتبة القديمة يجمعون الرسائل العلمية والقصائد وأطالس السماء بشغفٍ لا يعرف الملل، مؤمنين بأن حفظ المعرفة أمانةٌ تتوارثها القلوب قبل أن تتوارثها الرفوف.',
+      'في هوامش المخطوطات النادرة نعثر أحياناً على تعليقات صغيرة بخطٍ رقيق، كتبها قارئ منذ مئات السنين ليشير إلى بيت شعر أدهشه أو فكرةٍ أضاءت له طريقاً جديداً في الفهم.',
+      'القراءة المتأنية في كتاب مفتوح تعيد للإنسان قدرته على الإصغاء العميق؛ فمع كل صفحةٍ تُقلب، ينتقل الفكر بخطوةٍ واثقة بعيداً عن صخب العجلة نحو صفاء التأمل.',
+      'ومهما تبدّلت أدوات العصر، يبقى الكتاب الصادق منارةً دافئة تضيء العتمة وتجمع القراء من كل لغةٍ وثقافة حول مائدةٍ واحدة من الفكر والجمال.',
+    ],
+  },
 };
 
-function selectTheme(book: Book) {
+const ARABIC_ORDINALS = [
+  'الأول',
+  'الثاني',
+  'الثالث',
+  'الرابع',
+  'الخامس',
+  'السادس',
+  'السابع',
+  'الثامن',
+  'التاسع',
+  'العاشر',
+];
+
+function selectTheme(book: Book, isRtl: boolean) {
   const haystack = `${book.title} ${book.filePath}`.toLowerCase();
+  if (isRtl) {
+    if (
+      haystack.includes('الإسكندرية') ||
+      haystack.includes('alexandria') ||
+      haystack.includes('رسائل')
+    ) {
+      return CHAPTER_THEMES.arabicAlexandria;
+    }
+    return CHAPTER_THEMES.arabicArchitecture;
+  }
   if (haystack.includes('architecture') || haystack.includes('quiet spaces')) {
     return CHAPTER_THEMES.architecture;
   }
@@ -254,6 +318,7 @@ const PAGES_PER_CHAPTER = 16;
 export class SamplePageSource implements PageSource {
   readonly pageCount: number;
   readonly aspect: number;
+  readonly rtl: boolean;
 
   private readonly book: Book;
   private readonly theme: (typeof CHAPTER_THEMES)['default'];
@@ -262,12 +327,13 @@ export class SamplePageSource implements PageSource {
 
   constructor(book: Book, maxCacheEntries = 12) {
     this.book = book;
+    this.rtl = Boolean(book.rtl || detectRtl(book.title));
     this.pageCount = Math.max(1, Math.floor(book.pageCount || 1));
     this.aspect =
       Number.isFinite(book.aspect) && book.aspect > 0
         ? Math.max(0.5, Math.min(1.1, book.aspect))
         : 0.707;
-    this.theme = selectTheme(book);
+    this.theme = selectTheme(book, this.rtl);
     this.cache = new LruPageCache<HTMLCanvasElement>(maxCacheEntries, (canvas) => {
       canvas.width = 0;
       canvas.height = 0;
@@ -394,14 +460,15 @@ export class SamplePageSource implements PageSource {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle gutter shadow on inner edge (odd = left page -> right edge is gutter;
-    // even = right page -> left edge is gutter)
-    const isLeftPage = pageNum % 2 === 1;
+    // Subtle gutter shadow on inner edge:
+    // LTR: odd = left page -> gutter on right; even = right page -> gutter on left.
+    // RTL: odd = right page -> gutter on left; even = left page -> gutter on right.
+    const gutterOnRight = this.rtl ? pageNum % 2 === 0 : pageNum % 2 === 1;
     const gutterWidth = w * 0.085;
-    const gutterGrad = isLeftPage
+    const gutterGrad = gutterOnRight
       ? ctx.createLinearGradient(w - gutterWidth, 0, w, 0)
       : ctx.createLinearGradient(0, 0, gutterWidth, 0);
-    if (isLeftPage) {
+    if (gutterOnRight) {
       gutterGrad.addColorStop(0, 'rgba(65, 48, 30, 0)');
       gutterGrad.addColorStop(1, 'rgba(65, 48, 30, 0.09)');
       ctx.fillStyle = gutterGrad;
@@ -433,13 +500,22 @@ export class SamplePageSource implements PageSource {
     h: number,
   ): void {
     this.drawPaperBackground(ctx, w, h, pageNum);
+    ctx.direction = this.rtl ? 'rtl' : 'ltr';
 
     if (pageNum === 1) {
-      this.drawTitlePage(ctx, w, h);
+      if (this.rtl) {
+        this.drawArabicTitlePage(ctx, w, h);
+      } else {
+        this.drawTitlePage(ctx, w, h);
+      }
       return;
     }
     if (pageNum === 2) {
-      this.drawContentsPage(ctx, w, h);
+      if (this.rtl) {
+        this.drawArabicContentsPage(ctx, w, h);
+      } else {
+        this.drawContentsPage(ctx, w, h);
+      }
       return;
     }
 
@@ -448,7 +524,245 @@ export class SamplePageSource implements PageSource {
     const chapterName =
       this.theme.chapters[chapterIndex % this.theme.chapters.length];
 
-    this.drawBodyPage(ctx, pageNum, w, h, chapterIndex + 1, chapterName, isChapterStart);
+    if (this.rtl) {
+      this.drawArabicBodyPage(
+        ctx,
+        pageNum,
+        w,
+        h,
+        chapterIndex + 1,
+        chapterName,
+        isChapterStart,
+      );
+    } else {
+      this.drawBodyPage(ctx, pageNum, w, h, chapterIndex + 1, chapterName, isChapterStart);
+    }
+  }
+
+  private drawArabicTitlePage(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const accent = this.book.spineColor || '#1f4f3d';
+
+    ctx.strokeStyle = 'rgba(92, 74, 54, 0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(58, 58, w - 116, h - 116);
+    ctx.strokeStyle = 'rgba(92, 74, 54, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(68, 68, w - 136, h - 136);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#7a6855';
+    ctx.font = `600 19px ${ARABIC_FONT_STACK}`;
+    ctx.fillText('إصدار مكتبة كتابك · طبعة قاعة المطالعة', w / 2, 162);
+
+    ctx.fillStyle = accent;
+    ctx.fillRect(w / 2 - 48, 192, 96, 2);
+
+    ctx.fillStyle = '#241c15';
+    ctx.font = `700 50px ${ARABIC_FONT_STACK}`;
+    const titleLines = wrapLines(ctx, this.book.title, w - 190);
+    let y = 344;
+    for (const line of titleLines) {
+      ctx.fillText(line, w / 2, y);
+      y += 74;
+    }
+
+    // Ornamental divider
+    y += 24;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(w / 2 - 66, y);
+    ctx.lineTo(w / 2 - 14, y);
+    ctx.moveTo(w / 2 + 14, y);
+    ctx.lineTo(w / 2 + 66, y);
+    ctx.stroke();
+
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(w / 2, y - 6);
+    ctx.lineTo(w / 2 + 6, y);
+    ctx.lineTo(w / 2, y + 6);
+    ctx.lineTo(w / 2 - 6, y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Author
+    y += 74;
+    ctx.fillStyle = '#4a3d31';
+    ctx.font = `30px ${ARABIC_FONT_STACK}`;
+    ctx.fillText(this.book.author || 'مؤلف مجهول', w / 2, y);
+
+    // Colophon emblem
+    const emblemY = h - 290;
+    ctx.strokeStyle = 'rgba(92, 74, 54, 0.35)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(w / 2, emblemY, 26, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(w / 2, emblemY, 18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(w / 2, emblemY, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#7a6855';
+    ctx.font = `18px ${ARABIC_FONT_STACK}`;
+    ctx.fillText(`${this.pageCount} صفحة · أرشيف القراءة`, w / 2, h - 138);
+    ctx.textAlign = 'left';
+  }
+
+  private drawArabicContentsPage(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const marginX = 96;
+    const contentW = w - marginX * 2;
+    const accent = this.book.spineColor || '#1f4f3d';
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#534538';
+    ctx.font = `24px ${ARABIC_FONT_STACK}`;
+    const epigraphLines = wrapLines(ctx, `«${this.theme.epigraph}»`, contentW - 30);
+    let y = 180;
+    for (const line of epigraphLines) {
+      ctx.fillText(line, w - marginX - 16, y);
+      y += 42;
+    }
+
+    ctx.fillStyle = '#7b6b59';
+    ctx.font = `18px ${ARABIC_FONT_STACK}`;
+    ctx.fillText(`— ${this.theme.epigraphSource}`, w - marginX - 16, y + 16);
+
+    y += 78;
+    ctx.fillStyle = accent;
+    ctx.fillRect(w - marginX - 58, y, 58, 2);
+
+    y += 58;
+    ctx.fillStyle = '#241c15';
+    ctx.font = `700 28px ${ARABIC_FONT_STACK}`;
+    ctx.fillText('فهرس الفصول', w - marginX, y);
+    y += 54;
+
+    const maxChapters = Math.min(
+      this.theme.chapters.length,
+      Math.max(1, Math.ceil((this.pageCount - 2) / PAGES_PER_CHAPTER)),
+    );
+
+    for (let i = 0; i < maxChapters; i++) {
+      const startPage = 3 + i * PAGES_PER_CHAPTER;
+      if (startPage > this.pageCount) break;
+      const ord = ARABIC_ORDINALS[i] ?? `${i + 1}`;
+      const chapterTitle = this.theme.chapters[i];
+
+      ctx.fillStyle = accent;
+      ctx.font = `600 20px ${ARABIC_FONT_STACK}`;
+      ctx.textAlign = 'right';
+      ctx.fillText(`الفصل ${ord}:`, w - marginX, y);
+
+      ctx.fillStyle = '#2c231b';
+      ctx.font = `22px ${ARABIC_FONT_STACK}`;
+      ctx.fillText(chapterTitle, w - marginX - 122, y);
+
+      ctx.fillStyle = '#6f5f4e';
+      ctx.font = `19px ${ARABIC_FONT_STACK}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(String(startPage), marginX, y);
+
+      ctx.fillStyle = 'rgba(110, 95, 78, 0.24)';
+      ctx.fillRect(marginX, y + 14, contentW, 1);
+      y += 58;
+    }
+
+    ctx.fillStyle = '#7a6855';
+    ctx.font = `17px ${ARABIC_FONT_STACK}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('2', w / 2, h - 72);
+    ctx.textAlign = 'left';
+  }
+
+  private drawArabicBodyPage(
+    ctx: CanvasRenderingContext2D,
+    pageNum: number,
+    w: number,
+    h: number,
+    chapterNumber: number,
+    chapterName: string,
+    isChapterStart: boolean,
+  ): void {
+    const gutterOnRight = pageNum % 2 === 0;
+    const outerMargin = 92;
+    const innerMargin = 108;
+    const leftX = gutterOnRight ? outerMargin : innerMargin;
+    const rightX = w - (gutterOnRight ? innerMargin : outerMargin);
+    const contentW = rightX - leftX;
+    const accent = this.book.spineColor || '#1f4f3d';
+    const ord = ARABIC_ORDINALS[(chapterNumber - 1) % ARABIC_ORDINALS.length] ?? String(chapterNumber);
+
+    if (!isChapterStart) {
+      ctx.fillStyle = '#7b6b59';
+      ctx.font = `17px ${ARABIC_FONT_STACK}`;
+      ctx.textAlign = 'center';
+      const headerText =
+        pageNum % 2 === 1 ? this.book.title : `الفصل ${ord} · ${chapterName}`;
+      ctx.fillText(headerText, (leftX + rightX) / 2, 86, contentW);
+
+      ctx.strokeStyle = 'rgba(110, 95, 78, 0.2)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(leftX, 104);
+      ctx.lineTo(rightX, 104);
+      ctx.stroke();
+    }
+
+    let y = isChapterStart ? 176 : 158;
+
+    if (isChapterStart) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = accent;
+      ctx.font = `600 20px ${ARABIC_FONT_STACK}`;
+      ctx.fillText(`الفصل ${ord}`, (leftX + rightX) / 2, y);
+      y += 52;
+
+      ctx.fillStyle = '#241c15';
+      ctx.font = `700 34px ${ARABIC_FONT_STACK}`;
+      const headingLines = wrapLines(ctx, chapterName, contentW - 30);
+      for (const line of headingLines) {
+        ctx.fillText(line, (leftX + rightX) / 2, y);
+        y += 48;
+      }
+
+      ctx.fillStyle = accent;
+      ctx.fillRect((leftX + rightX) / 2 - 36, y + 4, 72, 2);
+      y += 56;
+    }
+
+    const bodyFont = `24px ${ARABIC_FONT_STACK}`;
+    const lineHeight = 42;
+    const paraGap = 20;
+    const bottomLimit = h - 126;
+    const pool = this.theme.paragraphs;
+    let paraOffset = (pageNum * 3 + chapterNumber) % pool.length;
+
+    ctx.textAlign = 'right';
+    while (y + lineHeight * 3 < bottomLimit) {
+      const text = pool[paraOffset % pool.length];
+      paraOffset++;
+
+      ctx.fillStyle = '#261e17';
+      ctx.font = bodyFont;
+      const lines = wrapLines(ctx, text, contentW);
+      for (const line of lines) {
+        if (y > bottomLimit) break;
+        ctx.fillText(line, rightX, y);
+        y += lineHeight;
+      }
+      y += paraGap;
+    }
+
+    ctx.fillStyle = '#6f5f4e';
+    ctx.font = `17px ${ARABIC_FONT_STACK}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(String(pageNum), (leftX + rightX) / 2, h - 68);
+    ctx.textAlign = 'left';
   }
 
   private drawTitlePage(ctx: CanvasRenderingContext2D, w: number, h: number): void {

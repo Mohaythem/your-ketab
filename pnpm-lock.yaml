@@ -17,6 +17,9 @@ importers:
       '@tauri-apps/plugin-fs':
         specifier: ^2.2.0
         version: 2.8.0
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
       pdf-lib:
         specifier: ^1.17.1
         version: 1.17.1

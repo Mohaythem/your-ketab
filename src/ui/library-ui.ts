@@ -12,6 +12,7 @@ export interface LibraryUIHandlers {
   onSortChange: (sort: SortMode) => void;
   onSearchChange: (query: string) => void;
   onMoveBookToShelf: (bookId: string, shelfId: string | null) => Promise<void>;
+  onToggleBookRtl: (bookId: string, rtl: boolean) => Promise<void>;
   onDeleteBook: (bookId: string) => Promise<void>;
   onOpenBook: (book: Book) => void;
   onCloseInspector: () => void;
@@ -55,6 +56,7 @@ export class LibraryUI {
   private readonly inspectorAuthor: HTMLElement;
   private readonly inspectorPages: HTMLElement;
   private readonly inspectorFormat: HTMLElement;
+  private readonly inspectorRtlBtn: HTMLButtonElement;
   private readonly inspectorShelfSelect: HTMLSelectElement;
   private readonly inspectorOpenBtn: HTMLButtonElement;
   private readonly inspectorDeleteBtn: HTMLButtonElement;
@@ -81,7 +83,7 @@ export class LibraryUI {
 
     this.hudTop = getEl<HTMLElement>('hud-top');
     this.hudBottom = getEl<HTMLElement>('hud-bottom');
-    this.webPdfInput = getEl<HTMLInputElement>('web-pdf-input');
+    this.webPdfInput = getEl<HTMLInputElement>('web-file-input');
     this.libraryCount = getEl<HTMLElement>('library-count');
     this.btnAddPdfs = getEl<HTMLButtonElement>('btn-add-pdfs');
     this.btnAddFolder = getEl<HTMLButtonElement>('btn-add-folder');
@@ -107,6 +109,7 @@ export class LibraryUI {
     this.inspectorAuthor = getEl<HTMLElement>('inspector-author');
     this.inspectorPages = getEl<HTMLElement>('inspector-pages');
     this.inspectorFormat = getEl<HTMLElement>('inspector-format');
+    this.inspectorRtlBtn = getEl<HTMLButtonElement>('inspector-rtl-btn');
     this.inspectorShelfSelect = getEl<HTMLSelectElement>('inspector-shelf-select');
     this.inspectorOpenBtn = getEl<HTMLButtonElement>('inspector-open-btn');
     this.inspectorDeleteBtn = getEl<HTMLButtonElement>('inspector-delete-btn');
@@ -163,6 +166,11 @@ export class LibraryUI {
       const val = this.inspectorShelfSelect.value;
       const shelfId = val === '' ? null : val;
       void this.handlers.onMoveBookToShelf(this.currentBook.id, shelfId);
+    });
+
+    this.inspectorRtlBtn.addEventListener('click', () => {
+      if (!this.currentBook) return;
+      void this.handlers.onToggleBookRtl(this.currentBook.id, !this.currentBook.rtl);
     });
 
     this.inspectorOpenBtn.addEventListener('click', () => {
@@ -305,6 +313,8 @@ export class LibraryUI {
     this.inspectorAuthor.textContent = book.author || 'Unknown author';
     this.inspectorPages.textContent = `${book.pageCount} ${book.pageCount === 1 ? 'page' : 'pages'}`;
     this.inspectorFormat.textContent = book.format.toUpperCase();
+    this.inspectorRtlBtn.textContent = book.rtl ? 'RTL · عربي' : 'LTR';
+    this.inspectorRtlBtn.classList.toggle('active', Boolean(book.rtl));
 
     this.inspectorCover.innerHTML = '';
     if (book.coverData) {
@@ -316,6 +326,11 @@ export class LibraryUI {
       const fallback = document.createElement('div');
       fallback.className = 'cover-fallback';
       fallback.style.background = `linear-gradient(155deg, ${book.spineColor}, #1e1915)`;
+      if (book.rtl) {
+        fallback.dir = 'rtl';
+        fallback.style.borderLeft = 'none';
+        fallback.style.borderRight = '10px solid rgba(0, 0, 0, 0.22)';
+      }
 
       const titleEl = document.createElement('div');
       titleEl.className = 'cover-fallback-title';

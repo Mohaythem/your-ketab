@@ -1,12 +1,14 @@
 import './styles.css';
 import { getBridge } from './bridge';
-import type { Book, Bookmark, InkStroke, Shelf } from './bridge';
+import type { Book, BookFormat, Bookmark, InkStroke, PlatformBridge, Shelf } from './bridge';
 import { Stage } from './scene/stage';
 import { DEFAULT_ATMOSPHERE, parseAtmosphereSettings } from './scene/paper-presets';
 import type { AtmosphereSettings } from './scene/paper-presets';
-import { extractPdfMetadata } from './reader/pdf-meta';
+import { cleanFilename, deriveSpineColor, extractPdfMetadata } from './reader/pdf-meta';
 import { openBookSource, type PageSource } from './reader/pdf-engine';
 import { exportAnnotatedPdf } from './reader/export-pdf';
+import { parseEpub, parseMarkdown, parsePlainText } from './typeset/parsers';
+import { detectRtl, type TypesetStyleId } from './typeset/styles';
 import { LibraryUI } from './ui/library-ui';
 import type { SortMode } from './ui/library-ui';
 import { ReaderUI } from './ui/reader-ui';
@@ -20,6 +22,80 @@ async function bootstrap(): Promise<void> {
 
   const stage = new Stage(canvas);
   const bridge = getBridge();
+  const webBytesCache = new Map<string, Uint8Array>();
+
+  const effectiveBridge: PlatformBridge =
+    bridge.mode === 'web'
+      ? new Proxy(bridge, {
+          get(target, prop, receiver) {
+            if (prop === 'readFileBytes') {
+              return async (filePath: string): Promise<Uint8Array> => {
+                const cached = webBytesCache.get(filePath);
+                if (cached) return cached;
+                return target.readFileBytes(filePath);
+              };
+            }
+            const val = Reflect.get(target, prop, receiver);
+            return typeof val === 'function' ? val.bind(target) : val;
+          },
+        })
+      : bridge;
+
+  const detectBookFormat = (filename: string): BookFormat | null => {
+    const lower = filename.toLowerCase();
+    if (lower.endsWith('.pdf')) return 'pdf';
+    if (lower.endsWith('.epub')) return 'epub';
+    if (lower.endsWith('.txt')) return 'txt';
+    if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'md';
+    return null;
+  };
+
+  const extractBookMetadata = async (
+    bytes: Uint8Array,
+    filename: string,
+    format: BookFormat,
+  ): Promise<{
+    title: string;
+    author: string;
+    pageCount: number;
+    aspect: number;
+    spineColor: string;
+    coverData: string | null;
+    rtl: boolean;
+  }> => {
+    if (format === 'pdf') {
+      const meta = await extractPdfMetadata(bytes, filename);
+      return {
+        ...meta,
+        rtl: detectRtl(meta.title),
+      };
+    }
+
+    const fallbackTitle = cleanFilename(filename.replace(/\.(epub|txt|md|markdown)$/i, ''));
+    const doc =
+      format === 'epub'
+        ? parseEpub(bytes, fallbackTitle)
+        : format === 'md'
+          ? parseMarkdown(new TextDecoder().decode(bytes), fallbackTitle)
+          : parsePlainText(new TextDecoder().decode(bytes), fallbackTitle);
+
+    const charCount = doc.chapters.reduce(
+      (sum, ch) =>
+        sum + ch.heading.length + ch.paragraphs.reduce((pSum, p) => pSum + p.length, 0),
+      0,
+    );
+    const estimatedPages = Math.max(4, Math.ceil(charCount / 1200) + 1);
+
+    return {
+      title: doc.title || fallbackTitle,
+      author: doc.author || '',
+      pageCount: estimatedPages,
+      aspect: 0.7,
+      spineColor: deriveSpineColor(doc.title || fallbackTitle),
+      coverData: null,
+      rtl: doc.rtl,
+    };
+  };
 
   let shelves: Shelf[] = [];
   let allBooks: Book[] = [];
@@ -107,9 +183,9 @@ async function bootstrap(): Promise<void> {
     ui.setStatus(`${runtimeLabel} · ${allBooks.length} ${bookWord} across ${shelves.length} ${shelfWord}`);
   };
 
-  const importPdfPaths = async (paths: string[]): Promise<void> => {
+  const importBookPaths = async (paths: string[]): Promise<void> => {
     if (paths.length === 0) return;
-    ui.setBusy(true, `Importing ${paths.length} PDF${paths.length === 1 ? '' : 's'}…`);
+    ui.setBusy(true, `Importing ${paths.length} book${paths.length === 1 ? '' : 's'}…`);
     const targetShelfId = getDefaultShelfId();
     const existingPaths = new Set(allBooks.map((b) => b.filePath));
     let added = 0;
@@ -117,26 +193,29 @@ async function bootstrap(): Promise<void> {
 
     for (const filePath of paths) {
       if (existingPaths.has(filePath)) continue;
+      const format = detectBookFormat(filePath);
+      if (!format) continue;
       try {
-        const bytes = await bridge.readFileBytes(filePath);
-        const meta = await extractPdfMetadata(bytes, filePath);
+        const bytes = await effectiveBridge.readFileBytes(filePath);
+        const meta = await extractBookMetadata(bytes, filePath, format);
         const created = await bridge.addBook({
           title: meta.title,
           author: meta.author,
           filePath,
-          format: 'pdf',
+          format,
           pageCount: meta.pageCount,
           aspect: meta.aspect,
           spineColor: meta.spineColor,
           shelfId: targetShelfId,
           coverData: meta.coverData,
+          rtl: meta.rtl,
         });
         allBooks.push(created);
         existingPaths.add(filePath);
         added++;
       } catch (err) {
         failed++;
-        console.error('Failed to import PDF:', filePath, err);
+        console.error('Failed to import book:', filePath, err);
       }
     }
 
@@ -146,44 +225,54 @@ async function bootstrap(): Promise<void> {
     if (added > 0) {
       ui.showToast(`Added ${added} ${added === 1 ? 'book' : 'books'} to your shelf`);
     } else if (failed > 0) {
-      ui.showToast(`Could not import ${failed} PDF${failed === 1 ? '' : 's'}`, 'error');
+      ui.showToast(`Could not import ${failed} file${failed === 1 ? '' : 's'}`, 'error');
     } else {
-      ui.showToast('Selected PDFs are already in your library');
+      ui.showToast('Selected books are already in your library');
     }
   };
 
   const importWebFiles = async (files: FileList): Promise<void> => {
-    const fileArray = Array.from(files).filter((f) => f.name.toLowerCase().endsWith('.pdf'));
+    const fileArray = Array.from(files).filter((f) => detectBookFormat(f.name) !== null);
     if (fileArray.length === 0) {
-      ui.showToast('Please select one or more PDF files', 'error');
+      ui.showToast('Please select PDF, EPUB, TXT, or Markdown files', 'error');
       return;
     }
 
-    ui.setBusy(true, `Importing ${fileArray.length} PDF${fileArray.length === 1 ? '' : 's'}…`);
+    ui.setBusy(true, `Importing ${fileArray.length} book${fileArray.length === 1 ? '' : 's'}…`);
     const targetShelfId = getDefaultShelfId();
     let added = 0;
     let failed = 0;
 
     for (const file of fileArray) {
+      const format = detectBookFormat(file.name);
+      if (!format) continue;
       try {
-        const buffer = await file.arrayBuffer();
-        const meta = await extractPdfMetadata(buffer, file.name);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const virtualPath = `web://${file.name}`;
+        webBytesCache.set(virtualPath, bytes);
+        const meta = await extractBookMetadata(bytes, file.name, format);
         const created = await bridge.addBook({
           title: meta.title,
           author: meta.author,
-          filePath: `web://${file.name}`,
-          format: 'pdf',
+          filePath: virtualPath,
+          format,
           pageCount: meta.pageCount,
           aspect: meta.aspect,
           spineColor: meta.spineColor,
           shelfId: targetShelfId,
           coverData: meta.coverData,
+          rtl: meta.rtl,
         });
-        allBooks.push(created);
+        const existingIdx = allBooks.findIndex((b) => b.id === created.id);
+        if (existingIdx >= 0) {
+          allBooks[existingIdx] = created;
+        } else {
+          allBooks.push(created);
+        }
         added++;
       } catch (err) {
         failed++;
-        console.error('Failed to import web PDF:', file.name, err);
+        console.error('Failed to import web book:', file.name, err);
       }
     }
 
@@ -194,7 +283,7 @@ async function bootstrap(): Promise<void> {
       ui.showToast(`Added ${added} ${added === 1 ? 'book' : 'books'} to your shelf`);
     }
     if (failed > 0) {
-      ui.showToast(`Could not read ${failed} PDF${failed === 1 ? '' : 's'}`, 'error');
+      ui.showToast(`Could not read ${failed} file${failed === 1 ? '' : 's'}`, 'error');
     }
   };
 
@@ -206,8 +295,8 @@ async function bootstrap(): Promise<void> {
       }
       void (async () => {
         try {
-          const paths = await bridge.pickPdfFiles();
-          await importPdfPaths(paths);
+          const paths = await bridge.pickBookFiles();
+          await importBookPaths(paths);
         } catch (err) {
           ui.showToast(`Could not open file picker: ${err instanceof Error ? err.message : String(err)}`, 'error');
         }
@@ -219,15 +308,15 @@ async function bootstrap(): Promise<void> {
         try {
           const folder = await bridge.pickFolder();
           if (!folder) return;
-          ui.setBusy(true, 'Scanning folder for PDFs…');
+          ui.setBusy(true, 'Scanning folder for books…');
           const paths = await bridge.scanPdfFolder(folder);
           if (paths.length === 0) {
             ui.setBusy(false);
             refreshView();
-            ui.showToast('No PDF files found in that folder');
+            ui.showToast('No supported books found in that folder');
             return;
           }
-          await importPdfPaths(paths);
+          await importBookPaths(paths);
         } catch (err) {
           ui.setBusy(false);
           refreshView();
@@ -298,6 +387,17 @@ async function bootstrap(): Promise<void> {
         ui.showToast(`Moved to ${shelfName}`);
       } catch (err) {
         ui.showToast(`Could not update shelf: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+
+    onToggleBookRtl: async (bookId, rtl) => {
+      try {
+        const updated = await bridge.updateBook(bookId, { rtl });
+        allBooks = allBooks.map((b) => (b.id === bookId ? updated : b));
+        refreshView();
+        ui.showToast(rtl ? 'Reading direction set to RTL (Arabic)' : 'Reading direction set to LTR');
+      } catch (err) {
+        ui.showToast(`Could not update reading direction: ${err instanceof Error ? err.message : String(err)}`, 'error');
       }
     },
 
@@ -398,7 +498,12 @@ async function bootstrap(): Promise<void> {
       if (!readerBook || !activeSource) return;
       readerUI.setExportBusy(true);
       try {
-        const savedPath = await exportAnnotatedPdf(readerBook, activeSource, marksByPage, bridge);
+        const savedPath = await exportAnnotatedPdf(
+          readerBook,
+          activeSource,
+          marksByPage,
+          effectiveBridge,
+        );
         if (savedPath) {
           ui.showToast(`Exported annotated PDF: ${savedPath}`);
         }
@@ -407,6 +512,14 @@ async function bootstrap(): Promise<void> {
       } finally {
         readerUI.setExportBusy(false);
       }
+    },
+    onTypesetStyleChange: (style: TypesetStyleId) => {
+      const sourceWithStyle = activeSource as
+        | (PageSource & { setStyle?: (styleId: TypesetStyleId) => void })
+        | null;
+      if (!sourceWithStyle?.setStyle) return;
+      sourceWithStyle.setStyle(style);
+      void stage.refreshSpread();
     },
   });
 
@@ -437,19 +550,30 @@ async function bootstrap(): Promise<void> {
       selectedBookId = null;
       stage.selectBook(null);
       ui.setShelfModeVisible(false);
-      readerUI.show(latestBook);
 
       const [source, loadedMarks, loadedBookmarks] = await Promise.all([
-        openBookSource(latestBook, bridge),
+        openBookSource(latestBook, effectiveBridge),
         bridge.listBookMarks(latestBook.id),
         bridge.listBookmarks(latestBook.id),
       ]);
       activeSource = source;
       marksByPage = { ...loadedMarks };
       bookBookmarks = loadedBookmarks;
+
+      const isTypeset = typeof (source as { setStyle?: unknown }).setStyle === 'function';
+      const syncedBook =
+        source.pageCount !== latestBook.pageCount
+          ? { ...latestBook, pageCount: source.pageCount }
+          : latestBook;
+      readerBook = syncedBook;
+
+      readerUI.show(syncedBook, {
+        isTypeset,
+        typesetStyle: syncedBook.rtl ? 'arabic' : 'classic',
+      });
       readerUI.setBookmarks(bookBookmarks);
 
-      await stage.openBook(latestBook, source);
+      await stage.openBook(syncedBook, source);
       stage.loadBookMarks(marksByPage);
 
       const now = Date.now();

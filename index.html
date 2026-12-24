@@ -13,11 +13,11 @@
   <body>
     <canvas id="stage" aria-label="3D Book Stage"></canvas>
 
-    <!-- Hidden file input for Web Preview PDF import -->
+    <!-- Hidden file input for Web Preview multi-format book import -->
     <input
-      id="web-pdf-input"
+      id="web-file-input"
       type="file"
-      accept=".pdf,application/pdf"
+      accept=".pdf,.epub,.txt,.md,application/pdf,application/epub+zip,text/plain,text/markdown"
       multiple
       hidden
     />
@@ -33,7 +33,7 @@
 
         <div class="toolbar-actions">
           <button id="btn-add-pdfs" class="btn btn-primary" type="button">
-            + Add PDFs
+            + Add Books
           </button>
           <button id="btn-add-folder" class="btn" type="button">
             + Folder
@@ -94,7 +94,7 @@
         <p class="empty-eyebrow">Editorial Reading Room</p>
         <h2 id="empty-title">Your bookshelf is quiet</h2>
         <p id="empty-subtitle">
-          Import PDFs from your computer, scan a folder, or explore the 3D shelf
+          Import PDF, EPUB, TXT, or Markdown books from your computer, scan a folder, or explore the 3D shelf
           with a curated sample collection.
         </p>
         <div id="empty-actions" class="empty-actions">
@@ -102,7 +102,7 @@
             Load Sample Books
           </button>
           <button id="empty-btn-pdfs" class="btn" type="button">
-            + Add PDFs
+            + Add Books
           </button>
           <button id="empty-btn-folder" class="btn" type="button">
             + Add Folder
@@ -144,6 +144,14 @@
         <div class="inspector-meta">
           <span id="inspector-pages" class="meta-chip">0 pages</span>
           <span id="inspector-format" class="meta-chip">PDF</span>
+          <button
+            id="inspector-rtl-btn"
+            class="meta-chip meta-chip-btn"
+            type="button"
+            title="Toggle reading direction (LTR / RTL)"
+          >
+            LTR
+          </button>
         </div>
 
         <div class="inspector-field">
@@ -207,9 +215,21 @@
         <div class="reader-book-info">
           <span id="reader-title" class="reader-title"></span>
           <span id="reader-author" class="reader-author"></span>
+          <span id="reader-rtl-badge" class="rtl-badge hidden">RTL · عربي</span>
         </div>
 
         <div class="reader-topbar-right">
+          <select
+            id="reader-typeset-select"
+            class="select-input reader-typeset-select hidden"
+            aria-label="Typography style"
+            title="Typography style"
+          >
+            <option value="classic">Style: Classic</option>
+            <option value="modern">Style: Modern</option>
+            <option value="manuscript">Style: Manuscript</option>
+            <option value="arabic">Style: Arabic</option>
+          </select>
           <button
             id="reader-candle-pill"
             class="btn candle-pill hidden"

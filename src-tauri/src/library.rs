@@ -11,10 +11,23 @@ pub enum LibraryError {
     Io(#[from] std::io::Error),
 }
 
-/// Recursively walks `folder_path` and returns sorted paths to all `.pdf` files
-/// (case-insensitive). Skips symlinks to avoid directory loops and ignores
-/// unreadable subdirectories.
-pub fn scan_pdf_folder(folder_path: &Path) -> Result<Vec<String>, LibraryError> {
+const SUPPORTED_BOOK_EXTENSIONS: &[&str] = &["pdf", "epub", "txt", "md"];
+
+fn is_supported_book_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| {
+            SUPPORTED_BOOK_EXTENSIONS
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+        })
+        .unwrap_or(false)
+}
+
+/// Recursively walks `folder_path` and returns sorted paths to all supported book files
+/// (`.pdf`, `.epub`, `.txt`, `.md`, case-insensitive). Skips symlinks to avoid directory
+/// loops and ignores unreadable subdirectories.
+pub fn scan_book_folder(folder_path: &Path) -> Result<Vec<String>, LibraryError> {
     if !folder_path.exists() {
         return Err(LibraryError::NotFound(
             folder_path.to_string_lossy().to_string(),
@@ -26,7 +39,7 @@ pub fn scan_pdf_folder(folder_path: &Path) -> Result<Vec<String>, LibraryError> 
         ));
     }
 
-    let mut pdfs = Vec::new();
+    let mut books = Vec::new();
     let mut stack: Vec<PathBuf> = vec![folder_path.to_path_buf()];
 
     while let Some(dir) = stack.pop() {
@@ -49,21 +62,19 @@ pub fn scan_pdf_folder(folder_path: &Path) -> Result<Vec<String>, LibraryError> 
             let path = entry.path();
             if file_type.is_dir() {
                 stack.push(path);
-            } else if file_type.is_file() {
-                let is_pdf = path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .map(|ext| ext.eq_ignore_ascii_case("pdf"))
-                    .unwrap_or(false);
-                if is_pdf {
-                    pdfs.push(path.to_string_lossy().to_string());
-                }
+            } else if file_type.is_file() && is_supported_book_path(&path) {
+                books.push(path.to_string_lossy().to_string());
             }
         }
     }
 
-    pdfs.sort();
-    Ok(pdfs)
+    books.sort();
+    Ok(books)
+}
+
+/// Backwards-compatible alias for `scan_book_folder`.
+pub fn scan_pdf_folder(folder_path: &Path) -> Result<Vec<String>, LibraryError> {
+    scan_book_folder(folder_path)
 }
 
 /// Reads the raw bytes of a file at `file_path`.
@@ -99,28 +110,34 @@ mod tests {
     }
 
     #[test]
-    fn scans_pdfs_recursively_and_ignores_non_pdfs() {
+    fn scans_all_book_formats_recursively_and_ignores_other_files() {
         let root = make_temp_dir();
         let nested = root.join("sub").join("deep");
         std::fs::create_dir_all(&nested).expect("create nested dirs");
 
-        let p1 = root.join("alpha.pdf");
-        let p2 = root.join("sub").join("Beta.PDF");
-        let p3 = nested.join("gamma.Pdf");
-        let ignored_txt = root.join("notes.txt");
-        let ignored_md = nested.join("readme.md");
+        let p_pdf = root.join("alpha.pdf");
+        let p_epub = root.join("sub").join("Beta.EPUB");
+        let p_txt = nested.join("notes.txt");
+        let p_md = nested.join("essay.MD");
+        let ignored_jpg = root.join("cover.jpg");
+        let ignored_rs = nested.join("main.rs");
 
-        std::fs::write(&p1, b"%PDF-1.4 alpha").unwrap();
-        std::fs::write(&p2, b"%PDF-1.4 beta").unwrap();
-        std::fs::write(&p3, b"%PDF-1.4 gamma").unwrap();
-        std::fs::write(&ignored_txt, b"hello").unwrap();
-        std::fs::write(&ignored_md, b"# title").unwrap();
+        std::fs::write(&p_pdf, b"%PDF-1.4 alpha").unwrap();
+        std::fs::write(&p_epub, b"PK\x03\x04 epub").unwrap();
+        std::fs::write(&p_txt, b"plain text").unwrap();
+        std::fs::write(&p_md, b"# Markdown").unwrap();
+        std::fs::write(&ignored_jpg, b"jpeg").unwrap();
+        std::fs::write(&ignored_rs, b"fn main() {}").unwrap();
 
         let found = scan_pdf_folder(&root).expect("scan folder");
-        assert_eq!(found.len(), 3);
-        assert!(found.contains(&p1.to_string_lossy().to_string()));
-        assert!(found.contains(&p2.to_string_lossy().to_string()));
-        assert!(found.contains(&p3.to_string_lossy().to_string()));
+        assert_eq!(found.len(), 4);
+        assert!(found.contains(&p_pdf.to_string_lossy().to_string()));
+        assert!(found.contains(&p_epub.to_string_lossy().to_string()));
+        assert!(found.contains(&p_txt.to_string_lossy().to_string()));
+        assert!(found.contains(&p_md.to_string_lossy().to_string()));
+
+        // Alias returns identical results
+        assert_eq!(scan_book_folder(&root).expect("scan alias"), found);
 
         // Verify sorted order
         let mut sorted = found.clone();
@@ -128,7 +145,7 @@ mod tests {
         assert_eq!(found, sorted);
 
         // Verify read_file_bytes
-        let bytes = read_file_bytes(&p1).expect("read bytes");
+        let bytes = read_file_bytes(&p_pdf).expect("read bytes");
         assert_eq!(bytes, b"%PDF-1.4 alpha");
 
         let _ = std::fs::remove_dir_all(&root);

@@ -86,6 +86,7 @@ export class OpenBook3D {
   readonly bookGroup: THREE.Group;
   readonly dimensions: OpenBookDimensions;
   readonly bookSeed: number;
+  readonly rtl: boolean;
 
   readonly leftPageMesh: THREE.Mesh;
   readonly rightPageMesh: THREE.Mesh;
@@ -113,6 +114,7 @@ export class OpenBook3D {
   constructor(book: BookLike, pageAspect: number, maxAnisotropy = 8) {
     this.maxAnisotropy = maxAnisotropy;
     this.bookSeed = seedFromBookId(book.id);
+    this.rtl = Boolean(book.rtl);
     this.blankCanvas = createBlankPageCanvas();
 
     const safeAspect = Number.isFinite(pageAspect) && pageAspect > 0
@@ -280,8 +282,10 @@ export class OpenBook3D {
     const p = Math.max(0, Math.min(1, progress));
     this.currentProgress = p;
     const total = this.dimensions.totalStackThickness;
-    const leftT = Math.max(0.008, total * (0.08 + 0.92 * p));
-    const rightT = Math.max(0.008, total * (0.08 + 0.92 * (1 - p)));
+    const leftRatio = this.rtl ? 0.08 + 0.92 * (1 - p) : 0.08 + 0.92 * p;
+    const rightRatio = this.rtl ? 0.08 + 0.92 * p : 0.08 + 0.92 * (1 - p);
+    const leftT = Math.max(0.008, total * leftRatio);
+    const rightT = Math.max(0.008, total * rightRatio);
 
     const halfW = this.dimensions.pageWidth / 2;
 

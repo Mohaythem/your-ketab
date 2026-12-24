@@ -303,6 +303,21 @@ export class WebBridge implements PlatformBridge {
     return paths;
   }
 
+  async pickBookFiles(): Promise<string[]> {
+    const files = await openBrowserFilePicker({
+      multiple: true,
+      directory: false,
+      accept: '.pdf,.epub,.txt,.md,application/pdf,application/epub+zip,text/plain,text/markdown',
+    });
+    const paths: string[] = [];
+    for (const file of files) {
+      const virtualPath = `web-file://${file.name}`;
+      this.fileCache.set(virtualPath, file);
+      paths.push(virtualPath);
+    }
+    return paths;
+  }
+
   async pickFolder(): Promise<string | null> {
     const files = await openBrowserFilePicker({
       multiple: true,
@@ -313,23 +328,35 @@ export class WebBridge implements PlatformBridge {
     const firstRel = files[0].webkitRelativePath || files[0].name;
     const rootName = firstRel.includes('/') ? firstRel.split('/')[0] : 'folder';
     const folderPath = `web-folder://${rootName}`;
-    const pdfPaths: string[] = [];
+    const bookPaths: string[] = [];
 
     for (const file of files) {
-      if (!file.name.toLowerCase().endsWith('.pdf')) continue;
+      const lower = file.name.toLowerCase();
+      if (
+        !lower.endsWith('.pdf') &&
+        !lower.endsWith('.epub') &&
+        !lower.endsWith('.txt') &&
+        !lower.endsWith('.md')
+      ) {
+        continue;
+      }
       const rel = file.webkitRelativePath || `${rootName}/${file.name}`;
       const virtualPath = `web-folder://${rel}`;
       this.fileCache.set(virtualPath, file);
-      pdfPaths.push(virtualPath);
+      bookPaths.push(virtualPath);
     }
 
-    pdfPaths.sort();
-    this.folderCache.set(folderPath, pdfPaths);
+    bookPaths.sort();
+    this.folderCache.set(folderPath, bookPaths);
     return folderPath;
   }
 
   async scanPdfFolder(folderPath: string): Promise<string[]> {
     return [...(this.folderCache.get(folderPath) ?? [])];
+  }
+
+  cacheFileBytes(filePath: string, bytes: Uint8Array): void {
+    this.fileCache.set(filePath, bytes.slice());
   }
 
   async readFileBytes(filePath: string): Promise<Uint8Array> {

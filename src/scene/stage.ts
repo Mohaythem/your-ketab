@@ -47,8 +47,10 @@ interface PendingMarginDrag {
   startY: number;
   started: boolean;
   initializing: boolean;
-  targetLeft: number;
-  targetRight: number | null;
+  targetFirstPage: number;
+  targetSecondPage: number | null;
+  targetPhysLeftPage: number | null;
+  targetPhysRightPage: number | null;
   targetLeftCanvas: HTMLCanvasElement | null;
   targetRightCanvas: HTMLCanvasElement | null;
   targetLeftBase: HTMLCanvasElement | null;
@@ -100,11 +102,16 @@ export class Stage {
   private atmosphere: AtmosphereSettings = { ...DEFAULT_ATMOSPHERE };
   private readerSessionId = 0;
   private activeBookId: string | null = null;
+  private isBookRtl = false;
   private activeSource: PageSource | null = null;
   private openBook3D: OpenBook3D | null = null;
   private pageTurner: PageTurner | null = null;
+  // Logical spread page numbers (e.g. 1 & 2)
   private currentLeftPage = 1;
   private currentRightPage: number | null = null;
+  // Physical 3D mesh page numbers (swapped in RTL mode: Right=1, Left=2)
+  private physLeftPage: number | null = 1;
+  private physRightPage: number | null = null;
 
   // Base rendered page canvases + composited (with ink) canvases
   private baseLeftCanvas: HTMLCanvasElement | null = null;
@@ -347,6 +354,7 @@ export class Stage {
 
     this.mode = 'reader';
     this.activeBookId = book.id;
+    this.isBookRtl = Boolean(book.rtl);
     this.activeSource = source;
     this.turnInFlight = false;
     this.pendingDrag = null;
@@ -418,16 +426,26 @@ export class Stage {
     await this.renderAndDisplaySpread(page, this.readerSessionId);
   }
 
+  /**
+   * Re-renders the currently open spread (e.g. after switching typography style on a typeset book).
+   */
+  async refreshSpread(): Promise<void> {
+    if (this.disposed || this.mode !== 'reader' || !this.activeSource) return;
+    await this.renderAndDisplaySpread(this.currentLeftPage, this.readerSessionId);
+  }
+
   async nextSpread(): Promise<void> {
     if (this.disposed || this.mode !== 'reader' || !this.activeSource || !this.openBook3D || !this.pageTurner) {
       return;
     }
     if (this.turnInFlight || this.pendingDrag?.started) return;
 
-    const targetLeft = nextSpreadPage(this.currentLeftPage, this.activeSource.pageCount);
-    if (targetLeft === this.currentLeftPage) return;
+    const targetFirst = nextSpreadPage(this.currentLeftPage, this.activeSource.pageCount);
+    if (targetFirst === this.currentLeftPage) return;
 
-    await this.animateTurnTo('forward', targetLeft);
+    // RTL books flip forward from LEFT -> RIGHT ('backward' visual turn direction)
+    const visualDir: TurnDirection = this.isBookRtl ? 'backward' : 'forward';
+    await this.animateTurnTo(visualDir, targetFirst);
   }
 
   async prevSpread(): Promise<void> {
@@ -436,10 +454,12 @@ export class Stage {
     }
     if (this.turnInFlight || this.pendingDrag?.started) return;
 
-    const targetLeft = prevSpreadPage(this.currentLeftPage, this.activeSource.pageCount);
-    if (targetLeft === this.currentLeftPage) return;
+    const targetFirst = prevSpreadPage(this.currentLeftPage, this.activeSource.pageCount);
+    if (targetFirst === this.currentLeftPage) return;
 
-    await this.animateTurnTo('backward', targetLeft);
+    // RTL books flip backward from RIGHT -> LEFT ('forward' visual turn direction)
+    const visualDir: TurnDirection = this.isBookRtl ? 'forward' : 'backward';
+    await this.animateTurnTo(visualDir, targetFirst);
   }
 
   setZoom(level: number): void {
@@ -472,6 +492,9 @@ export class Stage {
     this.isErasing = false;
     this.inkTool = 'none';
     this.activeBookId = null;
+    this.isBookRtl = false;
+    this.physLeftPage = null;
+    this.physRightPage = null;
     this.marksByPage.clear();
     this.inkHistory.clear();
     this.lastEditedPage = null;
@@ -511,17 +534,17 @@ export class Stage {
 
   private recompositeActiveSpread(): void {
     if (!this.openBook3D) return;
-    if (this.baseLeftCanvas) {
+    if (this.baseLeftCanvas && this.physLeftPage !== null) {
       this.currentLeftCanvas = this.compositePage(
-        this.currentLeftPage,
+        this.physLeftPage,
         this.baseLeftCanvas,
         this.currentLeftCanvas,
       );
       this.openBook3D.setLeftCanvas(this.currentLeftCanvas);
     }
-    if (this.baseRightCanvas && this.currentRightPage !== null) {
+    if (this.baseRightCanvas && this.physRightPage !== null) {
       this.currentRightCanvas = this.compositePage(
-        this.currentRightPage,
+        this.physRightPage,
         this.baseRightCanvas,
         this.currentRightCanvas,
       );
@@ -568,11 +591,9 @@ export class Stage {
     this.updateRaycaster(clientX, clientY);
     const hit = this.openBook3D.getPageHit(this.raycaster);
     if (!hit) return null;
-    if (hit.side === 'left') {
-      return { side: 'left', pageNum: this.currentLeftPage, u: hit.u, v: hit.v };
-    }
-    if (this.currentRightPage === null) return null;
-    return { side: 'right', pageNum: this.currentRightPage, u: hit.u, v: hit.v };
+    const pageNum = hit.side === 'left' ? this.physLeftPage : this.physRightPage;
+    if (pageNum === null) return null;
+    return { side: hit.side, pageNum, u: hit.u, v: hit.v };
   }
 
   private updateSideCanvasWithStrokes(side: 'left' | 'right', pageNum: number, strokes: InkStroke[]): void {
@@ -621,34 +642,80 @@ export class Stage {
     pageNum: number,
     source: PageSource,
   ): Promise<{
-    left: number;
-    right: number | null;
-    leftBase: HTMLCanvasElement;
+    firstPage: number;
+    secondPage: number | null;
+    physLeftPage: number | null;
+    physRightPage: number | null;
+    leftBase: HTMLCanvasElement | null;
     rightBase: HTMLCanvasElement | null;
-    leftCanvas: HTMLCanvasElement;
+    leftCanvas: HTMLCanvasElement | null;
     rightCanvas: HTMLCanvasElement | null;
   }> {
-    const { left, right } = normalizeSpread(pageNum, source.pageCount);
-    const [leftBase, rightBase] = await Promise.all([
-      source.renderPage(left),
-      right !== null ? source.renderPage(right) : Promise.resolve(null),
+    const { left: firstPage, right: secondPage } = normalizeSpread(pageNum, source.pageCount);
+    const [firstBase, secondBase] = await Promise.all([
+      source.renderPage(firstPage),
+      secondPage !== null ? source.renderPage(secondPage) : Promise.resolve(null),
     ]);
-    const leftCanvas = this.compositePage(left, leftBase);
-    const rightCanvas = rightBase && right !== null ? this.compositePage(right, rightBase) : null;
-    return { left, right, leftBase, rightBase, leftCanvas, rightCanvas };
+    const firstCanvas = this.compositePage(firstPage, firstBase);
+    const secondCanvas =
+      secondBase && secondPage !== null ? this.compositePage(secondPage, secondBase) : null;
+
+    if (this.isBookRtl) {
+      // RTL: Page 1 sits on the RIGHT mesh, Page 2 sits on the LEFT mesh
+      return {
+        firstPage,
+        secondPage,
+        physLeftPage: secondPage,
+        physRightPage: firstPage,
+        leftBase: secondBase,
+        rightBase: firstBase,
+        leftCanvas: secondCanvas,
+        rightCanvas: firstCanvas,
+      };
+    }
+
+    return {
+      firstPage,
+      secondPage,
+      physLeftPage: firstPage,
+      physRightPage: secondPage,
+      leftBase: firstBase,
+      rightBase: secondBase,
+      leftCanvas: firstCanvas,
+      rightCanvas: secondCanvas,
+    };
   }
 
   private loadShineThroughBacks(
-    leftPage: number,
-    rightPage: number | null,
+    physLeftPage: number | null,
+    physRightPage: number | null,
+    firstPage: number,
     session: number,
   ): void {
     const source = this.activeSource;
     if (!source) return;
 
-    const leftBackNum = leftPage > 1 ? leftPage - 1 : null;
+    const leftBackNum =
+      physLeftPage === null
+        ? null
+        : this.isBookRtl
+          ? physLeftPage + 1 <= source.pageCount
+            ? physLeftPage + 1
+            : null
+          : physLeftPage > 1
+            ? physLeftPage - 1
+            : null;
+
     const rightBackNum =
-      rightPage !== null && rightPage + 1 <= source.pageCount ? rightPage + 1 : null;
+      physRightPage === null
+        ? null
+        : this.isBookRtl
+          ? physRightPage > 1
+            ? physRightPage - 1
+            : null
+          : physRightPage + 1 <= source.pageCount
+            ? physRightPage + 1
+            : null;
 
     if (leftBackNum === null && rightBackNum === null) {
       this.openBook3D?.setBackCanvases(null, null);
@@ -662,7 +729,7 @@ export class Stage {
       if (
         this.disposed ||
         session !== this.readerSessionId ||
-        this.currentLeftPage !== leftPage ||
+        this.currentLeftPage !== firstPage ||
         !this.openBook3D
       ) {
         return;
@@ -676,33 +743,44 @@ export class Stage {
     const openBook = this.openBook3D;
     if (!source || !openBook) return;
 
-    const { left, right, leftBase, rightBase, leftCanvas, rightCanvas } =
-      await this.renderSpreadCanvases(page, source);
+    const {
+      firstPage,
+      secondPage,
+      physLeftPage,
+      physRightPage,
+      leftBase,
+      rightBase,
+      leftCanvas,
+      rightCanvas,
+    } = await this.renderSpreadCanvases(page, source);
     if (this.disposed || session !== this.readerSessionId || !this.openBook3D) return;
 
-    this.currentLeftPage = left;
-    this.currentRightPage = right;
+    this.currentLeftPage = firstPage;
+    this.currentRightPage = secondPage;
+    this.physLeftPage = physLeftPage;
+    this.physRightPage = physRightPage;
     this.baseLeftCanvas = leftBase;
     this.baseRightCanvas = rightBase;
     this.currentLeftCanvas = leftCanvas;
     this.currentRightCanvas = rightCanvas;
 
-    const progress = source.pageCount <= 1 ? 0 : (left - 1) / Math.max(1, source.pageCount - 1);
-    this.openBook3D.setPageNumbers(left, right);
+    const progress =
+      source.pageCount <= 1 ? 0 : (firstPage - 1) / Math.max(1, source.pageCount - 1);
+    this.openBook3D.setPageNumbers(physLeftPage ?? firstPage, physRightPage);
     this.openBook3D.setSpread(leftCanvas, rightCanvas, progress);
-    this.loadShineThroughBacks(left, right, session);
-    source.prefetchAround(left);
-    this.lighting.recordPageTurn(left);
+    this.loadShineThroughBacks(physLeftPage, physRightPage, firstPage, session);
+    source.prefetchAround(firstPage);
+    this.lighting.recordPageTurn(firstPage);
 
     this.emitInkHistoryChange();
     this.emitPageChange({
-      leftPage: left,
-      rightPage: right,
+      leftPage: firstPage,
+      rightPage: secondPage,
       pageCount: source.pageCount,
     });
   }
 
-  private async animateTurnTo(direction: TurnDirection, targetLeftPage: number): Promise<void> {
+  private async animateTurnTo(direction: TurnDirection, targetFirstPage: number): Promise<void> {
     const source = this.activeSource;
     const openBook = this.openBook3D;
     const turner = this.pageTurner;
@@ -713,8 +791,16 @@ export class Stage {
     this.loupe.hide();
 
     try {
-      const { left, right, leftBase, rightBase, leftCanvas, rightCanvas } =
-        await this.renderSpreadCanvases(targetLeftPage, source);
+      const {
+        firstPage,
+        secondPage,
+        physLeftPage,
+        physRightPage,
+        leftBase,
+        rightBase,
+        leftCanvas,
+        rightCanvas,
+      } = await this.renderSpreadCanvases(targetFirstPage, source);
       if (this.disposed || session !== this.readerSessionId || !this.openBook3D || !this.pageTurner) {
         return;
       }
@@ -724,10 +810,12 @@ export class Stage {
       let backLeaf: HTMLCanvasElement | null;
 
       if (direction === 'forward') {
+        // Visual RIGHT -> LEFT turn
         frontLeaf = this.currentRightCanvas;
         backLeaf = leftCanvas;
         openBook.setRightCanvas(rightCanvas);
       } else {
+        // Visual LEFT -> RIGHT turn
         frontLeaf = this.currentLeftCanvas;
         backLeaf = rightCanvas;
         openBook.setLeftCanvas(leftCanvas);
@@ -737,24 +825,27 @@ export class Stage {
       if (this.disposed || session !== this.readerSessionId || !this.openBook3D) return;
 
       if (completed) {
-        this.currentLeftPage = left;
-        this.currentRightPage = right;
+        this.currentLeftPage = firstPage;
+        this.currentRightPage = secondPage;
+        this.physLeftPage = physLeftPage;
+        this.physRightPage = physRightPage;
         this.baseLeftCanvas = leftBase;
         this.baseRightCanvas = rightBase;
         this.currentLeftCanvas = leftCanvas;
         this.currentRightCanvas = rightCanvas;
 
-        const progress = source.pageCount <= 1 ? 0 : (left - 1) / Math.max(1, source.pageCount - 1);
-        this.openBook3D.setPageNumbers(left, right);
+        const progress =
+          source.pageCount <= 1 ? 0 : (firstPage - 1) / Math.max(1, source.pageCount - 1);
+        this.openBook3D.setPageNumbers(physLeftPage ?? firstPage, physRightPage);
         this.openBook3D.setSpread(leftCanvas, rightCanvas, progress);
-        this.loadShineThroughBacks(left, right, session);
-        source.prefetchAround(left);
-        this.lighting.recordPageTurn(left);
+        this.loadShineThroughBacks(physLeftPage, physRightPage, firstPage, session);
+        source.prefetchAround(firstPage);
+        this.lighting.recordPageTurn(firstPage);
 
         this.emitInkHistoryChange();
         this.emitPageChange({
-          leftPage: left,
-          rightPage: right,
+          leftPage: firstPage,
+          rightPage: secondPage,
           pageCount: source.pageCount,
         });
       }
@@ -774,8 +865,16 @@ export class Stage {
     const session = this.readerSessionId;
     drag.initializing = true;
 
-    const { left, right, leftBase, rightBase, leftCanvas, rightCanvas } =
-      await this.renderSpreadCanvases(drag.targetLeft, source);
+    const {
+      firstPage,
+      secondPage,
+      physLeftPage,
+      physRightPage,
+      leftBase,
+      rightBase,
+      leftCanvas,
+      rightCanvas,
+    } = await this.renderSpreadCanvases(drag.targetFirstPage, source);
     if (
       this.disposed ||
       session !== this.readerSessionId ||
@@ -786,8 +885,10 @@ export class Stage {
       return;
     }
 
-    drag.targetLeft = left;
-    drag.targetRight = right;
+    drag.targetFirstPage = firstPage;
+    drag.targetSecondPage = secondPage;
+    drag.targetPhysLeftPage = physLeftPage;
+    drag.targetPhysRightPage = physRightPage;
     drag.targetLeftBase = leftBase;
     drag.targetRightBase = rightBase;
     drag.targetLeftCanvas = leftCanvas;
@@ -818,24 +919,36 @@ export class Stage {
       const completed = await turner.endDrag();
       if (this.disposed || session !== this.readerSessionId || !this.openBook3D) return;
 
-      if (completed && drag.targetLeftCanvas && drag.targetLeftBase) {
-        this.currentLeftPage = drag.targetLeft;
-        this.currentRightPage = drag.targetRight;
+      if (completed) {
+        this.currentLeftPage = drag.targetFirstPage;
+        this.currentRightPage = drag.targetSecondPage;
+        this.physLeftPage = drag.targetPhysLeftPage;
+        this.physRightPage = drag.targetPhysRightPage;
         this.baseLeftCanvas = drag.targetLeftBase;
         this.baseRightCanvas = drag.targetRightBase;
         this.currentLeftCanvas = drag.targetLeftCanvas;
         this.currentRightCanvas = drag.targetRightCanvas;
         const progress =
-          source.pageCount <= 1 ? 0 : (drag.targetLeft - 1) / Math.max(1, source.pageCount - 1);
-        this.openBook3D.setPageNumbers(drag.targetLeft, drag.targetRight);
+          source.pageCount <= 1
+            ? 0
+            : (drag.targetFirstPage - 1) / Math.max(1, source.pageCount - 1);
+        this.openBook3D.setPageNumbers(
+          drag.targetPhysLeftPage ?? drag.targetFirstPage,
+          drag.targetPhysRightPage,
+        );
         this.openBook3D.setSpread(drag.targetLeftCanvas, drag.targetRightCanvas, progress);
-        this.loadShineThroughBacks(drag.targetLeft, drag.targetRight, session);
-        source.prefetchAround(drag.targetLeft);
-        this.lighting.recordPageTurn(drag.targetLeft);
+        this.loadShineThroughBacks(
+          drag.targetPhysLeftPage,
+          drag.targetPhysRightPage,
+          drag.targetFirstPage,
+          session,
+        );
+        source.prefetchAround(drag.targetFirstPage);
+        this.lighting.recordPageTurn(drag.targetFirstPage);
         this.emitInkHistoryChange();
         this.emitPageChange({
-          leftPage: drag.targetLeft,
-          rightPage: drag.targetRight,
+          leftPage: drag.targetFirstPage,
+          rightPage: drag.targetSecondPage,
           pageCount: source.pageCount,
         });
       } else {
@@ -1063,21 +1176,23 @@ export class Stage {
     const marginSide = this.hitTestReaderMargin(e.clientX, e.clientY);
     if (!marginSide) return;
 
-    const direction: TurnDirection = marginSide === 'right' ? 'forward' : 'backward';
-    const targetLeft =
-      direction === 'forward'
-        ? nextSpreadPage(this.currentLeftPage, this.activeSource.pageCount)
-        : prevSpreadPage(this.currentLeftPage, this.activeSource.pageCount);
-    if (targetLeft === this.currentLeftPage) return;
+    const visualDirection: TurnDirection = marginSide === 'right' ? 'forward' : 'backward';
+    const isAdvancing = this.isBookRtl ? marginSide === 'left' : marginSide === 'right';
+    const targetFirstPage = isAdvancing
+      ? nextSpreadPage(this.currentLeftPage, this.activeSource.pageCount)
+      : prevSpreadPage(this.currentLeftPage, this.activeSource.pageCount);
+    if (targetFirstPage === this.currentLeftPage) return;
 
     this.pendingDrag = {
-      direction,
+      direction: visualDirection,
       startX: e.clientX,
       startY: e.clientY,
       started: false,
       initializing: false,
-      targetLeft,
-      targetRight: null,
+      targetFirstPage,
+      targetSecondPage: null,
+      targetPhysLeftPage: null,
+      targetPhysRightPage: null,
       targetLeftBase: null,
       targetRightBase: null,
       targetLeftCanvas: null,
@@ -1202,7 +1317,10 @@ export class Stage {
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
     if (dx * dx + dy * dy <= 64 && !drag.initializing) {
-      if (drag.direction === 'forward') {
+      const isAdvancing = this.isBookRtl
+        ? drag.direction === 'backward'
+        : drag.direction === 'forward';
+      if (isAdvancing) {
         void this.nextSpread();
       } else {
         void this.prevSpread();
@@ -1216,15 +1334,18 @@ export class Stage {
     const hit = this.openBook3D.getPageHit(this.raycaster);
     if (!hit) return null;
 
+    const canNext =
+      nextSpreadPage(this.currentLeftPage, this.activeSource.pageCount) !== this.currentLeftPage;
+    const canPrev =
+      prevSpreadPage(this.currentLeftPage, this.activeSource.pageCount) !== this.currentLeftPage;
+
     if (hit.side === 'right' && hit.u >= 0.72) {
-      const canNext =
-        nextSpreadPage(this.currentLeftPage, this.activeSource.pageCount) !== this.currentLeftPage;
-      return canNext ? 'right' : null;
+      const allowed = this.isBookRtl ? canPrev : canNext;
+      return allowed ? 'right' : null;
     }
     if (hit.side === 'left' && hit.u <= 0.28) {
-      const canPrev =
-        prevSpreadPage(this.currentLeftPage, this.activeSource.pageCount) !== this.currentLeftPage;
-      return canPrev ? 'left' : null;
+      const allowed = this.isBookRtl ? canNext : canPrev;
+      return allowed ? 'left' : null;
     }
     return null;
   }

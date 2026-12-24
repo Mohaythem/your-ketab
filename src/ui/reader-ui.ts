@@ -1,4 +1,5 @@
 import type { Book, Bookmark, InkTool, SearchHit } from '../bridge';
+import type { TypesetStyleId } from '../typeset/styles';
 
 export interface ReaderUIHandlers {
   onClose: () => void;
@@ -14,6 +15,7 @@ export interface ReaderUIHandlers {
   onToggleBookmark: (page: number) => Promise<void>;
   onDeleteBookmark: (id: string) => Promise<void>;
   onExportPdf: () => Promise<void>;
+  onTypesetStyleChange: (style: TypesetStyleId) => void;
 }
 
 function getEl<T extends HTMLElement>(id: string): T {
@@ -33,6 +35,8 @@ export class ReaderUI {
   private readonly backBtn: HTMLButtonElement;
   private readonly titleEl: HTMLElement;
   private readonly authorEl: HTMLElement;
+  private readonly rtlBadge: HTMLElement;
+  private readonly typesetSelect: HTMLSelectElement;
   private readonly zoomOutBtn: HTMLButtonElement;
   private readonly zoomResetBtn: HTMLButtonElement;
   private readonly zoomInBtn: HTMLButtonElement;
@@ -66,6 +70,7 @@ export class ReaderUI {
   private readonly bookmarksList: HTMLElement;
 
   private visible = false;
+  private isRtl = false;
   private currentZoom = 1.0;
   private pageCount = 1;
   private currentLeftPage = 1;
@@ -84,6 +89,8 @@ export class ReaderUI {
     this.backBtn = getEl<HTMLButtonElement>('reader-back-btn');
     this.titleEl = getEl<HTMLElement>('reader-title');
     this.authorEl = getEl<HTMLElement>('reader-author');
+    this.rtlBadge = getEl<HTMLElement>('reader-rtl-badge');
+    this.typesetSelect = getEl<HTMLSelectElement>('reader-typeset-select');
     this.zoomOutBtn = getEl<HTMLButtonElement>('reader-zoom-out');
     this.zoomResetBtn = getEl<HTMLButtonElement>('reader-zoom-reset');
     this.zoomInBtn = getEl<HTMLButtonElement>('reader-zoom-in');
@@ -170,6 +177,10 @@ export class ReaderUI {
 
     this.exportBtn.addEventListener('click', () => {
       void this.handlers.onExportPdf();
+    });
+
+    this.typesetSelect.addEventListener('change', () => {
+      this.handlers.onTypesetStyleChange(this.typesetSelect.value as TypesetStyleId);
     });
 
     const handleScrub = () => {
@@ -259,12 +270,26 @@ export class ReaderUI {
 
       switch (e.key) {
         case 'ArrowRight':
+          e.preventDefault();
+          if (this.isRtl) {
+            this.handlers.onPrevSpread();
+          } else {
+            this.handlers.onNextSpread();
+          }
+          break;
+        case 'ArrowLeft':
+          e.preventDefault();
+          if (this.isRtl) {
+            this.handlers.onNextSpread();
+          } else {
+            this.handlers.onPrevSpread();
+          }
+          break;
         case ' ':
         case 'PageDown':
           e.preventDefault();
           this.handlers.onNextSpread();
           break;
-        case 'ArrowLeft':
         case 'PageUp':
           e.preventDefault();
           this.handlers.onPrevSpread();
@@ -406,11 +431,22 @@ export class ReaderUI {
     this.handlers.onZoomChange(clamped);
   }
 
-  show(book: Book): void {
+  show(
+    book: Book,
+    options?: { isTypeset?: boolean; typesetStyle?: TypesetStyleId },
+  ): void {
     this.visible = true;
+    this.isRtl = Boolean(book.rtl);
     this.titleEl.textContent = book.title;
     this.authorEl.textContent = book.author || '';
     this.authorEl.classList.toggle('hidden', !book.author);
+    this.rtlBadge.classList.toggle('hidden', !this.isRtl);
+
+    const isTypeset = Boolean(options?.isTypeset);
+    this.typesetSelect.classList.toggle('hidden', !isTypeset);
+    if (isTypeset) {
+      this.typesetSelect.value = options?.typesetStyle ?? (this.isRtl ? 'arabic' : 'classic');
+    }
 
     const startPage = Math.max(1, Math.min(book.pageCount, book.currentPage || 1));
     const rightPage = startPage + 1 <= book.pageCount ? startPage + 1 : null;

@@ -1331,3 +1331,40 @@ body {
   text-align: center;
   padding: 12px 6px;
 }
+
+/* Wave 5 RTL & Typeset Controls */
+.meta-chip-btn {
+  cursor: pointer;
+  font-family: var(--font-sans);
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.meta-chip-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.meta-chip-btn.active {
+  background: rgba(122, 75, 42, 0.14);
+  border-color: var(--accent);
+  color: var(--accent-hover);
+  font-weight: 600;
+}
+
+.rtl-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(122, 75, 42, 0.14);
+  border: 1px solid rgba(122, 75, 42, 0.3);
+  color: var(--accent-hover);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.reader-typeset-select {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  font-size: 12px;
+}

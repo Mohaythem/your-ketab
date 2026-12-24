@@ -2,6 +2,9 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { Book, PlatformBridge, SearchHit } from '../bridge/types';
+import { TypesetPageSource } from '../typeset/engine';
+import { parseEpub, parseMarkdown, parsePlainText } from '../typeset/parsers';
+import type { TypesetStyleId } from '../typeset/styles';
 import { SamplePageSource } from './sample-pages';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -12,6 +15,7 @@ export interface PageSource {
   renderPage(pageNum: number, scale?: number): Promise<HTMLCanvasElement>;
   prefetchAround(pageNum: number): void;
   searchText(query: string): Promise<SearchHit[]>;
+  setStyle?(styleId: TypesetStyleId): void;
   dispose(): void;
 }
 
@@ -334,5 +338,28 @@ export async function openBookSource(
     return new SamplePageSource(book);
   }
   const bytes = await bridge.readFileBytes(book.filePath);
+
+  if (book.format === 'epub') {
+    const doc = parseEpub(bytes, book.title);
+    if (book.rtl) doc.rtl = true;
+    return new TypesetPageSource(doc, {
+      spineColor: book.spineColor,
+      aspect: book.aspect,
+    });
+  }
+
+  if (book.format === 'txt' || book.format === 'md') {
+    const text = new TextDecoder('utf-8').decode(bytes);
+    const doc =
+      book.format === 'md'
+        ? parseMarkdown(text, book.title)
+        : parsePlainText(text, book.title);
+    if (book.rtl) doc.rtl = true;
+    return new TypesetPageSource(doc, {
+      spineColor: book.spineColor,
+      aspect: book.aspect,
+    });
+  }
+
   return PdfPageSource.open(bytes, book.aspect);
 }

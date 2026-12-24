@@ -72,6 +72,16 @@ export class TauriBridge implements PlatformBridge {
     return Array.isArray(selected) ? selected : [selected];
   }
 
+  async pickBookFiles(): Promise<string[]> {
+    const selected = await open({
+      multiple: true,
+      directory: false,
+      filters: [{ name: 'Books', extensions: ['pdf', 'epub', 'txt', 'md'] }],
+    });
+    if (!selected) return [];
+    return Array.isArray(selected) ? selected : [selected];
+  }
+
   async pickFolder(): Promise<string | null> {
     const selected = await open({
       multiple: false,

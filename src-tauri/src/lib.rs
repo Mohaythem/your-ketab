@@ -61,6 +61,11 @@ fn scan_pdf_folder(folder_path: String) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
+fn scan_book_folder(folder_path: String) -> Result<Vec<String>, String> {
+    library::scan_book_folder(Path::new(&folder_path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn read_file_bytes(file_path: String) -> Result<Response, String> {
     let bytes = library::read_file_bytes(Path::new(&file_path)).map_err(|e| e.to_string())?;
     Ok(Response::new(bytes))
@@ -148,6 +153,7 @@ pub fn run() {
             update_book,
             delete_book,
             scan_pdf_folder,
+            scan_book_folder,
             read_file_bytes,
             write_file_bytes,
             get_page_marks,
