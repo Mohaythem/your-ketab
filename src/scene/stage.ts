@@ -128,10 +128,13 @@ export class Stage {
   private activeInkDraw: ActiveInkDraw | null = null;
   private isErasing = false;
 
-  // Reader zoom & pan state
+  // Reader zoom & pan state (target + smoothly damped current values)
   private zoom = 1.0;
+  private smoothZoom = 1.0;
   private panX = 0;
   private panY = 0;
+  private smoothPanX = 0;
+  private smoothPanY = 0;
   private isPanning = false;
   private panLastX = 0;
   private panLastY = 0;
@@ -372,6 +375,7 @@ export class Stage {
     this.openBook3D = new OpenBook3D(book, source.aspect, maxAniso);
     this.openBook3D.applyAtmosphere(this.atmosphere);
     this.openBook3D.updateLighting(this.lighting.getPaperLightUniforms());
+    this.openBook3D.startIntro();
 
     this.pageTurner = new PageTurner(
       this.openBook3D.dimensions.pageWidth,
@@ -390,14 +394,17 @@ export class Stage {
     this.canvas.style.cursor = 'default';
 
     this.zoom = 1.0;
+    this.smoothZoom = 1.0;
     this.panX = 0;
     this.panY = 0;
+    this.smoothPanX = 0;
+    this.smoothPanY = 0;
     this.emitZoomChange(this.zoom);
     this.emitInkHistoryChange();
 
     const targetZ = this.computeReaderCameraZ(this.camera.aspect);
-    this.camera.position.set(0, 0.14, targetZ + 0.55);
-    this.cameraLookAt.set(0, 0, 0);
+    this.camera.position.set(0, 0.24, targetZ + 0.72);
+    this.cameraLookAt.set(0, -0.02, 0);
 
     const startPage = book.currentPage > 0 ? book.currentPage : 1;
     await this.renderAndDisplaySpread(startPage, session);
@@ -413,7 +420,7 @@ export class Stage {
     this.canvas.style.cursor = 'default';
 
     const shelfZ = this.computeShelfCameraZ(this.camera.aspect);
-    this.camera.position.z = shelfZ + 0.45;
+    this.camera.position.set(this.camera.position.x * 0.3, 0.12, shelfZ + 0.55);
   }
 
   async goToPage(page: number): Promise<void> {
@@ -1395,23 +1402,29 @@ export class Stage {
 
       this.shelf.update(dt);
     } else {
+      const zoomAlpha = 1 - Math.exp(-10.5 * dt);
+      this.smoothZoom += (this.zoom - this.smoothZoom) * zoomAlpha;
+      this.smoothPanX += (this.panX - this.smoothPanX) * zoomAlpha;
+      this.smoothPanY += (this.panY - this.smoothPanY) * zoomAlpha;
+
       const baseZ = this.computeReaderCameraZ(this.camera.aspect);
-      const targetZ = baseZ / this.zoom;
+      const targetZ = baseZ / Math.max(MIN_ZOOM, this.smoothZoom);
       const parallaxFactor = this.zoom <= PAN_ZOOM_THRESHOLD && this.inkTool === 'none' ? 1 : 0;
-      const targetX = this.panX + this.pointerX * 0.025 * parallaxFactor;
-      const targetY = this.panY - this.pointerY * 0.015 * parallaxFactor;
+      const targetX = this.smoothPanX + this.pointerX * 0.025 * parallaxFactor;
+      const targetY = this.smoothPanY - this.pointerY * 0.015 * parallaxFactor;
       const camAlpha = 1 - Math.exp(-8.5 * dt);
 
       this.camera.position.x += (targetX - this.camera.position.x) * camAlpha;
       this.camera.position.y += (targetY - this.camera.position.y) * camAlpha;
       this.camera.position.z += (targetZ - this.camera.position.z) * camAlpha;
 
-      this.cameraLookAt.x += (this.panX - this.cameraLookAt.x) * camAlpha;
-      this.cameraLookAt.y += (this.panY - this.cameraLookAt.y) * camAlpha;
+      this.cameraLookAt.x += (this.smoothPanX - this.cameraLookAt.x) * camAlpha;
+      this.cameraLookAt.y += (this.smoothPanY - this.cameraLookAt.y) * camAlpha;
       this.cameraLookAt.z += (0 - this.cameraLookAt.z) * camAlpha;
       this.camera.lookAt(this.cameraLookAt);
 
       const paperLight = this.lighting.getPaperLightUniforms();
+      this.openBook3D?.update(dt);
       this.openBook3D?.updateLighting(paperLight);
       this.pageTurner?.updateLighting(paperLight);
       this.pageTurner?.update(dt);

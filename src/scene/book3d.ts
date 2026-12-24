@@ -60,7 +60,14 @@ export class Book3D {
   private readonly targetRotation = new THREE.Euler();
   private readonly selectedPosition = new THREE.Vector3();
 
+  // Tactile spring velocities for weighted hover, selection, and neighbor nudge
+  private readonly velPosition = new THREE.Vector3();
+  private velRotX = 0;
+  private velRotY = 0;
+  private velRotZ = 0;
+
   private state: BookVisualState = 'idle';
+  private neighborNudge: -1 | 0 | 1 = 0;
   private hoverMix = 0;
 
   private readonly geometries: THREE.BufferGeometry[] = [];
@@ -218,6 +225,10 @@ export class Book3D {
     if (snap) {
       this.group.position.copy(this.restPosition);
       this.group.rotation.copy(this.restRotation);
+      this.velPosition.set(0, 0, 0);
+      this.velRotX = 0;
+      this.velRotY = 0;
+      this.velRotZ = 0;
     }
   }
 
@@ -230,7 +241,14 @@ export class Book3D {
   }
 
   /**
-   * Frame-rate-independent smooth animation update.
+   * Gently parts immediate left (-1) or right (+1) neighbor books when an adjacent book is hovered.
+   */
+  setNeighborNudge(dir: -1 | 0 | 1): void {
+    this.neighborNudge = dir;
+  }
+
+  /**
+   * Frame-rate-independent spring-damped animation update.
    */
   update(dt: number): void {
     const clampedDt = Math.min(dt, 0.05);
@@ -238,35 +256,61 @@ export class Book3D {
 
     if (this.state === 'selected') {
       this.targetPosition.copy(this.selectedPosition);
-      // Angle the book cleanly toward the viewer to showcase the front cover
       this.targetRotation.set(-0.05, -0.42 * Math.PI * rtlSign, 0.02 * rtlSign);
     } else if (this.state === 'hover') {
       this.targetPosition.set(
         this.restPosition.x,
-        this.restPosition.y + 0.016,
-        this.restPosition.z + 0.145,
+        this.restPosition.y + 0.018,
+        this.restPosition.z + 0.155,
       );
       this.targetRotation.set(
-        -0.045,
-        this.restRotation.y - 0.075 * rtlSign,
+        -0.048,
+        this.restRotation.y - 0.08 * rtlSign,
         this.restRotation.z,
       );
     } else {
-      this.targetPosition.copy(this.restPosition);
-      this.targetRotation.copy(this.restRotation);
+      const nudgeX = this.neighborNudge * 0.016;
+      const nudgeTiltZ = -this.neighborNudge * 0.026; // ~1.5° outward lean
+      this.targetPosition.set(
+        this.restPosition.x + nudgeX,
+        this.restPosition.y,
+        this.restPosition.z,
+      );
+      this.targetRotation.set(
+        this.restRotation.x,
+        this.restRotation.y,
+        this.restRotation.z + nudgeTiltZ,
+      );
     }
 
-    const speed = this.state === 'selected' ? 8.5 : 10.5;
-    const alpha = 1 - Math.exp(-speed * clampedDt);
+    // Critically-damped spring integration (smooth, physically weighted, zero oscillation)
+    const omega = this.state === 'selected' ? 11.5 : 14.5;
+    const damping = 2 * omega;
 
-    this.group.position.lerp(this.targetPosition, alpha);
-    this.group.rotation.x += (this.targetRotation.x - this.group.rotation.x) * alpha;
-    this.group.rotation.y += (this.targetRotation.y - this.group.rotation.y) * alpha;
-    this.group.rotation.z += (this.targetRotation.z - this.group.rotation.z) * alpha;
+    const ax = omega * omega * (this.targetPosition.x - this.group.position.x) - damping * this.velPosition.x;
+    const ay = omega * omega * (this.targetPosition.y - this.group.position.y) - damping * this.velPosition.y;
+    const az = omega * omega * (this.targetPosition.z - this.group.position.z) - damping * this.velPosition.z;
+    this.velPosition.x += ax * clampedDt;
+    this.velPosition.y += ay * clampedDt;
+    this.velPosition.z += az * clampedDt;
+    this.group.position.x += this.velPosition.x * clampedDt;
+    this.group.position.y += this.velPosition.y * clampedDt;
+    this.group.position.z += this.velPosition.z * clampedDt;
+
+    const arx = omega * omega * (this.targetRotation.x - this.group.rotation.x) - damping * this.velRotX;
+    const ary = omega * omega * (this.targetRotation.y - this.group.rotation.y) - damping * this.velRotY;
+    const arz = omega * omega * (this.targetRotation.z - this.group.rotation.z) - damping * this.velRotZ;
+    this.velRotX += arx * clampedDt;
+    this.velRotY += ary * clampedDt;
+    this.velRotZ += arz * clampedDt;
+    this.group.rotation.x += this.velRotX * clampedDt;
+    this.group.rotation.y += this.velRotY * clampedDt;
+    this.group.rotation.z += this.velRotZ * clampedDt;
 
     // Subtle warm emissive lift on hover
+    const hoverAlpha = 1 - Math.exp(-11 * clampedDt);
     const targetHover = this.state === 'hover' ? 1 : 0;
-    this.hoverMix += (targetHover - this.hoverMix) * alpha;
+    this.hoverMix += (targetHover - this.hoverMix) * hoverAlpha;
     const emissiveIntensity = this.hoverMix * 0.08;
     for (const mat of this.highlightMaterials) {
       mat.emissive.setRGB(emissiveIntensity, emissiveIntensity * 0.92, emissiveIntensity * 0.78);

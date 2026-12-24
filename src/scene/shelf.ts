@@ -320,13 +320,40 @@ export class Shelf3D {
   }
 
   private syncBookStates(): void {
-    for (const [id, book3d] of this.bookMap.entries()) {
-      if (id === this.selectedId) {
+    let hoveredIndex = -1;
+    for (let i = 0; i < this.orderedBooks.length; i++) {
+      const book3d = this.orderedBooks[i];
+      book3d.setNeighborNudge(0);
+      if (book3d.id === this.selectedId) {
         book3d.setState('selected');
-      } else if (id === this.hoveredId) {
+      } else if (book3d.id === this.hoveredId) {
         book3d.setState('hover');
+        hoveredIndex = i;
       } else {
         book3d.setState('idle');
+      }
+    }
+
+    // Gently part immediate left & right neighbors on the same oak shelf row
+    if (hoveredIndex >= 0) {
+      const hoveredBook = this.orderedBooks[hoveredIndex];
+      const leftNeighbor = hoveredIndex > 0 ? this.orderedBooks[hoveredIndex - 1] : null;
+      const rightNeighbor =
+        hoveredIndex + 1 < this.orderedBooks.length ? this.orderedBooks[hoveredIndex + 1] : null;
+
+      if (
+        leftNeighbor &&
+        leftNeighbor.id !== this.selectedId &&
+        Math.abs(leftNeighbor.restPosition.y - hoveredBook.restPosition.y) < 0.05
+      ) {
+        leftNeighbor.setNeighborNudge(-1);
+      }
+      if (
+        rightNeighbor &&
+        rightNeighbor.id !== this.selectedId &&
+        Math.abs(rightNeighbor.restPosition.y - hoveredBook.restPosition.y) < 0.05
+      ) {
+        rightNeighbor.setNeighborNudge(1);
       }
     }
   }

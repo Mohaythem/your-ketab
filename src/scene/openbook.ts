@@ -111,6 +111,12 @@ export class OpenBook3D {
   private readonly maxAnisotropy: number;
   private currentProgress = 0;
 
+  // Smooth ~420ms intro settle-in animation
+  private introActive = false;
+  private introElapsed = 0;
+  private readonly introDuration = 0.42;
+  private readonly restPitchX = -0.075;
+
   constructor(book: BookLike, pageAspect: number, maxAnisotropy = 8) {
     this.maxAnisotropy = maxAnisotropy;
     this.bookSeed = seedFromBookId(book.id);
@@ -266,6 +272,38 @@ export class OpenBook3D {
 
     this.applyAtmosphere(DEFAULT_ATMOSPHERE);
     this.updateStacks(0);
+  }
+
+  /**
+   * Starts a gentle ~420ms ease-out scale & pitch settle when opening a book.
+   */
+  startIntro(): void {
+    this.introActive = true;
+    this.introElapsed = 0;
+    this.bookGroup.scale.setScalar(0.94);
+    this.bookGroup.rotation.x = this.restPitchX - 0.07;
+    this.bookGroup.position.y = -0.045;
+  }
+
+  /**
+   * Advances the intro settle animation.
+   */
+  update(dt: number): void {
+    if (!this.introActive) return;
+    this.introElapsed += Math.min(dt, 0.05);
+    const t = Math.min(1, this.introElapsed / this.introDuration);
+    const eased = 1 - Math.pow(1 - t, 3);
+
+    this.bookGroup.scale.setScalar(0.94 + 0.06 * eased);
+    this.bookGroup.rotation.x = this.restPitchX - 0.07 * (1 - eased);
+    this.bookGroup.position.y = -0.045 * (1 - eased);
+
+    if (t >= 1) {
+      this.introActive = false;
+      this.bookGroup.scale.setScalar(1);
+      this.bookGroup.rotation.x = this.restPitchX;
+      this.bookGroup.position.y = 0;
+    }
   }
 
   private createPageTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
