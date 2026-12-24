@@ -1,6 +1,31 @@
 import { invoke } from '@tauri-apps/api/core';
-import { open } from '@tauri-apps/plugin-dialog';
-import type { AppInfo, Book, BookInput, BookPatch, PlatformBridge, Shelf } from './types';
+import { open, save } from '@tauri-apps/plugin-dialog';
+import type {
+  AppInfo,
+  Book,
+  BookInput,
+  BookPatch,
+  Bookmark,
+  InkStroke,
+  PlatformBridge,
+  Shelf,
+} from './types';
+
+interface RawPageMarks {
+  bookId: string;
+  page: number;
+  strokesJson: string;
+  updatedAt: number;
+}
+
+function parseStrokesJson(raw: string): InkStroke[] {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as InkStroke[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 export class TauriBridge implements PlatformBridge {
   readonly mode = 'tauri' as const;
@@ -71,5 +96,55 @@ export class TauriBridge implements PlatformBridge {
 
   setSetting(key: string, value: string): Promise<void> {
     return invoke<void>('set_setting', { key, value });
+  }
+
+  async getPageMarks(bookId: string, page: number): Promise<InkStroke[]> {
+    const raw = await invoke<string>('get_page_marks', { bookId, page });
+    return parseStrokesJson(raw);
+  }
+
+  savePageMarks(bookId: string, page: number, strokes: InkStroke[]): Promise<void> {
+    return invoke<void>('save_page_marks', {
+      bookId,
+      page,
+      strokesJson: JSON.stringify(strokes),
+    });
+  }
+
+  async listBookMarks(bookId: string): Promise<Record<number, InkStroke[]>> {
+    const rows = await invoke<RawPageMarks[]>('list_book_marks', { bookId });
+    const out: Record<number, InkStroke[]> = {};
+    for (const row of rows) {
+      const strokes = parseStrokesJson(row.strokesJson);
+      if (strokes.length > 0) {
+        out[row.page] = strokes;
+      }
+    }
+    return out;
+  }
+
+  listBookmarks(bookId: string): Promise<Bookmark[]> {
+    return invoke<Bookmark[]>('list_bookmarks', { bookId });
+  }
+
+  addBookmark(bookId: string, page: number, label: string): Promise<Bookmark> {
+    return invoke<Bookmark>('add_bookmark', { bookId, page, label });
+  }
+
+  deleteBookmark(id: string): Promise<void> {
+    return invoke<void>('delete_bookmark', { id });
+  }
+
+  async saveExportedPdf(defaultFilename: string, bytes: Uint8Array): Promise<string | null> {
+    const targetPath = await save({
+      defaultPath: defaultFilename,
+      filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+    });
+    if (!targetPath) return null;
+    await invoke<void>('write_file_bytes', {
+      filePath: targetPath,
+      bytes: Array.from(bytes),
+    });
+    return targetPath;
   }
 }

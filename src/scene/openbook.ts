@@ -305,19 +305,49 @@ export class OpenBook3D {
   }
 
   setLeftCanvas(canvas: HTMLCanvasElement | null): void {
+    const nextCanvas = canvas ?? this.blankCanvas;
+    if (this.leftTexture && this.leftTexture.image === nextCanvas) {
+      this.leftTexture.needsUpdate = true;
+      return;
+    }
     const prev = this.leftTexture;
-    this.leftTexture = this.createPageTexture(canvas ?? this.blankCanvas);
+    this.leftTexture = this.createPageTexture(nextCanvas);
     this.leftPageMat.uniforms.uFrontMap.value = this.leftTexture;
     this.leftPageMat.uniforms.uHasFront.value = 1;
     prev?.dispose();
   }
 
   setRightCanvas(canvas: HTMLCanvasElement | null): void {
+    const nextCanvas = canvas ?? this.blankCanvas;
+    if (this.rightTexture && this.rightTexture.image === nextCanvas) {
+      this.rightTexture.needsUpdate = true;
+      return;
+    }
     const prev = this.rightTexture;
-    this.rightTexture = this.createPageTexture(canvas ?? this.blankCanvas);
+    this.rightTexture = this.createPageTexture(nextCanvas);
     this.rightPageMat.uniforms.uFrontMap.value = this.rightTexture;
     this.rightPageMat.uniforms.uHasFront.value = 1;
     prev?.dispose();
+  }
+
+  /**
+   * Raycasts against the curved left & right page meshes and returns
+   * normalized top-left page coordinates `(u, v)` in `[0..1, 0..1]`.
+   */
+  getPageHit(
+    raycaster: THREE.Raycaster,
+  ): { side: 'left' | 'right'; u: number; v: number } | null {
+    const hits = raycaster.intersectObjects([this.leftPageMesh, this.rightPageMesh], false);
+    if (hits.length === 0) return null;
+    const hit = hits[0];
+    const side = hit.object.userData.pageSide as 'left' | 'right' | undefined;
+    const uv = hit.uv;
+    if (!side || !uv) return null;
+    return {
+      side,
+      u: Math.max(0, Math.min(1, uv.x)),
+      v: Math.max(0, Math.min(1, 1 - uv.y)),
+    };
   }
 
   /**

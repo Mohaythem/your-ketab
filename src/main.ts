@@ -1,11 +1,12 @@
 import './styles.css';
 import { getBridge } from './bridge';
-import type { Book, Shelf } from './bridge';
+import type { Book, Bookmark, InkStroke, Shelf } from './bridge';
 import { Stage } from './scene/stage';
 import { DEFAULT_ATMOSPHERE, parseAtmosphereSettings } from './scene/paper-presets';
 import type { AtmosphereSettings } from './scene/paper-presets';
 import { extractPdfMetadata } from './reader/pdf-meta';
-import { openBookSource } from './reader/pdf-engine';
+import { openBookSource, type PageSource } from './reader/pdf-engine';
+import { exportAnnotatedPdf } from './reader/export-pdf';
 import { LibraryUI } from './ui/library-ui';
 import type { SortMode } from './ui/library-ui';
 import { ReaderUI } from './ui/reader-ui';
@@ -27,6 +28,9 @@ async function bootstrap(): Promise<void> {
   let searchQuery = '';
   let selectedBookId: string | null = null;
   let readerBook: Book | null = null;
+  let activeSource: PageSource | null = null;
+  let marksByPage: Record<number, InkStroke[]> = {};
+  let bookBookmarks: Bookmark[] = [];
   let openingBook = false;
   let pageSaveTimer: number | null = null;
   let pendingSavePage: { bookId: string; page: number } | null = null;
@@ -346,6 +350,64 @@ async function bootstrap(): Promise<void> {
     onZoomChange: (zoom) => {
       stage.setZoom(zoom);
     },
+    onInkToolChange: (tool) => {
+      stage.setInkTool(tool);
+    },
+    onUndoInk: () => {
+      stage.undoInk();
+    },
+    onRedoInk: () => {
+      stage.redoInk();
+    },
+    onLoupeToggle: (enabled) => {
+      stage.setLoupeEnabled(enabled);
+    },
+    onSearch: async (query) => {
+      if (!activeSource) return [];
+      return activeSource.searchText(query);
+    },
+    onToggleBookmark: async (page) => {
+      if (!readerBook) return;
+      try {
+        const existing = bookBookmarks.find((b) => b.page === page);
+        if (existing) {
+          await bridge.deleteBookmark(existing.id);
+          bookBookmarks = bookBookmarks.filter((b) => b.id !== existing.id);
+          readerUI.setBookmarks(bookBookmarks);
+          ui.showToast(`Removed bookmark on Page ${page}`);
+        } else {
+          const created = await bridge.addBookmark(readerBook.id, page, `Page ${page}`);
+          bookBookmarks = [...bookBookmarks, created];
+          readerUI.setBookmarks(bookBookmarks);
+          ui.showToast(`Bookmarked Page ${page}`);
+        }
+      } catch (err) {
+        ui.showToast(`Bookmark error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+    onDeleteBookmark: async (id) => {
+      try {
+        await bridge.deleteBookmark(id);
+        bookBookmarks = bookBookmarks.filter((b) => b.id !== id);
+        readerUI.setBookmarks(bookBookmarks);
+      } catch (err) {
+        ui.showToast(`Could not delete bookmark: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+    onExportPdf: async () => {
+      if (!readerBook || !activeSource) return;
+      readerUI.setExportBusy(true);
+      try {
+        const savedPath = await exportAnnotatedPdf(readerBook, activeSource, marksByPage, bridge);
+        if (savedPath) {
+          ui.showToast(`Exported annotated PDF: ${savedPath}`);
+        }
+      } catch (err) {
+        ui.showToast(`Export failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      } finally {
+        readerUI.setExportBusy(false);
+      }
+    },
   });
 
   const atmosphereUI = new AtmosphereUI({
@@ -377,8 +439,18 @@ async function bootstrap(): Promise<void> {
       ui.setShelfModeVisible(false);
       readerUI.show(latestBook);
 
-      const source = await openBookSource(latestBook, bridge);
+      const [source, loadedMarks, loadedBookmarks] = await Promise.all([
+        openBookSource(latestBook, bridge),
+        bridge.listBookMarks(latestBook.id),
+        bridge.listBookmarks(latestBook.id),
+      ]);
+      activeSource = source;
+      marksByPage = { ...loadedMarks };
+      bookBookmarks = loadedBookmarks;
+      readerUI.setBookmarks(bookBookmarks);
+
       await stage.openBook(latestBook, source);
+      stage.loadBookMarks(marksByPage);
 
       const now = Date.now();
       void bridge
@@ -409,10 +481,15 @@ async function bootstrap(): Promise<void> {
   const closeReader = (): void => {
     if (!readerBook && !readerUI.isVisible()) return;
     flushPendingPageSave();
+    stage.setInkTool('none');
+    stage.setLoupeEnabled(false);
     stage.closeBook();
     stage.selectBook(null);
     selectedBookId = null;
     readerBook = null;
+    activeSource = null;
+    marksByPage = {};
+    bookBookmarks = [];
     readerUI.hide();
     ui.setShelfModeVisible(true);
     refreshView();
@@ -439,6 +516,21 @@ async function bootstrap(): Promise<void> {
   stage.onZoomChange((zoom) => {
     if (!readerBook) return;
     readerUI.setZoom(zoom);
+  });
+
+  stage.onMarksChange((bookId, page, strokes) => {
+    if (strokes.length > 0) {
+      marksByPage[page] = strokes;
+    } else {
+      delete marksByPage[page];
+    }
+    void bridge.savePageMarks(bookId, page, strokes).catch((err) => {
+      console.warn('Failed to persist ink marks:', err);
+    });
+  });
+
+  stage.onInkHistoryChange((state) => {
+    readerUI.setInkHistory(state);
   });
 
   stage.onCandleTick((state) => {

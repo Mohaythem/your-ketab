@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import type { Book, PlatformBridge } from '../bridge/types';
+import type { Book, PlatformBridge, SearchHit } from '../bridge/types';
 import { SamplePageSource } from './sample-pages';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -11,7 +11,17 @@ export interface PageSource {
   readonly aspect: number;
   renderPage(pageNum: number, scale?: number): Promise<HTMLCanvasElement>;
   prefetchAround(pageNum: number): void;
+  searchText(query: string): Promise<SearchHit[]>;
   dispose(): void;
+}
+
+export function buildSearchSnippet(text: string, matchIndex: number, queryLen: number): string {
+  const radius = 42;
+  const start = Math.max(0, matchIndex - radius);
+  const end = Math.min(text.length, matchIndex + queryLen + radius);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < text.length ? '…' : '';
+  return `${prefix}${text.slice(start, end).replace(/\s+/g, ' ').trim()}${suffix}`;
 }
 
 export interface SpreadPages {
@@ -127,6 +137,7 @@ export class PdfPageSource implements PageSource {
   private readonly pdf: pdfjsLib.PDFDocumentProxy;
   private readonly cache: LruPageCache<HTMLCanvasElement>;
   private readonly inFlight = new Map<string, Promise<HTMLCanvasElement>>();
+  private readonly textCache = new Map<number, string>();
   private disposed = false;
 
   private constructor(
@@ -260,10 +271,55 @@ export class PdfPageSource implements PageSource {
     });
   }
 
+  async searchText(query: string): Promise<SearchHit[]> {
+    const trimmed = query.trim();
+    if (!trimmed || this.disposed) return [];
+    const needle = trimmed.toLowerCase();
+    const hits: SearchHit[] = [];
+    const maxHits = 50;
+
+    for (let pageNum = 1; pageNum <= this.pageCount; pageNum++) {
+      if (this.disposed || hits.length >= maxHits) break;
+      let pageText = this.textCache.get(pageNum);
+      if (pageText === undefined) {
+        try {
+          const page = await this.pdf.getPage(pageNum);
+          try {
+            const content = await page.getTextContent();
+            const parts: string[] = [];
+            for (const item of content.items) {
+              if ('str' in item && typeof item.str === 'string' && item.str.length > 0) {
+                parts.push(item.str);
+              }
+            }
+            pageText = parts.join(' ').replace(/\s+/g, ' ').trim();
+          } finally {
+            page.cleanup();
+          }
+        } catch {
+          pageText = '';
+        }
+        if (this.disposed) break;
+        this.textCache.set(pageNum, pageText);
+      }
+
+      const idx = pageText.toLowerCase().indexOf(needle);
+      if (idx !== -1) {
+        hits.push({
+          page: pageNum,
+          snippet: buildSearchSnippet(pageText, idx, trimmed.length),
+        });
+      }
+    }
+
+    return hits;
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.inFlight.clear();
+    this.textCache.clear();
     this.cache.clear();
     void this.pdf.cleanup().catch(() => {});
     void this.loadingTask.destroy().catch(() => {});

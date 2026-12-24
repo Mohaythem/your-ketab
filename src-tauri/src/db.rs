@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::models::{Book, BookInput, BookPatch, Shelf};
+use crate::models::{Book, BookInput, BookPatch, Bookmark, PageMarks, Shelf};
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -387,6 +387,119 @@ impl Database {
         )?;
         Ok(())
     }
+
+    pub fn get_page_marks(&self, book_id: &str, page: i64) -> Result<String, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let json: Option<String> = conn
+            .query_row(
+                "SELECT strokes_json FROM marks WHERE book_id = ?1 AND page = ?2",
+                params![book_id, page.max(1)],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(json.unwrap_or_else(|| "[]".to_string()))
+    }
+
+    pub fn save_page_marks(
+        &self,
+        book_id: &str,
+        page: i64,
+        strokes_json: &str,
+    ) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let safe_page = page.max(1);
+        let trimmed = strokes_json.trim();
+        if trimmed.is_empty() || trimmed == "[]" {
+            conn.execute(
+                "DELETE FROM marks WHERE book_id = ?1 AND page = ?2",
+                params![book_id, safe_page],
+            )?;
+            return Ok(());
+        }
+
+        conn.execute(
+            "INSERT INTO marks (book_id, page, strokes_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(book_id, page) DO UPDATE SET
+                strokes_json = excluded.strokes_json,
+                updated_at = excluded.updated_at",
+            params![book_id, safe_page, trimmed, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_book_marks(&self, book_id: &str) -> Result<Vec<PageMarks>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT book_id, page, strokes_json, updated_at
+             FROM marks
+             WHERE book_id = ?1
+             ORDER BY page ASC",
+        )?;
+        let rows = stmt.query_map(params![book_id], |row| {
+            Ok(PageMarks {
+                book_id: row.get(0)?,
+                page: row.get(1)?,
+                strokes_json: row.get(2)?,
+                updated_at: row.get(3)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
+    }
+
+    pub fn list_bookmarks(&self, book_id: &str) -> Result<Vec<Bookmark>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, book_id, page, label, created_at
+             FROM bookmarks
+             WHERE book_id = ?1
+             ORDER BY page ASC, created_at ASC",
+        )?;
+        let rows = stmt.query_map(params![book_id], |row| {
+            Ok(Bookmark {
+                id: row.get(0)?,
+                book_id: row.get(1)?,
+                page: row.get(2)?,
+                label: row.get(3)?,
+                created_at: row.get(4)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(DbError::from)
+    }
+
+    pub fn add_bookmark(
+        &self,
+        book_id: &str,
+        page: i64,
+        label: &str,
+    ) -> Result<Bookmark, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let bookmark = Bookmark {
+            id: Uuid::new_v4().to_string(),
+            book_id: book_id.to_string(),
+            page: page.max(1),
+            label: label.trim().to_string(),
+            created_at: now_ms(),
+        };
+        conn.execute(
+            "INSERT INTO bookmarks (id, book_id, page, label, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                bookmark.id,
+                bookmark.book_id,
+                bookmark.page,
+                bookmark.label,
+                bookmark.created_at
+            ],
+        )?;
+        Ok(bookmark)
+    }
+
+    pub fn delete_bookmark(&self, id: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        conn.execute("DELETE FROM bookmarks WHERE id = ?1", params![id])?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -569,5 +682,57 @@ mod tests {
         let _ = std::fs::remove_file(&temp_path);
         let _ = std::fs::remove_file(temp_path.with_extension("sqlite-wal"));
         let _ = std::fs::remove_file(temp_path.with_extension("sqlite-shm"));
+    }
+
+    #[test]
+    fn crud_page_marks_and_bookmarks_with_cascade_delete() {
+        let db = Database::open_in_memory().expect("open in-memory db");
+        let book = db
+            .add_book(sample_book_input("/books/annotated.pdf", None))
+            .expect("add book");
+
+        // Marks start empty
+        assert_eq!(db.get_page_marks(&book.id, 3).expect("get empty"), "[]");
+        assert!(db.list_book_marks(&book.id).expect("list empty").is_empty());
+
+        // Save and update marks on pages 3 and 7
+        let strokes_p3 = r##"[{"id":"s1","tool":"pen","color":"#1a2233","width":2,"opacity":1,"points":[[0.1,0.2],[0.3,0.4]]}]"##;
+        let strokes_p7 = r##"[{"id":"s2","tool":"yellow","color":"#f5dc52","width":14,"opacity":0.4,"points":[[0.2,0.5],[0.6,0.5]]}]"##;
+        db.save_page_marks(&book.id, 3, strokes_p3)
+            .expect("save p3");
+        db.save_page_marks(&book.id, 7, strokes_p7)
+            .expect("save p7");
+
+        assert_eq!(db.get_page_marks(&book.id, 3).expect("get p3"), strokes_p3);
+        let all_marks = db.list_book_marks(&book.id).expect("list marks");
+        assert_eq!(all_marks.len(), 2);
+        assert_eq!(all_marks[0].page, 3);
+        assert_eq!(all_marks[1].page, 7);
+
+        // Saving "[]" deletes the row cleanly
+        db.save_page_marks(&book.id, 7, "[]").expect("clear p7");
+        assert_eq!(db.list_book_marks(&book.id).expect("list after clear").len(), 1);
+
+        // Bookmarks CRUD
+        let bm2 = db
+            .add_bookmark(&book.id, 12, " Chapter II ")
+            .expect("add bm2");
+        let bm1 = db
+            .add_bookmark(&book.id, 3, "Opening Quote")
+            .expect("add bm1");
+        assert_eq!(bm2.label, "Chapter II");
+
+        let bookmarks = db.list_bookmarks(&book.id).expect("list bookmarks");
+        assert_eq!(bookmarks.len(), 2);
+        assert_eq!(bookmarks[0].id, bm1.id);
+        assert_eq!(bookmarks[1].id, bm2.id);
+
+        db.delete_bookmark(&bm2.id).expect("delete bm2");
+        assert_eq!(db.list_bookmarks(&book.id).expect("list after del").len(), 1);
+
+        // Deleting the book cascades to both marks and bookmarks
+        db.delete_book(&book.id).expect("delete book");
+        assert!(db.list_book_marks(&book.id).expect("marks cascaded").is_empty());
+        assert!(db.list_bookmarks(&book.id).expect("bookmarks cascaded").is_empty());
     }
 }

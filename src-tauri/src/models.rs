@@ -101,7 +101,6 @@ pub struct BookPatch {
     pub rtl: Option<bool>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bookmark {
@@ -112,7 +111,6 @@ pub struct Bookmark {
     pub created_at: i64,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PageMarks {

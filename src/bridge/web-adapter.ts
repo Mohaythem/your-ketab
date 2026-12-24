@@ -1,9 +1,27 @@
-import type { AppInfo, Book, BookInput, BookPatch, PlatformBridge, Shelf } from './types';
+import type {
+  AppInfo,
+  Book,
+  BookInput,
+  BookPatch,
+  Bookmark,
+  InkStroke,
+  PlatformBridge,
+  Shelf,
+} from './types';
 
 const LS_PREFIX = 'your-ketab.dev.';
 const LS_SHELVES_KEY = `${LS_PREFIX}shelves`;
 const LS_BOOKS_KEY = `${LS_PREFIX}books`;
+const LS_MARKS_KEY = `${LS_PREFIX}marks`;
+const LS_BOOKMARKS_KEY = `${LS_PREFIX}bookmarks`;
 const LS_SETTING_PREFIX = `${LS_PREFIX}setting.`;
+
+function cloneStrokes(strokes: InkStroke[]): InkStroke[] {
+  return strokes.map((s) => ({
+    ...s,
+    points: s.points.map(([x, y]) => [x, y] as [number, number]),
+  }));
+}
 
 function createDefaultShelves(): Shelf[] {
   return [{ id: 'default', name: 'Library', sortOrder: 0, createdAt: Date.now() }];
@@ -78,6 +96,8 @@ export class WebBridge implements PlatformBridge {
 
   private shelves: Shelf[];
   private books: Book[];
+  private marksByBook: Record<string, Record<number, InkStroke[]>>;
+  private bookmarks: Bookmark[];
   private fileCache = new Map<string, File | Uint8Array>();
   private folderCache = new Map<string, string[]>();
 
@@ -85,6 +105,11 @@ export class WebBridge implements PlatformBridge {
     const loadedShelves = loadJson<Shelf[]>(LS_SHELVES_KEY, createDefaultShelves);
     this.shelves = loadedShelves.length > 0 ? loadedShelves : createDefaultShelves();
     this.books = loadJson<Book[]>(LS_BOOKS_KEY, () => []);
+    this.marksByBook = loadJson<Record<string, Record<number, InkStroke[]>>>(
+      LS_MARKS_KEY,
+      () => ({}),
+    );
+    this.bookmarks = loadJson<Bookmark[]>(LS_BOOKMARKS_KEY, () => []);
   }
 
   private persistShelves(): void {
@@ -93,6 +118,14 @@ export class WebBridge implements PlatformBridge {
 
   private persistBooks(): void {
     saveJson(LS_BOOKS_KEY, this.books);
+  }
+
+  private persistMarks(): void {
+    saveJson(LS_MARKS_KEY, this.marksByBook);
+  }
+
+  private persistBookmarks(): void {
+    saveJson(LS_BOOKMARKS_KEY, this.bookmarks);
   }
 
   async getAppInfo(): Promise<AppInfo> {
@@ -244,6 +277,15 @@ export class WebBridge implements PlatformBridge {
       this.fileCache.delete(removed.filePath);
       this.persistBooks();
     }
+    if (this.marksByBook[id]) {
+      delete this.marksByBook[id];
+      this.persistMarks();
+    }
+    const prevBmLen = this.bookmarks.length;
+    this.bookmarks = this.bookmarks.filter((bm) => bm.bookId !== id);
+    if (this.bookmarks.length !== prevBmLen) {
+      this.persistBookmarks();
+    }
   }
 
   async pickPdfFiles(): Promise<string[]> {
@@ -309,5 +351,89 @@ export class WebBridge implements PlatformBridge {
 
   async setSetting(key: string, value: string): Promise<void> {
     localStorage.setItem(LS_SETTING_PREFIX + key, value);
+  }
+
+  async getPageMarks(bookId: string, page: number): Promise<InkStroke[]> {
+    const safePage = Math.max(1, Math.floor(page));
+    const strokes = this.marksByBook[bookId]?.[safePage];
+    return strokes ? cloneStrokes(strokes) : [];
+  }
+
+  async savePageMarks(bookId: string, page: number, strokes: InkStroke[]): Promise<void> {
+    const safePage = Math.max(1, Math.floor(page));
+    if (strokes.length === 0) {
+      if (this.marksByBook[bookId]) {
+        delete this.marksByBook[bookId][safePage];
+        if (Object.keys(this.marksByBook[bookId]).length === 0) {
+          delete this.marksByBook[bookId];
+        }
+        this.persistMarks();
+      }
+      return;
+    }
+    if (!this.marksByBook[bookId]) {
+      this.marksByBook[bookId] = {};
+    }
+    this.marksByBook[bookId][safePage] = cloneStrokes(strokes);
+    this.persistMarks();
+  }
+
+  async listBookMarks(bookId: string): Promise<Record<number, InkStroke[]>> {
+    const raw = this.marksByBook[bookId];
+    if (!raw) return {};
+    const out: Record<number, InkStroke[]> = {};
+    for (const [pageKey, strokes] of Object.entries(raw)) {
+      if (strokes.length > 0) {
+        out[Number(pageKey)] = cloneStrokes(strokes);
+      }
+    }
+    return out;
+  }
+
+  async listBookmarks(bookId: string): Promise<Bookmark[]> {
+    return this.bookmarks
+      .filter((bm) => bm.bookId === bookId)
+      .sort((a, b) => a.page - b.page || a.createdAt - b.createdAt)
+      .map((bm) => ({ ...bm }));
+  }
+
+  async addBookmark(bookId: string, page: number, label: string): Promise<Bookmark> {
+    const bookmark: Bookmark = {
+      id: crypto.randomUUID(),
+      bookId,
+      page: Math.max(1, Math.floor(page)),
+      label: label.trim(),
+      createdAt: Date.now(),
+    };
+    this.bookmarks.push(bookmark);
+    this.persistBookmarks();
+    return { ...bookmark };
+  }
+
+  async deleteBookmark(id: string): Promise<void> {
+    const prevLen = this.bookmarks.length;
+    this.bookmarks = this.bookmarks.filter((bm) => bm.id !== id);
+    if (this.bookmarks.length !== prevLen) {
+      this.persistBookmarks();
+    }
+  }
+
+  async saveExportedPdf(defaultFilename: string, bytes: Uint8Array): Promise<string | null> {
+    if (typeof document === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return defaultFilename;
+    }
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = defaultFilename;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return defaultFilename;
   }
 }

@@ -222,6 +222,37 @@
           </button>
 
           <button
+            id="btn-reader-search"
+            class="btn"
+            type="button"
+            title="Search in book (Ctrl+F)"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+          >
+            Search
+          </button>
+
+          <button
+            id="btn-reader-bookmarks"
+            class="btn"
+            type="button"
+            title="Bookmarks"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+          >
+            Bookmarks
+          </button>
+
+          <button
+            id="btn-reader-export"
+            class="btn"
+            type="button"
+            title="Export annotated PDF"
+          >
+            Export PDF
+          </button>
+
+          <button
             id="btn-reader-atmosphere"
             class="btn btn-atmosphere"
             type="button"
@@ -262,7 +293,47 @@
         </div>
       </header>
 
-      <footer class="reader-bottombar">
+      <div class="reader-bottom-stack">
+        <!-- Wave 4 Ink & Tools Tray -->
+        <div class="reader-tools-tray" role="toolbar" aria-label="Annotation and reading tools">
+          <button class="btn tool-btn" type="button" data-ink-tool="pen" aria-pressed="false" title="Pen">
+            <span class="tool-dot tool-dot-pen" aria-hidden="true"></span>
+            <span>Pen</span>
+          </button>
+          <button class="btn tool-btn" type="button" data-ink-tool="pencil" aria-pressed="false" title="Pencil">
+            <span class="tool-dot tool-dot-pencil" aria-hidden="true"></span>
+            <span>Pencil</span>
+          </button>
+          <button class="btn tool-btn" type="button" data-ink-tool="yellow" aria-pressed="false" title="Yellow Highlighter">
+            <span class="tool-dot tool-dot-yellow" aria-hidden="true"></span>
+            <span>Yellow</span>
+          </button>
+          <button class="btn tool-btn" type="button" data-ink-tool="pink" aria-pressed="false" title="Pink Highlighter">
+            <span class="tool-dot tool-dot-pink" aria-hidden="true"></span>
+            <span>Pink</span>
+          </button>
+          <button class="btn tool-btn" type="button" data-ink-tool="eraser" aria-pressed="false" title="Eraser">
+            <span class="tool-dot tool-dot-eraser" aria-hidden="true"></span>
+            <span>Eraser</span>
+          </button>
+
+          <span class="tray-divider" aria-hidden="true"></span>
+
+          <button id="reader-undo-btn" class="btn tool-btn" type="button" disabled title="Undo (Ctrl+Z)">
+            Undo
+          </button>
+          <button id="reader-redo-btn" class="btn tool-btn" type="button" disabled title="Redo (Ctrl+Shift+Z)">
+            Redo
+          </button>
+
+          <span class="tray-divider" aria-hidden="true"></span>
+
+          <button id="reader-loupe-btn" class="btn tool-btn" type="button" aria-pressed="false" title="Reading Loupe">
+            Loupe
+          </button>
+        </div>
+
+        <footer class="reader-bottombar">
         <button
           id="reader-prev-btn"
           class="btn btn-nav"
@@ -311,6 +382,69 @@
           &rsaquo;
         </button>
       </footer>
+      </div>
+
+      <!-- Wave 4 Search Popover -->
+      <section
+        id="search-popover"
+        class="reader-popover hidden"
+        role="dialog"
+        aria-label="Search in book"
+        aria-hidden="true"
+      >
+        <div class="atmosphere-header">
+          <span class="atmosphere-eyebrow">Search in Book</span>
+          <button
+            id="search-popover-close"
+            class="icon-btn"
+            type="button"
+            aria-label="Close search"
+          >
+            &times;
+          </button>
+        </div>
+        <div class="reader-popover-body">
+          <form id="reader-search-form" class="reader-search-form">
+            <input
+              id="reader-search-input"
+              class="text-input"
+              type="search"
+              placeholder="Search words or chapters…"
+              autocomplete="off"
+            />
+            <button class="btn btn-primary btn-sm" type="submit">Find</button>
+          </form>
+          <div id="reader-search-status" class="popover-status">Enter a word to search this book.</div>
+          <div id="reader-search-results" class="popover-list"></div>
+        </div>
+      </section>
+
+      <!-- Wave 4 Bookmarks Popover -->
+      <section
+        id="bookmarks-popover"
+        class="reader-popover hidden"
+        role="dialog"
+        aria-label="Bookmarks"
+        aria-hidden="true"
+      >
+        <div class="atmosphere-header">
+          <span class="atmosphere-eyebrow">Bookmarks</span>
+          <button
+            id="bookmarks-popover-close"
+            class="icon-btn"
+            type="button"
+            aria-label="Close bookmarks"
+          >
+            &times;
+          </button>
+        </div>
+        <div class="reader-popover-body">
+          <button id="btn-toggle-bookmark" class="btn btn-primary full-width" type="button">
+            Bookmark Page 1
+          </button>
+          <div id="bookmarks-list" class="popover-list"></div>
+        </div>
+      </section>
     </div>
 
     <!-- Wave 3 Atmosphere & Paper Popover -->

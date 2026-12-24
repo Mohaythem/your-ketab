@@ -76,6 +76,17 @@ pub fn read_file_bytes(file_path: &Path) -> Result<Vec<u8>, LibraryError> {
     Ok(std::fs::read(file_path)?)
 }
 
+/// Writes raw bytes to `file_path`, creating parent directories if needed.
+pub fn write_file_bytes(file_path: &Path, bytes: &[u8]) -> Result<(), LibraryError> {
+    if let Some(parent) = file_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(file_path, bytes)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,6 +147,19 @@ mod tests {
             scan_pdf_folder(&file),
             Err(LibraryError::NotADirectory(_))
         ));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn writes_and_reads_file_bytes() {
+        let root = make_temp_dir();
+        let target = root.join("nested").join("exported.pdf");
+        let payload = b"%PDF-1.7 annotated";
+
+        write_file_bytes(&target, payload).expect("write bytes");
+        let read_back = read_file_bytes(&target).expect("read back");
+        assert_eq!(read_back, payload);
 
         let _ = std::fs::remove_dir_all(&root);
     }

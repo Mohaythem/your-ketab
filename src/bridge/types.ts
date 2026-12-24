@@ -58,6 +58,30 @@ export interface BookPatch {
   rtl?: boolean;
 }
 
+export type InkTool = 'none' | 'pen' | 'pencil' | 'yellow' | 'pink' | 'eraser';
+
+export interface InkStroke {
+  id: string;
+  tool: Exclude<InkTool, 'none' | 'eraser'>;
+  color: string;
+  width: number;
+  opacity: number;
+  points: Array<[number, number]>;
+}
+
+export interface Bookmark {
+  id: string;
+  bookId: string;
+  page: number;
+  label: string;
+  createdAt: number;
+}
+
+export interface SearchHit {
+  page: number;
+  snippet: string;
+}
+
 export interface PlatformBridge {
   readonly mode: 'tauri' | 'web';
   getAppInfo(): Promise<AppInfo>;
@@ -74,4 +98,11 @@ export interface PlatformBridge {
   readFileBytes(filePath: string): Promise<Uint8Array>;
   getSetting(key: string): Promise<string | null>;
   setSetting(key: string, value: string): Promise<void>;
+  getPageMarks(bookId: string, page: number): Promise<InkStroke[]>;
+  savePageMarks(bookId: string, page: number, strokes: InkStroke[]): Promise<void>;
+  listBookMarks(bookId: string): Promise<Record<number, InkStroke[]>>;
+  listBookmarks(bookId: string): Promise<Bookmark[]>;
+  addBookmark(bookId: string, page: number, label: string): Promise<Bookmark>;
+  deleteBookmark(id: string): Promise<void>;
+  saveExportedPdf(defaultFilename: string, bytes: Uint8Array): Promise<string | null>;
 }

@@ -1,5 +1,10 @@
-import type { Book } from '../bridge/types';
-import { LruPageCache, normalizeSpread, type PageSource } from './pdf-engine';
+import type { Book, SearchHit } from '../bridge/types';
+import {
+  buildSearchSnippet,
+  LruPageCache,
+  normalizeSpread,
+  type PageSource,
+} from './pdf-engine';
 
 const CHAPTER_THEMES: Record<
   string,
@@ -321,6 +326,53 @@ export class SamplePageSource implements PageSource {
         }
       }
     });
+  }
+
+  async searchText(query: string): Promise<SearchHit[]> {
+    const trimmed = query.trim();
+    if (!trimmed || this.disposed) return [];
+    const needle = trimmed.toLowerCase();
+    const hits: SearchHit[] = [];
+    const maxHits = 50;
+
+    for (let pageNum = 1; pageNum <= this.pageCount; pageNum++) {
+      if (hits.length >= maxHits) break;
+      const text = this.getSearchablePageText(pageNum);
+      const idx = text.toLowerCase().indexOf(needle);
+      if (idx !== -1) {
+        hits.push({
+          page: pageNum,
+          snippet: buildSearchSnippet(text, idx, trimmed.length),
+        });
+      }
+    }
+
+    return hits;
+  }
+
+  private getSearchablePageText(pageNum: number): string {
+    if (pageNum === 1) {
+      return `${this.book.title} ${this.book.author || 'Anonymous'}`.trim();
+    }
+    if (pageNum === 2) {
+      return `${this.theme.epigraph} ${this.theme.epigraphSource} ${this.theme.chapters.join(' ')}`;
+    }
+    const chapterIndex = Math.floor((pageNum - 3) / PAGES_PER_CHAPTER);
+    const chapterNumber = chapterIndex + 1;
+    const chapterName =
+      this.theme.chapters[chapterIndex % this.theme.chapters.length];
+    const pool = this.theme.paragraphs;
+    const startOffset = (pageNum * 3 + chapterNumber) % pool.length;
+    const parts = [
+      `Chapter ${toRoman(chapterNumber)} ${chapterName}`,
+      pool[startOffset % pool.length],
+      pool[(startOffset + 1) % pool.length],
+      pool[(startOffset + 2) % pool.length],
+    ];
+    if (pageNum % 5 === 0) {
+      parts.push(this.theme.epigraph);
+    }
+    return parts.join(' ');
   }
 
   dispose(): void {

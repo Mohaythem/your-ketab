@@ -7,7 +7,7 @@ use std::path::Path;
 use tauri::{ipc::Response, Manager, State};
 
 use crate::db::Database;
-use crate::models::{AppInfo, Book, BookInput, BookPatch, Shelf};
+use crate::models::{AppInfo, Book, BookInput, BookPatch, Bookmark, PageMarks, Shelf};
 
 #[tauri::command]
 fn get_app_info(db: State<'_, Database>) -> AppInfo {
@@ -67,6 +67,53 @@ fn read_file_bytes(file_path: String) -> Result<Response, String> {
 }
 
 #[tauri::command]
+fn write_file_bytes(file_path: String, bytes: Vec<u8>) -> Result<(), String> {
+    library::write_file_bytes(Path::new(&file_path), &bytes).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_page_marks(db: State<'_, Database>, book_id: String, page: i64) -> Result<String, String> {
+    db.get_page_marks(&book_id, page).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_page_marks(
+    db: State<'_, Database>,
+    book_id: String,
+    page: i64,
+    strokes_json: String,
+) -> Result<(), String> {
+    db.save_page_marks(&book_id, page, &strokes_json)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_book_marks(db: State<'_, Database>, book_id: String) -> Result<Vec<PageMarks>, String> {
+    db.list_book_marks(&book_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_bookmarks(db: State<'_, Database>, book_id: String) -> Result<Vec<Bookmark>, String> {
+    db.list_bookmarks(&book_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_bookmark(
+    db: State<'_, Database>,
+    book_id: String,
+    page: i64,
+    label: String,
+) -> Result<Bookmark, String> {
+    db.add_bookmark(&book_id, page, &label)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_bookmark(db: State<'_, Database>, id: String) -> Result<(), String> {
+    db.delete_bookmark(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn get_setting(db: State<'_, Database>, key: String) -> Result<Option<String>, String> {
     db.get_setting(&key).map_err(|e| e.to_string())
 }
@@ -102,6 +149,13 @@ pub fn run() {
             delete_book,
             scan_pdf_folder,
             read_file_bytes,
+            write_file_bytes,
+            get_page_marks,
+            save_page_marks,
+            list_book_marks,
+            list_bookmarks,
+            add_bookmark,
+            delete_bookmark,
             get_setting,
             set_setting,
         ])

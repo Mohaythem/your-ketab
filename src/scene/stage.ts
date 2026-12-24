@@ -1,5 +1,13 @@
 import * as THREE from 'three';
-import type { Book } from '../bridge';
+import type { Book, InkStroke, InkTool } from '../bridge';
+import {
+  cloneStrokes,
+  createInkStroke,
+  hitTestStroke,
+  InkHistory,
+  renderStrokesToCanvas,
+} from '../reader/ink';
+import { ReadingLoupe } from '../reader/loupe';
 import {
   nextSpreadPage,
   normalizeSpread,
@@ -20,8 +28,14 @@ export interface PageChangeInfo {
   rightPage: number | null;
   pageCount: number;
 }
+export interface InkHistoryState {
+  canUndo: boolean;
+  canRedo: boolean;
+}
 type PageChangeCallback = (info: PageChangeInfo) => void;
 type ZoomChangeCallback = (zoom: number) => void;
+type MarksChangeCallback = (bookId: string, page: number, strokes: InkStroke[]) => void;
+type InkHistoryCallback = (state: InkHistoryState) => void;
 
 const MIN_ZOOM = 1.0;
 const MAX_ZOOM = 2.5;
@@ -37,8 +51,17 @@ interface PendingMarginDrag {
   targetRight: number | null;
   targetLeftCanvas: HTMLCanvasElement | null;
   targetRightCanvas: HTMLCanvasElement | null;
+  targetLeftBase: HTMLCanvasElement | null;
+  targetRightBase: HTMLCanvasElement | null;
   restoreLeftCanvas: HTMLCanvasElement | null;
   restoreRightCanvas: HTMLCanvasElement | null;
+}
+
+interface ActiveInkDraw {
+  side: 'left' | 'right';
+  pageNum: number;
+  previousStrokes: InkStroke[];
+  stroke: InkStroke;
 }
 
 /**
@@ -46,6 +69,7 @@ interface PendingMarginDrag {
  * Wave 1: Warm reading-room 3D bookshelf, soft shadows, raycasting.
  * Wave 2: 3D Open Book reader with curved pages, animated/drag page turns, zoom & pan.
  * Wave 3: GLSL paper/aging/shine-through/dark-pages shader, 6 lighting modes, candle timer.
+ * Wave 4: Real-time 3D page ink & highlighter annotations, eraser, undo/redo, ReadingLoupe.
  */
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
@@ -57,11 +81,14 @@ export class Stage {
   private readonly canvas: HTMLCanvasElement;
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
+  private readonly loupe: ReadingLoupe;
 
   private readonly selectListeners = new Set<BookCallback>();
   private readonly hoverListeners = new Set<BookCallback>();
   private readonly pageChangeListeners = new Set<PageChangeCallback>();
   private readonly zoomChangeListeners = new Set<ZoomChangeCallback>();
+  private readonly marksChangeListeners = new Set<MarksChangeCallback>();
+  private readonly inkHistoryListeners = new Set<InkHistoryCallback>();
 
   private wallMesh!: THREE.Mesh;
   private wallGeo!: THREE.PlaneGeometry;
@@ -72,13 +99,27 @@ export class Stage {
   private mode: StageMode = 'shelf';
   private atmosphere: AtmosphereSettings = { ...DEFAULT_ATMOSPHERE };
   private readerSessionId = 0;
+  private activeBookId: string | null = null;
   private activeSource: PageSource | null = null;
   private openBook3D: OpenBook3D | null = null;
   private pageTurner: PageTurner | null = null;
   private currentLeftPage = 1;
+  private currentRightPage: number | null = null;
+
+  // Base rendered page canvases + composited (with ink) canvases
+  private baseLeftCanvas: HTMLCanvasElement | null = null;
+  private baseRightCanvas: HTMLCanvasElement | null = null;
   private currentLeftCanvas: HTMLCanvasElement | null = null;
   private currentRightCanvas: HTMLCanvasElement | null = null;
   private turnInFlight = false;
+
+  // Wave 4 Ink & Loupe state
+  private inkTool: InkTool = 'none';
+  private readonly marksByPage = new Map<number, InkStroke[]>();
+  private readonly inkHistory = new InkHistory();
+  private lastEditedPage: number | null = null;
+  private activeInkDraw: ActiveInkDraw | null = null;
+  private isErasing = false;
 
   // Reader zoom & pan state
   private zoom = 1.0;
@@ -133,6 +174,8 @@ export class Stage {
     this.shelf = new Shelf3D();
     this.scene.add(this.shelf.group);
 
+    this.loupe = new ReadingLoupe();
+
     window.addEventListener('resize', this.onResize);
     window.addEventListener('pointermove', this.onWindowPointerMove);
     canvas.addEventListener('pointermove', this.onCanvasPointerMove);
@@ -181,38 +224,115 @@ export class Stage {
   // Wave 3 Atmosphere & Candle Timer API
   // ---------------------------------------------------------------------------
 
-  /**
-   * Applies paper stock, aging, shine-through, darkPages, and lighting mode immediately.
-   */
   applyAtmosphere(settings: AtmosphereSettings): void {
     if (this.disposed) return;
     this.atmosphere = { ...settings };
     this.lighting.setMode(settings.lightMode);
     this.openBook3D?.applyAtmosphere(this.atmosphere);
     this.pageTurner?.applyAtmosphere(this.atmosphere);
+    this.loupe.setDarkMode(Boolean(settings.darkPages));
   }
 
-  /**
-   * Starts a Candle Reading Timer sitting for `minutes` minutes.
-   */
   startCandleTimer(minutes: number): void {
     if (this.disposed) return;
     this.lighting.startCandleTimer(minutes, this.mode === 'reader' ? this.currentLeftPage : 0);
   }
 
-  /**
-   * Stops/extinguishes the active Candle Reading Timer.
-   */
   stopCandleTimer(): void {
     if (this.disposed) return;
     this.lighting.stopCandleTimer();
   }
 
-  /**
-   * Subscribes to live Candle Reading Timer updates (tick, page read, finish).
-   */
   onCandleTick(cb: (state: CandleState) => void): void {
     this.lighting.onCandleTick(cb);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Wave 4 Ink, Undo/Redo & Loupe API
+  // ---------------------------------------------------------------------------
+
+  setInkTool(tool: InkTool): void {
+    if (this.disposed) return;
+    this.inkTool = tool;
+    this.activeInkDraw = null;
+    this.isErasing = false;
+    if (this.mode === 'reader') {
+      this.canvas.style.cursor = tool !== 'none' ? 'crosshair' : 'default';
+    }
+  }
+
+  getInkTool(): InkTool {
+    return this.inkTool;
+  }
+
+  /**
+   * Loads persisted ink strokes for the currently open book and re-composites the active spread.
+   */
+  loadBookMarks(marksByPage: Record<number, InkStroke[]>): void {
+    if (this.disposed) return;
+    this.marksByPage.clear();
+    for (const [pageKey, strokes] of Object.entries(marksByPage)) {
+      const pageNum = Number(pageKey);
+      if (Number.isFinite(pageNum) && pageNum >= 1 && Array.isArray(strokes) && strokes.length > 0) {
+        this.marksByPage.set(pageNum, cloneStrokes(strokes));
+      }
+    }
+    this.inkHistory.clear();
+    this.lastEditedPage = null;
+    this.recompositeActiveSpread();
+    this.emitInkHistoryChange();
+  }
+
+  undoInk(): boolean {
+    if (this.disposed || this.mode !== 'reader' || !this.activeBookId) return false;
+    const targetPage = this.findHistoryTargetPage('undo');
+    if (targetPage === null) return false;
+
+    const current = this.marksByPage.get(targetPage) ?? [];
+    const restored = this.inkHistory.undo(targetPage, current);
+    if (!restored) return false;
+
+    this.applyRestoredPageStrokes(targetPage, restored);
+    return true;
+  }
+
+  redoInk(): boolean {
+    if (this.disposed || this.mode !== 'reader' || !this.activeBookId) return false;
+    const targetPage = this.findHistoryTargetPage('redo');
+    if (targetPage === null) return false;
+
+    const current = this.marksByPage.get(targetPage) ?? [];
+    const restored = this.inkHistory.redo(targetPage, current);
+    if (!restored) return false;
+
+    this.applyRestoredPageStrokes(targetPage, restored);
+    return true;
+  }
+
+  setLoupeEnabled(enabled: boolean): void {
+    if (this.disposed) return;
+    this.loupe.setEnabled(enabled && this.mode === 'reader');
+    if (!enabled) {
+      this.loupe.hide();
+    }
+  }
+
+  onMarksChange(cb: MarksChangeCallback): void {
+    this.marksChangeListeners.add(cb);
+  }
+
+  onInkHistoryChange(cb: InkHistoryCallback): void {
+    this.inkHistoryListeners.add(cb);
+  }
+
+  async getActivePageCanvases(): Promise<{
+    left: HTMLCanvasElement | null;
+    right: HTMLCanvasElement | null;
+  }> {
+    return {
+      left: this.currentLeftCanvas,
+      right: this.currentRightCanvas,
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -226,10 +346,19 @@ export class Stage {
     const session = ++this.readerSessionId;
 
     this.mode = 'reader';
+    this.activeBookId = book.id;
     this.activeSource = source;
     this.turnInFlight = false;
     this.pendingDrag = null;
     this.isPanning = false;
+    this.activeInkDraw = null;
+    this.isErasing = false;
+    this.inkTool = 'none';
+    this.marksByPage.clear();
+    this.inkHistory.clear();
+    this.lastEditedPage = null;
+    this.loupe.setEnabled(false);
+    this.loupe.setDarkMode(Boolean(this.atmosphere.darkPages));
 
     const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4);
     this.openBook3D = new OpenBook3D(book, source.aspect, maxAniso);
@@ -256,6 +385,7 @@ export class Stage {
     this.panX = 0;
     this.panY = 0;
     this.emitZoomChange(this.zoom);
+    this.emitInkHistoryChange();
 
     const targetZ = this.computeReaderCameraZ(this.camera.aspect);
     this.camera.position.set(0, 0.14, targetZ + 0.55);
@@ -282,6 +412,8 @@ export class Stage {
     if (this.disposed || this.mode !== 'reader' || !this.activeSource) return;
     this.pageTurner?.cancel();
     this.pendingDrag = null;
+    this.activeInkDraw = null;
+    this.isErasing = false;
     this.turnInFlight = false;
     await this.renderAndDisplaySpread(page, this.readerSessionId);
   }
@@ -329,13 +461,21 @@ export class Stage {
   }
 
   // ---------------------------------------------------------------------------
-  // Internal Reader helpers
+  // Internal Reader & Ink helpers
   // ---------------------------------------------------------------------------
 
   private teardownReader(disposeSource: boolean): void {
     this.pendingDrag = null;
     this.isPanning = false;
     this.turnInFlight = false;
+    this.activeInkDraw = null;
+    this.isErasing = false;
+    this.inkTool = 'none';
+    this.activeBookId = null;
+    this.marksByPage.clear();
+    this.inkHistory.clear();
+    this.lastEditedPage = null;
+    this.loupe.setEnabled(false);
 
     if (this.pageTurner) {
       this.pageTurner.dispose();
@@ -350,8 +490,131 @@ export class Stage {
       this.activeSource.dispose();
     }
     this.activeSource = null;
+    this.baseLeftCanvas = null;
+    this.baseRightCanvas = null;
     this.currentLeftCanvas = null;
     this.currentRightCanvas = null;
+  }
+
+  private compositePage(
+    pageNum: number,
+    baseCanvas: HTMLCanvasElement,
+    reuseCanvas?: HTMLCanvasElement | null,
+  ): HTMLCanvasElement {
+    const strokes = this.marksByPage.get(pageNum) ?? [];
+    if (strokes.length === 0 && !reuseCanvas) {
+      return baseCanvas;
+    }
+    const target = reuseCanvas && reuseCanvas !== baseCanvas ? reuseCanvas : undefined;
+    return renderStrokesToCanvas(baseCanvas, strokes, target);
+  }
+
+  private recompositeActiveSpread(): void {
+    if (!this.openBook3D) return;
+    if (this.baseLeftCanvas) {
+      this.currentLeftCanvas = this.compositePage(
+        this.currentLeftPage,
+        this.baseLeftCanvas,
+        this.currentLeftCanvas,
+      );
+      this.openBook3D.setLeftCanvas(this.currentLeftCanvas);
+    }
+    if (this.baseRightCanvas && this.currentRightPage !== null) {
+      this.currentRightCanvas = this.compositePage(
+        this.currentRightPage,
+        this.baseRightCanvas,
+        this.currentRightCanvas,
+      );
+      this.openBook3D.setRightCanvas(this.currentRightCanvas);
+    }
+  }
+
+  private findHistoryTargetPage(kind: 'undo' | 'redo'): number | null {
+    const check = (p: number | null) =>
+      p !== null && (kind === 'undo' ? this.inkHistory.canUndo(p) : this.inkHistory.canRedo(p));
+
+    if (
+      this.lastEditedPage !== null &&
+      (this.lastEditedPage === this.currentLeftPage ||
+        this.lastEditedPage === this.currentRightPage) &&
+      check(this.lastEditedPage)
+    ) {
+      return this.lastEditedPage;
+    }
+    if (check(this.currentLeftPage)) return this.currentLeftPage;
+    if (check(this.currentRightPage)) return this.currentRightPage;
+    return null;
+  }
+
+  private applyRestoredPageStrokes(pageNum: number, restored: InkStroke[]): void {
+    if (restored.length > 0) {
+      this.marksByPage.set(pageNum, restored);
+    } else {
+      this.marksByPage.delete(pageNum);
+    }
+    this.lastEditedPage = pageNum;
+    this.recompositeActiveSpread();
+    if (this.activeBookId) {
+      this.emitMarksChange(this.activeBookId, pageNum, cloneStrokes(restored));
+    }
+    this.emitInkHistoryChange();
+  }
+
+  private getPageHitWithNumber(
+    clientX: number,
+    clientY: number,
+  ): { side: 'left' | 'right'; pageNum: number; u: number; v: number } | null {
+    if (!this.openBook3D) return null;
+    this.updateRaycaster(clientX, clientY);
+    const hit = this.openBook3D.getPageHit(this.raycaster);
+    if (!hit) return null;
+    if (hit.side === 'left') {
+      return { side: 'left', pageNum: this.currentLeftPage, u: hit.u, v: hit.v };
+    }
+    if (this.currentRightPage === null) return null;
+    return { side: 'right', pageNum: this.currentRightPage, u: hit.u, v: hit.v };
+  }
+
+  private updateSideCanvasWithStrokes(side: 'left' | 'right', pageNum: number, strokes: InkStroke[]): void {
+    if (!this.openBook3D) return;
+    if (side === 'left' && this.baseLeftCanvas) {
+      const target =
+        this.currentLeftCanvas && this.currentLeftCanvas !== this.baseLeftCanvas
+          ? this.currentLeftCanvas
+          : undefined;
+      this.currentLeftCanvas = renderStrokesToCanvas(this.baseLeftCanvas, strokes, target);
+      this.openBook3D.setLeftCanvas(this.currentLeftCanvas);
+    } else if (side === 'right' && this.baseRightCanvas) {
+      const target =
+        this.currentRightCanvas && this.currentRightCanvas !== this.baseRightCanvas
+          ? this.currentRightCanvas
+          : undefined;
+      this.currentRightCanvas = renderStrokesToCanvas(this.baseRightCanvas, strokes, target);
+      this.openBook3D.setRightCanvas(this.currentRightCanvas);
+    }
+    void pageNum;
+  }
+
+  private tryEraseAt(side: 'left' | 'right', pageNum: number, u: number, v: number): void {
+    const existing = this.marksByPage.get(pageNum);
+    if (!existing || existing.length === 0) return;
+
+    const hitId = hitTestStroke(existing, u, v, 0.024);
+    if (!hitId) return;
+
+    this.inkHistory.push(pageNum, existing);
+    const remaining = existing.filter((s) => s.id !== hitId);
+    if (remaining.length > 0) {
+      this.marksByPage.set(pageNum, remaining);
+    } else {
+      this.marksByPage.delete(pageNum);
+    }
+    this.lastEditedPage = pageNum;
+    this.updateSideCanvasWithStrokes(side, pageNum, remaining);
+    if (this.activeBookId) {
+      this.emitMarksChange(this.activeBookId, pageNum, cloneStrokes(remaining));
+    }
+    this.emitInkHistoryChange();
   }
 
   private async renderSpreadCanvases(
@@ -360,21 +623,21 @@ export class Stage {
   ): Promise<{
     left: number;
     right: number | null;
+    leftBase: HTMLCanvasElement;
+    rightBase: HTMLCanvasElement | null;
     leftCanvas: HTMLCanvasElement;
     rightCanvas: HTMLCanvasElement | null;
   }> {
     const { left, right } = normalizeSpread(pageNum, source.pageCount);
-    const [leftCanvas, rightCanvas] = await Promise.all([
+    const [leftBase, rightBase] = await Promise.all([
       source.renderPage(left),
       right !== null ? source.renderPage(right) : Promise.resolve(null),
     ]);
-    return { left, right, leftCanvas, rightCanvas };
+    const leftCanvas = this.compositePage(left, leftBase);
+    const rightCanvas = rightBase && right !== null ? this.compositePage(right, rightBase) : null;
+    return { left, right, leftBase, rightBase, leftCanvas, rightCanvas };
   }
 
-  /**
-   * Loads the reverse-side pages (left-1 and right+1) in the background to power
-   * authentic mirrored shine-through in PaperShaderMaterial.
-   */
   private loadShineThroughBacks(
     leftPage: number,
     rightPage: number | null,
@@ -413,10 +676,14 @@ export class Stage {
     const openBook = this.openBook3D;
     if (!source || !openBook) return;
 
-    const { left, right, leftCanvas, rightCanvas } = await this.renderSpreadCanvases(page, source);
+    const { left, right, leftBase, rightBase, leftCanvas, rightCanvas } =
+      await this.renderSpreadCanvases(page, source);
     if (this.disposed || session !== this.readerSessionId || !this.openBook3D) return;
 
     this.currentLeftPage = left;
+    this.currentRightPage = right;
+    this.baseLeftCanvas = leftBase;
+    this.baseRightCanvas = rightBase;
     this.currentLeftCanvas = leftCanvas;
     this.currentRightCanvas = rightCanvas;
 
@@ -427,6 +694,7 @@ export class Stage {
     source.prefetchAround(left);
     this.lighting.recordPageTurn(left);
 
+    this.emitInkHistoryChange();
     this.emitPageChange({
       leftPage: left,
       rightPage: right,
@@ -442,12 +710,11 @@ export class Stage {
 
     const session = this.readerSessionId;
     this.turnInFlight = true;
+    this.loupe.hide();
 
     try {
-      const { left, right, leftCanvas, rightCanvas } = await this.renderSpreadCanvases(
-        targetLeftPage,
-        source,
-      );
+      const { left, right, leftBase, rightBase, leftCanvas, rightCanvas } =
+        await this.renderSpreadCanvases(targetLeftPage, source);
       if (this.disposed || session !== this.readerSessionId || !this.openBook3D || !this.pageTurner) {
         return;
       }
@@ -471,6 +738,9 @@ export class Stage {
 
       if (completed) {
         this.currentLeftPage = left;
+        this.currentRightPage = right;
+        this.baseLeftCanvas = leftBase;
+        this.baseRightCanvas = rightBase;
         this.currentLeftCanvas = leftCanvas;
         this.currentRightCanvas = rightCanvas;
 
@@ -481,6 +751,7 @@ export class Stage {
         source.prefetchAround(left);
         this.lighting.recordPageTurn(left);
 
+        this.emitInkHistoryChange();
         this.emitPageChange({
           leftPage: left,
           rightPage: right,
@@ -503,10 +774,8 @@ export class Stage {
     const session = this.readerSessionId;
     drag.initializing = true;
 
-    const { left, right, leftCanvas, rightCanvas } = await this.renderSpreadCanvases(
-      drag.targetLeft,
-      source,
-    );
+    const { left, right, leftBase, rightBase, leftCanvas, rightCanvas } =
+      await this.renderSpreadCanvases(drag.targetLeft, source);
     if (
       this.disposed ||
       session !== this.readerSessionId ||
@@ -519,6 +788,8 @@ export class Stage {
 
     drag.targetLeft = left;
     drag.targetRight = right;
+    drag.targetLeftBase = leftBase;
+    drag.targetRightBase = rightBase;
     drag.targetLeftCanvas = leftCanvas;
     drag.targetRightCanvas = rightCanvas;
     drag.initializing = false;
@@ -547,8 +818,11 @@ export class Stage {
       const completed = await turner.endDrag();
       if (this.disposed || session !== this.readerSessionId || !this.openBook3D) return;
 
-      if (completed && drag.targetLeftCanvas) {
+      if (completed && drag.targetLeftCanvas && drag.targetLeftBase) {
         this.currentLeftPage = drag.targetLeft;
+        this.currentRightPage = drag.targetRight;
+        this.baseLeftCanvas = drag.targetLeftBase;
+        this.baseRightCanvas = drag.targetRightBase;
         this.currentLeftCanvas = drag.targetLeftCanvas;
         this.currentRightCanvas = drag.targetRightCanvas;
         const progress =
@@ -558,6 +832,7 @@ export class Stage {
         this.loadShineThroughBacks(drag.targetLeft, drag.targetRight, session);
         source.prefetchAround(drag.targetLeft);
         this.lighting.recordPageTurn(drag.targetLeft);
+        this.emitInkHistoryChange();
         this.emitPageChange({
           leftPage: drag.targetLeft,
           rightPage: drag.targetRight,
@@ -595,6 +870,24 @@ export class Stage {
 
   private emitZoomChange(zoom: number): void {
     for (const cb of this.zoomChangeListeners) cb(zoom);
+  }
+
+  private emitMarksChange(bookId: string, page: number, strokes: InkStroke[]): void {
+    for (const cb of this.marksChangeListeners) cb(bookId, page, strokes);
+  }
+
+  private emitInkHistoryChange(): void {
+    const canUndo =
+      this.mode === 'reader' &&
+      (this.inkHistory.canUndo(this.currentLeftPage) ||
+        (this.currentRightPage !== null && this.inkHistory.canUndo(this.currentRightPage)));
+    const canRedo =
+      this.mode === 'reader' &&
+      (this.inkHistory.canRedo(this.currentLeftPage) ||
+        (this.currentRightPage !== null && this.inkHistory.canRedo(this.currentRightPage)));
+    for (const cb of this.inkHistoryListeners) {
+      cb({ canUndo, canRedo });
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -638,8 +931,8 @@ export class Stage {
       return;
     }
     const { bookWidth, bookHeight } = this.openBook3D.dimensions;
-    const maxPanX = (bookWidth * 0.52) * (1 - 1 / this.zoom);
-    const maxPanY = (bookHeight * 0.52) * (1 - 1 / this.zoom);
+    const maxPanX = bookWidth * 0.52 * (1 - 1 / this.zoom);
+    const maxPanY = bookHeight * 0.52 * (1 - 1 / this.zoom);
     this.panX = Math.max(-maxPanX, Math.min(maxPanX, this.panX));
     this.panY = Math.max(-maxPanY, Math.min(maxPanY, this.panY));
   }
@@ -690,8 +983,23 @@ export class Stage {
       return;
     }
 
-    if (!this.isPanning && !this.pendingDrag) {
-      if (this.zoom > PAN_ZOOM_THRESHOLD) {
+    // Update ReadingLoupe if enabled and not mid-turn
+    if (this.loupe.isEnabled() && !this.turnInFlight && !this.pendingDrag?.started) {
+      const hit = this.getPageHitWithNumber(e.clientX, e.clientY);
+      const sourceCanvas =
+        hit?.side === 'left' ? this.currentLeftCanvas : hit?.side === 'right' ? this.currentRightCanvas : null;
+      if (hit && sourceCanvas) {
+        this.loupe.update(e.clientX, e.clientY, sourceCanvas, hit.u, hit.v);
+      } else {
+        this.loupe.hide();
+      }
+    }
+
+    if (!this.isPanning && !this.pendingDrag && !this.activeInkDraw) {
+      if (this.inkTool !== 'none') {
+        const overPage = this.getPageHitWithNumber(e.clientX, e.clientY) !== null;
+        this.canvas.style.cursor = overPage ? 'crosshair' : 'default';
+      } else if (this.zoom > PAN_ZOOM_THRESHOLD) {
         this.canvas.style.cursor = 'grab';
       } else {
         const marginSide = this.hitTestReaderMargin(e.clientX, e.clientY);
@@ -701,12 +1009,13 @@ export class Stage {
   };
 
   private onCanvasPointerLeave = (): void => {
+    this.loupe.hide();
     if (this.mode === 'shelf') {
       this.canvas.style.cursor = 'default';
       if (this.shelf.clearHover()) {
         this.emitHover(null);
       }
-    } else if (!this.isPanning && !this.pendingDrag) {
+    } else if (!this.isPanning && !this.pendingDrag && !this.activeInkDraw) {
       this.canvas.style.cursor = 'default';
     }
   };
@@ -717,6 +1026,30 @@ export class Stage {
     this.pointerDownY = e.clientY;
 
     if (this.mode !== 'reader') return;
+
+    // Ink / Eraser tools take priority over drag-to-turn and panning when over a page
+    if (this.inkTool !== 'none' && !this.turnInFlight) {
+      const hit = this.getPageHitWithNumber(e.clientX, e.clientY);
+      if (hit) {
+        if (this.inkTool === 'eraser') {
+          this.isErasing = true;
+          this.tryEraseAt(hit.side, hit.pageNum, hit.u, hit.v);
+        } else {
+          const prevStrokes = cloneStrokes(this.marksByPage.get(hit.pageNum) ?? []);
+          const stroke = createInkStroke(this.inkTool, [hit.u, hit.v]);
+          const nextStrokes = [...prevStrokes, stroke];
+          this.activeInkDraw = {
+            side: hit.side,
+            pageNum: hit.pageNum,
+            previousStrokes: prevStrokes,
+            stroke,
+          };
+          this.marksByPage.set(hit.pageNum, nextStrokes);
+          this.updateSideCanvasWithStrokes(hit.side, hit.pageNum, nextStrokes);
+        }
+        return;
+      }
+    }
 
     if (this.zoom > PAN_ZOOM_THRESHOLD) {
       this.isPanning = true;
@@ -745,6 +1078,8 @@ export class Stage {
       initializing: false,
       targetLeft,
       targetRight: null,
+      targetLeftBase: null,
+      targetRightBase: null,
       targetLeftCanvas: null,
       targetRightCanvas: null,
       restoreLeftCanvas: this.currentLeftCanvas,
@@ -753,6 +1088,32 @@ export class Stage {
   };
 
   private handleReaderPointerMove(e: PointerEvent): void {
+    // Active freehand ink drawing
+    if (this.activeInkDraw) {
+      const hit = this.getPageHitWithNumber(e.clientX, e.clientY);
+      if (hit && hit.side === this.activeInkDraw.side && hit.pageNum === this.activeInkDraw.pageNum) {
+        const pts = this.activeInkDraw.stroke.points;
+        const last = pts[pts.length - 1];
+        const dx = hit.u - last[0];
+        const dy = hit.v - last[1];
+        if (dx * dx + dy * dy >= 0.000006) {
+          pts.push([hit.u, hit.v]);
+          const strokes = this.marksByPage.get(hit.pageNum) ?? [];
+          this.updateSideCanvasWithStrokes(hit.side, hit.pageNum, strokes);
+        }
+      }
+      return;
+    }
+
+    // Active continuous erasing
+    if (this.isErasing) {
+      const hit = this.getPageHitWithNumber(e.clientX, e.clientY);
+      if (hit) {
+        this.tryEraseAt(hit.side, hit.pageNum, hit.u, hit.v);
+      }
+      return;
+    }
+
     if (this.isPanning) {
       const dx = e.clientX - this.panLastX;
       const dy = e.clientY - this.panLastY;
@@ -804,6 +1165,24 @@ export class Stage {
       return;
     }
 
+    if (this.activeInkDraw) {
+      const finished = this.activeInkDraw;
+      this.activeInkDraw = null;
+      this.inkHistory.push(finished.pageNum, finished.previousStrokes);
+      this.lastEditedPage = finished.pageNum;
+      const finalStrokes = cloneStrokes(this.marksByPage.get(finished.pageNum) ?? []);
+      if (this.activeBookId) {
+        this.emitMarksChange(this.activeBookId, finished.pageNum, finalStrokes);
+      }
+      this.emitInkHistoryChange();
+      return;
+    }
+
+    if (this.isErasing) {
+      this.isErasing = false;
+      return;
+    }
+
     if (this.isPanning) {
       this.isPanning = false;
       this.canvas.style.cursor = this.zoom > PAN_ZOOM_THRESHOLD ? 'grab' : 'default';
@@ -834,22 +1213,17 @@ export class Stage {
   private hitTestReaderMargin(clientX: number, clientY: number): 'left' | 'right' | null {
     if (!this.openBook3D || !this.activeSource) return null;
     this.updateRaycaster(clientX, clientY);
-    const hits = this.raycaster.intersectObjects(
-      [this.openBook3D.leftPageMesh, this.openBook3D.rightPageMesh],
-      false,
-    );
-    if (hits.length === 0) return null;
-    const hit = hits[0];
-    const side = hit.object.userData.pageSide as 'left' | 'right' | undefined;
-    const uv = hit.uv;
-    if (!side || !uv) return null;
+    const hit = this.openBook3D.getPageHit(this.raycaster);
+    if (!hit) return null;
 
-    if (side === 'right' && uv.x >= 0.72) {
-      const canNext = nextSpreadPage(this.currentLeftPage, this.activeSource.pageCount) !== this.currentLeftPage;
+    if (hit.side === 'right' && hit.u >= 0.72) {
+      const canNext =
+        nextSpreadPage(this.currentLeftPage, this.activeSource.pageCount) !== this.currentLeftPage;
       return canNext ? 'right' : null;
     }
-    if (side === 'left' && uv.x <= 0.28) {
-      const canPrev = prevSpreadPage(this.currentLeftPage, this.activeSource.pageCount) !== this.currentLeftPage;
+    if (hit.side === 'left' && hit.u <= 0.28) {
+      const canPrev =
+        prevSpreadPage(this.currentLeftPage, this.activeSource.pageCount) !== this.currentLeftPage;
       return canPrev ? 'left' : null;
     }
     return null;
@@ -902,7 +1276,7 @@ export class Stage {
     } else {
       const baseZ = this.computeReaderCameraZ(this.camera.aspect);
       const targetZ = baseZ / this.zoom;
-      const parallaxFactor = this.zoom <= PAN_ZOOM_THRESHOLD ? 1 : 0;
+      const parallaxFactor = this.zoom <= PAN_ZOOM_THRESHOLD && this.inkTool === 'none' ? 1 : 0;
       const targetX = this.panX + this.pointerX * 0.025 * parallaxFactor;
       const targetY = this.panY - this.pointerY * 0.015 * parallaxFactor;
       const camAlpha = 1 - Math.exp(-8.5 * dt);
@@ -942,8 +1316,11 @@ export class Stage {
     this.hoverListeners.clear();
     this.pageChangeListeners.clear();
     this.zoomChangeListeners.clear();
+    this.marksChangeListeners.clear();
+    this.inkHistoryListeners.clear();
 
     this.teardownReader(true);
+    this.loupe.dispose();
     this.lighting.dispose();
     this.shelf.dispose();
     this.wallGeo.dispose();
