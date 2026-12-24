@@ -2,11 +2,14 @@ import './styles.css';
 import { getBridge } from './bridge';
 import type { Book, Shelf } from './bridge';
 import { Stage } from './scene/stage';
+import { DEFAULT_ATMOSPHERE, parseAtmosphereSettings } from './scene/paper-presets';
+import type { AtmosphereSettings } from './scene/paper-presets';
 import { extractPdfMetadata } from './reader/pdf-meta';
 import { openBookSource } from './reader/pdf-engine';
 import { LibraryUI } from './ui/library-ui';
 import type { SortMode } from './ui/library-ui';
 import { ReaderUI } from './ui/reader-ui';
+import { AtmosphereUI } from './ui/atmosphere-ui';
 import { filterAndSortBooks } from './ui/library-filters';
 import { SAMPLE_BOOKS } from './ui/sample-books';
 
@@ -27,6 +30,7 @@ async function bootstrap(): Promise<void> {
   let openingBook = false;
   let pageSaveTimer: number | null = null;
   let pendingSavePage: { bookId: string; page: number } | null = null;
+  let candleWasFinished = false;
   let runtimeLabel = '';
 
   const flushPendingPageSave = (): void => {
@@ -344,6 +348,24 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  const atmosphereUI = new AtmosphereUI({
+    onChange: (next: AtmosphereSettings) => {
+      stage.applyAtmosphere(next);
+      void bridge.setSetting('atmosphere', JSON.stringify(next)).catch((err) => {
+        console.warn('Failed to persist atmosphere settings:', err);
+      });
+    },
+    onStartCandleTimer: (minutes) => {
+      candleWasFinished = false;
+      stage.startCandleTimer(minutes);
+      ui.showToast(`Candle lit for ${minutes} minutes`);
+    },
+    onStopCandleTimer: () => {
+      stage.stopCandleTimer();
+      ui.showToast('Candle extinguished');
+    },
+  });
+
   const openBookInReader = async (book: Book): Promise<void> => {
     if (openingBook || readerBook?.id === book.id) return;
     openingBook = true;
@@ -419,6 +441,17 @@ async function bootstrap(): Promise<void> {
     readerUI.setZoom(zoom);
   });
 
+  stage.onCandleTick((state) => {
+    atmosphereUI.setCandleState(state);
+    if (state.finished && !candleWasFinished) {
+      candleWasFinished = true;
+      const pageWord = state.pagesRead === 1 ? 'page' : 'pages';
+      ui.showToast(`Candle burned down — ${state.pagesRead} ${pageWord} read this sitting`);
+    } else if (!state.finished) {
+      candleWasFinished = false;
+    }
+  });
+
   canvas.addEventListener('dblclick', () => {
     if (readerBook || !selectedBookId) return;
     const book = allBooks.find((b) => b.id === selectedBookId);
@@ -428,11 +461,16 @@ async function bootstrap(): Promise<void> {
   });
 
   try {
-    const [info, loadedShelves, loadedBooks] = await Promise.all([
+    const [info, loadedShelves, loadedBooks, rawAtmosphere] = await Promise.all([
       bridge.getAppInfo(),
       bridge.listShelves(),
       bridge.listBooks(),
+      bridge.getSetting('atmosphere'),
     ]);
+
+    const atmosphere = parseAtmosphereSettings(rawAtmosphere);
+    atmosphereUI.setSettings(atmosphere);
+    stage.applyAtmosphere(atmosphere);
 
     shelves = loadedShelves;
     allBooks = loadedBooks;
@@ -443,6 +481,8 @@ async function bootstrap(): Promise<void> {
 
     refreshView();
   } catch (err) {
+    atmosphereUI.setSettings(DEFAULT_ATMOSPHERE);
+    stage.applyAtmosphere(DEFAULT_ATMOSPHERE);
     const msg = err instanceof Error ? err.message : String(err);
     ui.setStatus(`Bridge error: ${msg}`);
     ui.showToast(`Failed to load library: ${msg}`, 'error');

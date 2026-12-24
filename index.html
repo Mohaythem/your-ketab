@@ -75,6 +75,16 @@
             autocomplete="off"
           />
         </div>
+
+        <button
+          id="btn-shelf-atmosphere"
+          class="btn btn-atmosphere"
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded="false"
+        >
+          Atmosphere
+        </button>
       </div>
     </header>
 
@@ -199,7 +209,29 @@
           <span id="reader-author" class="reader-author"></span>
         </div>
 
-        <div class="reader-zoom-controls" aria-label="Zoom controls">
+        <div class="reader-topbar-right">
+          <button
+            id="reader-candle-pill"
+            class="btn candle-pill hidden"
+            type="button"
+            title="Candle reading timer"
+          >
+            <span class="candle-dot" aria-hidden="true"></span>
+            <span id="reader-candle-time">25:00</span>
+            <span id="reader-candle-pages" class="candle-pages">0p</span>
+          </button>
+
+          <button
+            id="btn-reader-atmosphere"
+            class="btn btn-atmosphere"
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+          >
+            Atmosphere
+          </button>
+
+          <div class="reader-zoom-controls" aria-label="Zoom controls">
           <button
             id="reader-zoom-out"
             class="btn btn-icon-pill"
@@ -226,6 +258,7 @@
           >
             +
           </button>
+        </div>
         </div>
       </header>
 
@@ -279,6 +312,103 @@
         </button>
       </footer>
     </div>
+
+    <!-- Wave 3 Atmosphere & Paper Popover -->
+    <section
+      id="atmosphere-popover"
+      class="atmosphere-popover hidden"
+      role="dialog"
+      aria-label="Atmosphere and paper settings"
+      aria-hidden="true"
+    >
+      <div class="atmosphere-header">
+        <span class="atmosphere-eyebrow">Reading Atmosphere</span>
+        <button
+          id="atmosphere-close"
+          class="icon-btn"
+          type="button"
+          aria-label="Close atmosphere panel"
+        >
+          &times;
+        </button>
+      </div>
+
+      <div class="atmosphere-body">
+        <div class="atmosphere-section">
+          <div class="section-label">Reading Light</div>
+          <div id="light-mode-grid" class="light-grid" role="group" aria-label="Reading light mode"></div>
+        </div>
+
+        <div id="candle-timer-section" class="atmosphere-section candle-panel hidden">
+          <div class="section-label-row">
+            <span class="section-label">Candle Sitting Timer</span>
+            <span id="candle-status-readout" class="candle-readout">Ready</span>
+          </div>
+          <div class="candle-controls">
+            <div class="candle-durations" role="group" aria-label="Candle duration">
+              <button class="btn btn-chip" type="button" data-candle-mins="15">15m</button>
+              <button class="btn btn-chip active" type="button" data-candle-mins="25">25m</button>
+              <button class="btn btn-chip" type="button" data-candle-mins="45">45m</button>
+            </div>
+            <button id="candle-toggle-btn" class="btn btn-primary btn-sm" type="button">
+              Light Candle
+            </button>
+          </div>
+        </div>
+
+        <div class="atmosphere-section">
+          <div class="section-label">Paper Stock</div>
+          <div id="paper-stock-grid" class="paper-grid" role="group" aria-label="Paper stock"></div>
+        </div>
+
+        <div class="atmosphere-section">
+          <div class="slider-row">
+            <label for="slider-aging">Age &amp; Wear</label>
+            <span id="value-aging" class="slider-value">0%</span>
+          </div>
+          <input
+            id="slider-aging"
+            class="atmosphere-slider"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            value="0"
+          />
+
+          <div class="slider-row">
+            <label for="slider-shine">Shine-through</label>
+            <span id="value-shine" class="slider-value">12%</span>
+          </div>
+          <input
+            id="slider-shine"
+            class="atmosphere-slider"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            value="12"
+          />
+        </div>
+
+        <div class="atmosphere-section atmosphere-toggle-row">
+          <div>
+            <div class="toggle-title">Dark Pages</div>
+            <div class="toggle-subtitle">Warm charcoal paper with soft cream ink</div>
+          </div>
+          <button
+            id="toggle-dark-pages"
+            class="toggle-switch"
+            type="button"
+            role="switch"
+            aria-checked="false"
+            aria-label="Dark Pages"
+          >
+            <span class="toggle-thumb"></span>
+          </button>
+        </div>
+      </div>
+    </section>
 
     <!-- Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite"></div>

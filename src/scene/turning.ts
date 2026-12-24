@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import { createPaperMaterial, type PaperShaderMaterial } from '../shaders/paper.glsl';
+import type { PaperLightUniformValues } from './lighting';
 import { computeGutterArch } from './openbook';
+import { DEFAULT_ATMOSPHERE, PAPER_PRESETS, type AtmosphereSettings } from './paper-presets';
 
 export type TurnDirection = 'forward' | 'backward';
 
@@ -23,8 +26,8 @@ function createBlankLeafCanvas(width = 512, height = 720): HTMLCanvasElement {
 }
 
 /**
- * Animated 3D turning page leaf with curved paper curl deformation.
- * Supports both programmatic page turns and interactive pointer drag-to-turn.
+ * Animated 3D turning page leaf with curved paper curl deformation and PaperShaderMaterial
+ * so turning sheets match paper tint, aging, laid lines, shine-through, darkPages, and lighting.
  */
 export class PageTurner {
   readonly group: THREE.Group;
@@ -37,8 +40,8 @@ export class PageTurner {
   private readonly baseU: Float32Array;
   private readonly baseV: Float32Array;
 
-  private readonly frontMat: THREE.MeshStandardMaterial;
-  private readonly backMat: THREE.MeshStandardMaterial;
+  private readonly frontMat: PaperShaderMaterial;
+  private readonly backMat: PaperShaderMaterial;
   private readonly frontMesh: THREE.Mesh;
   private readonly backMesh: THREE.Mesh;
 
@@ -59,7 +62,7 @@ export class PageTurner {
   private animDuration = 0.45;
   private animResolve: ((completed: boolean) => void) | null = null;
 
-  constructor(pageWidth: number, pageHeight: number, maxAnisotropy = 8) {
+  constructor(pageWidth: number, pageHeight: number, maxAnisotropy = 8, bookSeed = 0.42) {
     this.pageWidth = pageWidth;
     this.pageHeight = pageHeight;
     this.maxAnisotropy = maxAnisotropy;
@@ -79,51 +82,36 @@ export class PageTurner {
     const pos = this.geometry.attributes.position as THREE.BufferAttribute;
     this.baseU = new Float32Array(pos.count);
     this.baseV = new Float32Array(pos.count);
-    const colors = new Float32Array(pos.count * 3);
 
     for (let i = 0; i < pos.count; i++) {
-      const u = (pos.getX(i) + pageWidth / 2) / pageWidth; // 0 at spine, 1 at outer edge
-      const v = pos.getY(i) / pageHeight; // -0.5 to +0.5
-      this.baseU[i] = u;
-      this.baseV[i] = v;
-
-      // Subtle gutter crease darkening near the spine edge
-      const gutterT = Math.min(1, u / 0.14);
-      const shade = 0.8 + 0.2 * (gutterT * (2 - gutterT));
-      colors[i * 3] = shade;
-      colors[i * 3 + 1] = shade * 0.992;
-      colors[i * 3 + 2] = shade * 0.98;
+      this.baseU[i] = (pos.getX(i) + pageWidth / 2) / pageWidth; // 0 at spine, 1 at outer edge
+      this.baseV[i] = pos.getY(i) / pageHeight; // -0.5 to +0.5
     }
-    this.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-    this.frontMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      roughness: 0.86,
-      metalness: 0.0,
+    // FrontSide visible on right (spine at u = 0); BackSide visible on left (u flipped so spine is at uv.x = 1)
+    this.frontMat = createPaperMaterial({
+      isRightPage: true,
       side: THREE.FrontSide,
-      vertexColors: true,
+      flipU: false,
+      seed: bookSeed,
     });
 
-    this.backMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      roughness: 0.86,
-      metalness: 0.0,
+    this.backMat = createPaperMaterial({
+      isRightPage: false,
       side: THREE.BackSide,
-      vertexColors: true,
+      flipU: true,
       polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
+      seed: bookSeed,
     });
 
     this.frontMesh = new THREE.Mesh(this.geometry, this.frontMat);
     this.frontMesh.castShadow = true;
-    this.frontMesh.receiveShadow = true;
 
     this.backMesh = new THREE.Mesh(this.geometry, this.backMat);
     this.backMesh.castShadow = false;
-    this.backMesh.receiveShadow = true;
 
     this.group.add(this.frontMesh, this.backMesh);
+    this.applyAtmosphere(DEFAULT_ATMOSPHERE);
   }
 
   get isActive(): boolean {
@@ -134,18 +122,35 @@ export class PageTurner {
     return this.dragging;
   }
 
-  private makeTexture(canvas: HTMLCanvasElement, flipHorizontal: boolean): THREE.CanvasTexture {
+  applyAtmosphere(settings: AtmosphereSettings): void {
+    const preset = PAPER_PRESETS[settings.paper] ?? PAPER_PRESETS.wove;
+    const mats = [this.frontMat, this.backMat];
+    for (const mat of mats) {
+      mat.uniforms.uTint.value.set(preset.tint);
+      mat.uniforms.uGrain.value = preset.grain;
+      mat.uniforms.uLaidLines.value = preset.laidLines;
+      mat.uniforms.uAge.value = settings.aging;
+      mat.uniforms.uShineThrough.value = settings.shineThrough;
+      mat.uniforms.uDarkPages.value = settings.darkPages ? 1 : 0;
+    }
+  }
+
+  updateLighting(light: PaperLightUniformValues): void {
+    const mats = [this.frontMat, this.backMat];
+    for (const mat of mats) {
+      mat.uniforms.uLightColor.value.copy(light.lightColor);
+      mat.uniforms.uLightDir.value.copy(light.lightDir);
+      mat.uniforms.uAmbientColor.value.copy(light.ambientColor);
+      mat.uniforms.uLightIntensity.value = light.lightIntensity;
+    }
+  }
+
+  private makeTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
     const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = this.maxAnisotropy;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
     tex.generateMipmaps = true;
-    if (flipHorizontal) {
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.repeat.x = -1;
-      tex.offset.x = 1;
-    }
     tex.needsUpdate = true;
     return tex;
   }
@@ -158,21 +163,26 @@ export class PageTurner {
     const prevFront = this.frontTexture;
     const prevBack = this.backTexture;
 
-    // FrontSide is visible when theta = 0 (right side); BackSide is visible when theta = PI (left side).
     if (direction === 'forward') {
       // Starting on right (frontCanvas), landing on left (backCanvas)
-      this.frontTexture = this.makeTexture(frontCanvas ?? this.blankCanvas, false);
-      this.backTexture = this.makeTexture(backCanvas ?? this.blankCanvas, true);
+      this.frontTexture = this.makeTexture(frontCanvas ?? this.blankCanvas);
+      this.backTexture = this.makeTexture(backCanvas ?? this.blankCanvas);
     } else {
       // Starting on left (frontCanvas), landing on right (backCanvas)
-      this.backTexture = this.makeTexture(frontCanvas ?? this.blankCanvas, true);
-      this.frontTexture = this.makeTexture(backCanvas ?? this.blankCanvas, false);
+      this.backTexture = this.makeTexture(frontCanvas ?? this.blankCanvas);
+      this.frontTexture = this.makeTexture(backCanvas ?? this.blankCanvas);
     }
 
-    this.frontMat.map = this.frontTexture;
-    this.frontMat.needsUpdate = true;
-    this.backMat.map = this.backTexture;
-    this.backMat.needsUpdate = true;
+    // Each side also uses the opposite side's texture for real mid-turn shine-through!
+    this.frontMat.uniforms.uFrontMap.value = this.frontTexture;
+    this.frontMat.uniforms.uHasFront.value = 1;
+    this.frontMat.uniforms.uBackMap.value = this.backTexture;
+    this.frontMat.uniforms.uHasBack.value = 1;
+
+    this.backMat.uniforms.uFrontMap.value = this.backTexture;
+    this.backMat.uniforms.uHasFront.value = 1;
+    this.backMat.uniforms.uBackMap.value = this.frontTexture;
+    this.backMat.uniforms.uHasBack.value = 1;
 
     prevFront?.dispose();
     prevBack?.dispose();
@@ -190,11 +200,9 @@ export class PageTurner {
       const v = this.baseV[i];
       const r = u * this.pageWidth;
 
-      // Natural paper lag/curl: outer edge trails slightly behind spine rotation
       const cornerLead = (0.5 - v) * 0.08 * curlEnv * u;
       const localAngle = theta + lagSign * (curlEnv * 0.44 * u * u - cornerLead);
 
-      // Blend from resting gutter arch into elevated page-turn arc
       const arch = (1 - curlEnv * 0.65) * computeGutterArch(u);
       const lift = curlEnv * Math.sin(u * Math.PI) * 0.055;
 
@@ -209,9 +217,6 @@ export class PageTurner {
     this.geometry.computeVertexNormals();
   }
 
-  /**
-   * Runs a smooth programmatic page turn from 0 -> 1.
-   */
   turn(
     direction: TurnDirection,
     frontCanvas: HTMLCanvasElement | null,
@@ -240,9 +245,6 @@ export class PageTurner {
     });
   }
 
-  /**
-   * Begins an interactive pointer drag-to-turn gesture.
-   */
   beginDrag(
     direction: TurnDirection,
     frontCanvas: HTMLCanvasElement | null,
@@ -261,18 +263,12 @@ export class PageTurner {
     this.group.visible = true;
   }
 
-  /**
-   * Updates the interactive drag progress (0 to 1).
-   */
   updateDrag(progress: number): void {
     if (!this.active || !this.dragging) return;
     this.progress = Math.max(0.005, Math.min(0.995, progress));
     this.deform(this.progress);
   }
 
-  /**
-   * Releases an interactive drag: completes the turn if past 40%, otherwise snaps back.
-   */
   endDrag(): Promise<boolean> {
     if (!this.active || !this.dragging) {
       return Promise.resolve(false);
@@ -290,9 +286,6 @@ export class PageTurner {
     });
   }
 
-  /**
-   * Advances any in-flight programmatic or post-drag snap animation.
-   */
   update(dt: number): void {
     if (!this.active || this.dragging) return;
 
@@ -315,9 +308,6 @@ export class PageTurner {
     }
   }
 
-  /**
-   * Immediately cancels any active turn and hides the leaf.
-   */
   cancel(): void {
     this.active = false;
     this.dragging = false;

@@ -6,7 +6,9 @@ import {
   prevSpreadPage,
   type PageSource,
 } from '../reader/pdf-engine';
+import { LightingManager, type CandleState } from './lighting';
 import { OpenBook3D } from './openbook';
+import { DEFAULT_ATMOSPHERE, type AtmosphereSettings } from './paper-presets';
 import { Shelf3D } from './shelf';
 import { createPlasterTextures } from './textures';
 import { PageTurner, type TurnDirection } from './turning';
@@ -41,14 +43,16 @@ interface PendingMarginDrag {
 
 /**
  * Core 3D stage for Your Ketab.
- * Wave 1: Warm reading-room 3D bookshelf, museum lighting, soft shadows, raycasting.
- * Wave 2: Seamless switch to 3D Open Book reader with curved pages, animated/drag page turns, zoom & pan.
+ * Wave 1: Warm reading-room 3D bookshelf, soft shadows, raycasting.
+ * Wave 2: 3D Open Book reader with curved pages, animated/drag page turns, zoom & pan.
+ * Wave 3: GLSL paper/aging/shine-through/dark-pages shader, 6 lighting modes, candle timer.
  */
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
   readonly shelf: Shelf3D;
+  readonly lighting: LightingManager;
 
   private readonly canvas: HTMLCanvasElement;
   private readonly raycaster = new THREE.Raycaster();
@@ -64,8 +68,9 @@ export class Stage {
   private wallMat!: THREE.MeshStandardMaterial;
   private plasterTextures!: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
 
-  // Mode & Reader state
+  // Mode, Atmosphere & Reader state
   private mode: StageMode = 'shelf';
+  private atmosphere: AtmosphereSettings = { ...DEFAULT_ATMOSPHERE };
   private readerSessionId = 0;
   private activeSource: PageSource | null = null;
   private openBook3D: OpenBook3D | null = null;
@@ -84,13 +89,14 @@ export class Stage {
   private panLastY = 0;
   private pendingDrag: PendingMarginDrag | null = null;
 
-  // Camera smoothing
+  // Camera smoothing & timing
   private readonly cameraLookAt = new THREE.Vector3(0, -0.04, 0);
   private pointerX = 0;
   private pointerY = 0;
   private pointerDownX = 0;
   private pointerDownY = 0;
 
+  private startTime = 0;
   private lastTime = 0;
   private rafId = 0;
   private disposed = false;
@@ -111,7 +117,6 @@ export class Stage {
     this.renderer.toneMappingExposure = 1.06;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#e7e2d8');
 
     this.camera = new THREE.PerspectiveCamera(
       24,
@@ -122,7 +127,7 @@ export class Stage {
     this.camera.position.set(0, 0.28, this.computeShelfCameraZ(this.camera.aspect));
     this.camera.lookAt(this.cameraLookAt);
 
-    this.setupLights();
+    this.lighting = new LightingManager(this.scene);
     this.setupRoom();
 
     this.shelf = new Shelf3D();
@@ -136,7 +141,8 @@ export class Stage {
     window.addEventListener('pointerup', this.onWindowPointerUp);
     canvas.addEventListener('wheel', this.onCanvasWheel, { passive: false });
 
-    this.lastTime = performance.now();
+    this.startTime = performance.now();
+    this.lastTime = this.startTime;
     this.loop(this.lastTime);
   }
 
@@ -172,12 +178,47 @@ export class Stage {
   }
 
   // ---------------------------------------------------------------------------
-  // Wave 2 Reader API
+  // Wave 3 Atmosphere & Candle Timer API
   // ---------------------------------------------------------------------------
 
   /**
-   * Transitions from bookshelf mode into the 3D Open Book reader and renders `book.currentPage`.
+   * Applies paper stock, aging, shine-through, darkPages, and lighting mode immediately.
    */
+  applyAtmosphere(settings: AtmosphereSettings): void {
+    if (this.disposed) return;
+    this.atmosphere = { ...settings };
+    this.lighting.setMode(settings.lightMode);
+    this.openBook3D?.applyAtmosphere(this.atmosphere);
+    this.pageTurner?.applyAtmosphere(this.atmosphere);
+  }
+
+  /**
+   * Starts a Candle Reading Timer sitting for `minutes` minutes.
+   */
+  startCandleTimer(minutes: number): void {
+    if (this.disposed) return;
+    this.lighting.startCandleTimer(minutes, this.mode === 'reader' ? this.currentLeftPage : 0);
+  }
+
+  /**
+   * Stops/extinguishes the active Candle Reading Timer.
+   */
+  stopCandleTimer(): void {
+    if (this.disposed) return;
+    this.lighting.stopCandleTimer();
+  }
+
+  /**
+   * Subscribes to live Candle Reading Timer updates (tick, page read, finish).
+   */
+  onCandleTick(cb: (state: CandleState) => void): void {
+    this.lighting.onCandleTick(cb);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Wave 2 Reader API
+  // ---------------------------------------------------------------------------
+
   async openBook(book: Book, source: PageSource): Promise<void> {
     if (this.disposed) return;
 
@@ -192,26 +233,30 @@ export class Stage {
 
     const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4);
     this.openBook3D = new OpenBook3D(book, source.aspect, maxAniso);
+    this.openBook3D.applyAtmosphere(this.atmosphere);
+    this.openBook3D.updateLighting(this.lighting.getPaperLightUniforms());
+
     this.pageTurner = new PageTurner(
       this.openBook3D.dimensions.pageWidth,
       this.openBook3D.dimensions.pageHeight,
       maxAniso,
+      this.openBook3D.bookSeed,
     );
+    this.pageTurner.applyAtmosphere(this.atmosphere);
+    this.pageTurner.updateLighting(this.lighting.getPaperLightUniforms());
+
     this.openBook3D.bookGroup.add(this.pageTurner.group);
     this.scene.add(this.openBook3D.group);
 
-    // Hide shelf & wall while reading
     this.shelf.group.visible = false;
     this.wallMesh.visible = false;
     this.canvas.style.cursor = 'default';
 
-    // Reset zoom & pan
     this.zoom = 1.0;
     this.panX = 0;
     this.panY = 0;
     this.emitZoomChange(this.zoom);
 
-    // Start camera slightly pulled back so opening glides smoothly into reading focus
     const targetZ = this.computeReaderCameraZ(this.camera.aspect);
     this.camera.position.set(0, 0.14, targetZ + 0.55);
     this.cameraLookAt.set(0, 0, 0);
@@ -220,9 +265,6 @@ export class Stage {
     await this.renderAndDisplaySpread(startPage, session);
   }
 
-  /**
-   * Disposes the current PageSource and 3D Open Book and smoothly returns to bookshelf mode.
-   */
   closeBook(): void {
     if (this.disposed || this.mode === 'shelf') return;
     this.readerSessionId += 1;
@@ -232,14 +274,10 @@ export class Stage {
     this.wallMesh.visible = true;
     this.canvas.style.cursor = 'default';
 
-    // Pull camera slightly back to give a gentle return glide to the shelf
     const shelfZ = this.computeShelfCameraZ(this.camera.aspect);
     this.camera.position.z = shelfZ + 0.45;
   }
 
-  /**
-   * Jumps directly to the spread containing `page`.
-   */
   async goToPage(page: number): Promise<void> {
     if (this.disposed || this.mode !== 'reader' || !this.activeSource) return;
     this.pageTurner?.cancel();
@@ -248,9 +286,6 @@ export class Stage {
     await this.renderAndDisplaySpread(page, this.readerSessionId);
   }
 
-  /**
-   * Animates a 3D forward page turn to the next spread.
-   */
   async nextSpread(): Promise<void> {
     if (this.disposed || this.mode !== 'reader' || !this.activeSource || !this.openBook3D || !this.pageTurner) {
       return;
@@ -263,9 +298,6 @@ export class Stage {
     await this.animateTurnTo('forward', targetLeft);
   }
 
-  /**
-   * Animates a 3D backward page turn to the previous spread.
-   */
   async prevSpread(): Promise<void> {
     if (this.disposed || this.mode !== 'reader' || !this.activeSource || !this.openBook3D || !this.pageTurner) {
       return;
@@ -278,9 +310,6 @@ export class Stage {
     await this.animateTurnTo('backward', targetLeft);
   }
 
-  /**
-   * Sets reader zoom level (clamped between 1.0 and 2.5).
-   */
   setZoom(level: number): void {
     if (this.disposed) return;
     const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(level) || 1.0));
@@ -342,6 +371,43 @@ export class Stage {
     return { left, right, leftCanvas, rightCanvas };
   }
 
+  /**
+   * Loads the reverse-side pages (left-1 and right+1) in the background to power
+   * authentic mirrored shine-through in PaperShaderMaterial.
+   */
+  private loadShineThroughBacks(
+    leftPage: number,
+    rightPage: number | null,
+    session: number,
+  ): void {
+    const source = this.activeSource;
+    if (!source) return;
+
+    const leftBackNum = leftPage > 1 ? leftPage - 1 : null;
+    const rightBackNum =
+      rightPage !== null && rightPage + 1 <= source.pageCount ? rightPage + 1 : null;
+
+    if (leftBackNum === null && rightBackNum === null) {
+      this.openBook3D?.setBackCanvases(null, null);
+      return;
+    }
+
+    void Promise.all([
+      leftBackNum !== null ? source.renderPage(leftBackNum).catch(() => null) : Promise.resolve(null),
+      rightBackNum !== null ? source.renderPage(rightBackNum).catch(() => null) : Promise.resolve(null),
+    ]).then(([leftBackCanvas, rightBackCanvas]) => {
+      if (
+        this.disposed ||
+        session !== this.readerSessionId ||
+        this.currentLeftPage !== leftPage ||
+        !this.openBook3D
+      ) {
+        return;
+      }
+      this.openBook3D.setBackCanvases(leftBackCanvas, rightBackCanvas);
+    });
+  }
+
   private async renderAndDisplaySpread(page: number, session: number): Promise<void> {
     const source = this.activeSource;
     const openBook = this.openBook3D;
@@ -355,8 +421,11 @@ export class Stage {
     this.currentRightCanvas = rightCanvas;
 
     const progress = source.pageCount <= 1 ? 0 : (left - 1) / Math.max(1, source.pageCount - 1);
+    this.openBook3D.setPageNumbers(left, right);
     this.openBook3D.setSpread(leftCanvas, rightCanvas, progress);
+    this.loadShineThroughBacks(left, right, session);
     source.prefetchAround(left);
+    this.lighting.recordPageTurn(left);
 
     this.emitPageChange({
       leftPage: left,
@@ -388,12 +457,10 @@ export class Stage {
       let backLeaf: HTMLCanvasElement | null;
 
       if (direction === 'forward') {
-        // Right page lifts off; reveal the new right page underneath immediately
         frontLeaf = this.currentRightCanvas;
         backLeaf = leftCanvas;
         openBook.setRightCanvas(rightCanvas);
       } else {
-        // Left page lifts off; reveal the previous left page underneath immediately
         frontLeaf = this.currentLeftCanvas;
         backLeaf = rightCanvas;
         openBook.setLeftCanvas(leftCanvas);
@@ -408,8 +475,11 @@ export class Stage {
         this.currentRightCanvas = rightCanvas;
 
         const progress = source.pageCount <= 1 ? 0 : (left - 1) / Math.max(1, source.pageCount - 1);
+        this.openBook3D.setPageNumbers(left, right);
         this.openBook3D.setSpread(leftCanvas, rightCanvas, progress);
+        this.loadShineThroughBacks(left, right, session);
         source.prefetchAround(left);
+        this.lighting.recordPageTurn(left);
 
         this.emitPageChange({
           leftPage: left,
@@ -483,15 +553,17 @@ export class Stage {
         this.currentRightCanvas = drag.targetRightCanvas;
         const progress =
           source.pageCount <= 1 ? 0 : (drag.targetLeft - 1) / Math.max(1, source.pageCount - 1);
+        this.openBook3D.setPageNumbers(drag.targetLeft, drag.targetRight);
         this.openBook3D.setSpread(drag.targetLeftCanvas, drag.targetRightCanvas, progress);
+        this.loadShineThroughBacks(drag.targetLeft, drag.targetRight, session);
         source.prefetchAround(drag.targetLeft);
+        this.lighting.recordPageTurn(drag.targetLeft);
         this.emitPageChange({
           leftPage: drag.targetLeft,
           rightPage: drag.targetRight,
           pageCount: source.pageCount,
         });
       } else {
-        // Snap back: restore original underlying page texture
         if (drag.direction === 'forward') {
           this.openBook3D.setRightCanvas(drag.restoreRightCanvas);
         } else {
@@ -528,34 +600,6 @@ export class Stage {
   // ---------------------------------------------------------------------------
   // Scene Setup & Camera Framing
   // ---------------------------------------------------------------------------
-
-  private setupLights(): void {
-    const hemi = new THREE.HemisphereLight('#fffaf0', '#b7a996', 0.94);
-    this.scene.add(hemi);
-
-    const key = new THREE.DirectionalLight('#fff3de', 1.36);
-    key.position.set(2.6, 4.4, 4.8);
-    key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
-    key.shadow.camera.left = -3.4;
-    key.shadow.camera.right = 3.4;
-    key.shadow.camera.top = 2.6;
-    key.shadow.camera.bottom = -3.6;
-    key.shadow.camera.near = 1.0;
-    key.shadow.camera.far = 14.0;
-    key.shadow.bias = -0.0004;
-    key.shadow.normalBias = 0.012;
-    this.scene.add(key);
-
-    const rim = new THREE.DirectionalLight('#dce6f2', 0.36);
-    rim.position.set(-3.4, 1.8, 2.8);
-    this.scene.add(rim);
-
-    // Subtle warm front fill so spine typography & open pages stay crisp and legible
-    const fill = new THREE.DirectionalLight('#fff8ed', 0.32);
-    fill.position.set(0, -0.3, 4.8);
-    this.scene.add(fill);
-  }
 
   private setupRoom(): void {
     this.plasterTextures = createPlasterTextures();
@@ -646,7 +690,6 @@ export class Stage {
       return;
     }
 
-    // Update cursor hints in reader mode when not actively dragging/panning
     if (!this.isPanning && !this.pendingDrag) {
       if (this.zoom > PAN_ZOOM_THRESHOLD) {
         this.canvas.style.cursor = 'grab';
@@ -675,7 +718,6 @@ export class Stage {
 
     if (this.mode !== 'reader') return;
 
-    // Zoomed pan mode
     if (this.zoom > PAN_ZOOM_THRESHOLD) {
       this.isPanning = true;
       this.panLastX = e.clientX;
@@ -684,7 +726,6 @@ export class Stage {
       return;
     }
 
-    // Outer-margin drag-to-turn when unzoomed
     if (this.turnInFlight || !this.activeSource) return;
     const marginSide = this.hitTestReaderMargin(e.clientX, e.clientY);
     if (!marginSide) return;
@@ -752,7 +793,6 @@ export class Stage {
     if (e.button !== 0) return;
 
     if (this.mode === 'shelf') {
-      // Only handle shelf clicks that started and ended on the canvas
       if (e.target !== this.canvas) return;
       const dx = e.clientX - this.pointerDownX;
       const dy = e.clientY - this.pointerDownY;
@@ -780,7 +820,6 @@ export class Stage {
       return;
     }
 
-    // Small click on outer margin without dragging -> trigger smooth programmatic turn
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
     if (dx * dx + dy * dy <= 64 && !drag.initializing) {
@@ -838,7 +877,10 @@ export class Stage {
     this.rafId = requestAnimationFrame(this.loop);
 
     const dt = Math.max(0.001, Math.min(0.05, (now - this.lastTime) / 1000));
+    const elapsed = (now - this.startTime) / 1000;
     this.lastTime = now;
+
+    this.lighting.update(dt, elapsed);
 
     if (this.mode === 'shelf') {
       const parallaxScale = this.shelf.selectedBook ? 0.45 : 1.0;
@@ -874,6 +916,9 @@ export class Stage {
       this.cameraLookAt.z += (0 - this.cameraLookAt.z) * camAlpha;
       this.camera.lookAt(this.cameraLookAt);
 
+      const paperLight = this.lighting.getPaperLightUniforms();
+      this.openBook3D?.updateLighting(paperLight);
+      this.pageTurner?.updateLighting(paperLight);
       this.pageTurner?.update(dt);
     }
 
@@ -899,6 +944,7 @@ export class Stage {
     this.zoomChangeListeners.clear();
 
     this.teardownReader(true);
+    this.lighting.dispose();
     this.shelf.dispose();
     this.wallGeo.dispose();
     this.wallMat.dispose();

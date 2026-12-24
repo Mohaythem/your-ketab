@@ -1,5 +1,17 @@
 import * as THREE from 'three';
 import {
+  createPaperMaterial,
+  getPaperFallbackTexture,
+  type PaperShaderMaterial,
+} from '../shaders/paper.glsl';
+import type { PaperLightUniformValues } from './lighting';
+import {
+  DEFAULT_ATMOSPHERE,
+  PAPER_PRESETS,
+  seedFromBookId,
+  type AtmosphereSettings,
+} from './paper-presets';
+import {
   createClothBumpTexture,
   createOakTextures,
   createPageEdgesTexture,
@@ -29,8 +41,7 @@ export function computeGutterArch(u: number): number {
 }
 
 /**
- * Builds a subdivided page plane with a natural gutter curve rising out of the spine crease
- * and subtle center-fold vertex shading.
+ * Builds a subdivided page plane with a natural gutter curve rising out of the spine crease.
  */
 function createCurvedPageGeometry(
   pageWidth: number,
@@ -39,28 +50,17 @@ function createCurvedPageGeometry(
 ): THREE.BufferGeometry {
   const geo = new THREE.PlaneGeometry(pageWidth, pageHeight, PAGE_SEGMENTS_X, 1);
   const pos = geo.attributes.position as THREE.BufferAttribute;
-  const colors = new Float32Array(pos.count * 3);
 
   for (let i = 0; i < pos.count; i++) {
     const localX = pos.getX(i); // [-pageWidth/2, +pageWidth/2]
-    // Normalized distance from the spine (0 at spine, 1 at outer fore-edge)
     const u =
       side === 'right'
         ? (localX + pageWidth / 2) / pageWidth
         : (pageWidth / 2 - localX) / pageWidth;
 
-    const z = computeGutterArch(u);
-    pos.setZ(i, z);
-
-    // Subtle warm center-fold gutter shadow near u = 0
-    const gutterT = Math.min(1, u / 0.16);
-    const shade = 0.78 + 0.22 * (gutterT * (2 - gutterT));
-    colors[i * 3] = shade;
-    colors[i * 3 + 1] = shade * 0.992;
-    colors[i * 3 + 2] = shade * 0.98;
+    pos.setZ(i, computeGutterArch(u));
   }
 
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
   return geo;
 }
@@ -73,43 +73,34 @@ function createBlankPageCanvas(width = 512, height = 720): HTMLCanvasElement {
   if (ctx) {
     ctx.fillStyle = '#f6f0e2';
     ctx.fillRect(0, 0, width, height);
-    // Very subtle warm paper border vignette
-    const grad = ctx.createRadialGradient(
-      width * 0.5,
-      height * 0.5,
-      width * 0.15,
-      width * 0.5,
-      height * 0.5,
-      height * 0.7,
-    );
-    grad.addColorStop(0, 'rgba(255, 252, 245, 0)');
-    grad.addColorStop(1, 'rgba(190, 174, 146, 0.14)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
   }
   return canvas;
 }
 
 /**
  * Realistic 3D open hardcover book resting on a warm oak reading desk,
- * with dynamic left/right cream page stacks and curved gutter-shaded pages.
+ * with dynamic left/right cream page stacks and custom GLSL curved paper pages.
  */
 export class OpenBook3D {
   readonly group: THREE.Group;
   readonly bookGroup: THREE.Group;
   readonly dimensions: OpenBookDimensions;
+  readonly bookSeed: number;
 
   readonly leftPageMesh: THREE.Mesh;
   readonly rightPageMesh: THREE.Mesh;
 
   private readonly leftStackMesh: THREE.Mesh;
   private readonly rightStackMesh: THREE.Mesh;
+  private readonly stackMat: THREE.MeshStandardMaterial;
 
-  private readonly leftPageMat: THREE.MeshStandardMaterial;
-  private readonly rightPageMat: THREE.MeshStandardMaterial;
+  private readonly leftPageMat: PaperShaderMaterial;
+  private readonly rightPageMat: PaperShaderMaterial;
 
   private leftTexture: THREE.CanvasTexture | null = null;
   private rightTexture: THREE.CanvasTexture | null = null;
+  private leftBackTexture: THREE.CanvasTexture | null = null;
+  private rightBackTexture: THREE.CanvasTexture | null = null;
   private readonly blankCanvas: HTMLCanvasElement;
 
   private readonly geometries: THREE.BufferGeometry[] = [];
@@ -121,6 +112,7 @@ export class OpenBook3D {
 
   constructor(book: BookLike, pageAspect: number, maxAnisotropy = 8) {
     this.maxAnisotropy = maxAnisotropy;
+    this.bookSeed = seedFromBookId(book.id);
     this.blankCanvas = createBlankPageCanvas();
 
     const safeAspect = Number.isFinite(pageAspect) && pageAspect > 0
@@ -193,28 +185,26 @@ export class OpenBook3D {
       bumpScale: 0.003,
     });
 
-    const stackMat = new THREE.MeshStandardMaterial({
+    this.stackMat = new THREE.MeshStandardMaterial({
       map: pageEdgesTex,
       color: '#f4ecdb',
       roughness: 0.9,
       metalness: 0.0,
     });
 
-    this.leftPageMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      roughness: 0.88,
-      metalness: 0.0,
-      vertexColors: true,
+    this.leftPageMat = createPaperMaterial({
+      isRightPage: false,
+      seed: this.bookSeed,
+      pageIndex: 1,
     });
 
-    this.rightPageMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      roughness: 0.88,
-      metalness: 0.0,
-      vertexColors: true,
+    this.rightPageMat = createPaperMaterial({
+      isRightPage: true,
+      seed: this.bookSeed,
+      pageIndex: 2,
     });
 
-    this.materials.push(boardMat, spineCradleMat, stackMat, this.leftPageMat, this.rightPageMat);
+    this.materials.push(boardMat, spineCradleMat, this.stackMat, this.leftPageMat, this.rightPageMat);
 
     // Hardcover front & back boards
     const boardW = pageWidth + BOARD_OVERHANG_X;
@@ -243,43 +233,41 @@ export class OpenBook3D {
     cradle.receiveShadow = true;
     this.bookGroup.add(cradle);
 
-    // Dynamic cream page stacks (unit Z thickness, scaled dynamically in updateStacks)
+    // Dynamic cream page stacks
     const stackGeo = new THREE.BoxGeometry(pageWidth - 0.008, pageHeight - 0.008, 1);
     this.geometries.push(stackGeo);
 
-    this.leftStackMesh = new THREE.Mesh(stackGeo, stackMat);
+    this.leftStackMesh = new THREE.Mesh(stackGeo, this.stackMat);
     this.leftStackMesh.castShadow = true;
     this.leftStackMesh.receiveShadow = true;
     this.bookGroup.add(this.leftStackMesh);
 
-    this.rightStackMesh = new THREE.Mesh(stackGeo, stackMat);
+    this.rightStackMesh = new THREE.Mesh(stackGeo, this.stackMat);
     this.rightStackMesh.castShadow = true;
     this.rightStackMesh.receiveShadow = true;
     this.bookGroup.add(this.rightStackMesh);
 
-    // Curved left & right page meshes
+    // Curved left & right page meshes with PaperShaderMaterial
     const leftPageGeo = createCurvedPageGeometry(pageWidth, pageHeight, 'left');
     const rightPageGeo = createCurvedPageGeometry(pageWidth, pageHeight, 'right');
     this.geometries.push(leftPageGeo, rightPageGeo);
 
     this.leftPageMesh = new THREE.Mesh(leftPageGeo, this.leftPageMat);
     this.leftPageMesh.position.set(-pageWidth / 2, 0, 0);
-    this.leftPageMesh.receiveShadow = true;
     this.leftPageMesh.userData.pageSide = 'left';
     this.bookGroup.add(this.leftPageMesh);
 
     this.rightPageMesh = new THREE.Mesh(rightPageGeo, this.rightPageMat);
     this.rightPageMesh.position.set(pageWidth / 2, 0, 0);
-    this.rightPageMesh.receiveShadow = true;
     this.rightPageMesh.userData.pageSide = 'right';
     this.bookGroup.add(this.rightPageMesh);
 
+    this.applyAtmosphere(DEFAULT_ATMOSPHERE);
     this.updateStacks(0);
   }
 
   private createPageTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
     const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = this.maxAnisotropy;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
@@ -303,38 +291,68 @@ export class OpenBook3D {
     this.rightStackMesh.scale.set(1, 1, rightT);
     this.rightStackMesh.position.set(halfW + 0.004, 0, rightT / 2);
 
-    // Seat curved pages cleanly atop their respective stacks
     this.leftPageMesh.position.z = leftT + 0.001;
     this.rightPageMesh.position.z = rightT + 0.001;
   }
 
-  /**
-   * Returns the Z coordinate at the center spine crease where the turning leaf hinges.
-   */
   getSpineTopZ(): number {
     return Math.max(this.leftPageMesh.position.z, this.rightPageMesh.position.z) + 0.002;
   }
 
-  /**
-   * Updates only the left static page texture (used during backward page turns).
-   */
+  setPageNumbers(leftPage: number, rightPage: number | null): void {
+    this.leftPageMat.uniforms.uPageIndex.value = leftPage;
+    this.rightPageMat.uniforms.uPageIndex.value = rightPage ?? leftPage + 1;
+  }
+
   setLeftCanvas(canvas: HTMLCanvasElement | null): void {
     const prev = this.leftTexture;
     this.leftTexture = this.createPageTexture(canvas ?? this.blankCanvas);
-    this.leftPageMat.map = this.leftTexture;
-    this.leftPageMat.needsUpdate = true;
+    this.leftPageMat.uniforms.uFrontMap.value = this.leftTexture;
+    this.leftPageMat.uniforms.uHasFront.value = 1;
+    prev?.dispose();
+  }
+
+  setRightCanvas(canvas: HTMLCanvasElement | null): void {
+    const prev = this.rightTexture;
+    this.rightTexture = this.createPageTexture(canvas ?? this.blankCanvas);
+    this.rightPageMat.uniforms.uFrontMap.value = this.rightTexture;
+    this.rightPageMat.uniforms.uHasFront.value = 1;
     prev?.dispose();
   }
 
   /**
-   * Updates only the right static page texture (used during forward page turns).
+   * Assigns reverse-side page canvases so `uShineThrough` shows authentic faint ghost text.
    */
-  setRightCanvas(canvas: HTMLCanvasElement | null): void {
-    const prev = this.rightTexture;
-    this.rightTexture = this.createPageTexture(canvas ?? this.blankCanvas);
-    this.rightPageMat.map = this.rightTexture;
-    this.rightPageMat.needsUpdate = true;
-    prev?.dispose();
+  setBackCanvases(
+    leftBackCanvas: HTMLCanvasElement | null,
+    rightBackCanvas: HTMLCanvasElement | null,
+  ): void {
+    const prevLeftBack = this.leftBackTexture;
+    const prevRightBack = this.rightBackTexture;
+    const fallback = getPaperFallbackTexture();
+
+    if (leftBackCanvas) {
+      this.leftBackTexture = this.createPageTexture(leftBackCanvas);
+      this.leftPageMat.uniforms.uBackMap.value = this.leftBackTexture;
+      this.leftPageMat.uniforms.uHasBack.value = 1;
+    } else {
+      this.leftBackTexture = null;
+      this.leftPageMat.uniforms.uBackMap.value = fallback;
+      this.leftPageMat.uniforms.uHasBack.value = 0;
+    }
+
+    if (rightBackCanvas) {
+      this.rightBackTexture = this.createPageTexture(rightBackCanvas);
+      this.rightPageMat.uniforms.uBackMap.value = this.rightBackTexture;
+      this.rightPageMat.uniforms.uHasBack.value = 1;
+    } else {
+      this.rightBackTexture = null;
+      this.rightPageMat.uniforms.uBackMap.value = fallback;
+      this.rightPageMat.uniforms.uHasBack.value = 0;
+    }
+
+    prevLeftBack?.dispose();
+    prevRightBack?.dispose();
   }
 
   /**
@@ -350,6 +368,43 @@ export class OpenBook3D {
     this.updateStacks(progress);
   }
 
+  /**
+   * Updates paper stock tint, fiber grain, laid lines, aging, shine-through, and darkPages.
+   */
+  applyAtmosphere(settings: AtmosphereSettings): void {
+    const preset = PAPER_PRESETS[settings.paper] ?? PAPER_PRESETS.wove;
+    const mats = [this.leftPageMat, this.rightPageMat];
+
+    for (const mat of mats) {
+      mat.uniforms.uTint.value.set(preset.tint);
+      mat.uniforms.uGrain.value = preset.grain;
+      mat.uniforms.uLaidLines.value = preset.laidLines;
+      mat.uniforms.uAge.value = settings.aging;
+      mat.uniforms.uShineThrough.value = settings.shineThrough;
+      mat.uniforms.uDarkPages.value = settings.darkPages ? 1 : 0;
+    }
+
+    // Harmonize page-block edges with dark pages or chosen paper stock
+    if (settings.darkPages) {
+      this.stackMat.color.set('#3d3830');
+    } else {
+      this.stackMat.color.set(preset.tint);
+    }
+  }
+
+  /**
+   * Syncs live lighting (including candle/oil flicker) into both page shaders.
+   */
+  updateLighting(light: PaperLightUniformValues): void {
+    const mats = [this.leftPageMat, this.rightPageMat];
+    for (const mat of mats) {
+      mat.uniforms.uLightColor.value.copy(light.lightColor);
+      mat.uniforms.uLightDir.value.copy(light.lightDir);
+      mat.uniforms.uAmbientColor.value.copy(light.ambientColor);
+      mat.uniforms.uLightIntensity.value = light.lightIntensity;
+    }
+  }
+
   getProgress(): number {
     return this.currentProgress;
   }
@@ -357,8 +412,12 @@ export class OpenBook3D {
   dispose(): void {
     this.leftTexture?.dispose();
     this.rightTexture?.dispose();
+    this.leftBackTexture?.dispose();
+    this.rightBackTexture?.dispose();
     this.leftTexture = null;
     this.rightTexture = null;
+    this.leftBackTexture = null;
+    this.rightBackTexture = null;
 
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();

@@ -90,7 +90,7 @@ export class ReaderUI {
     });
 
     window.addEventListener('keydown', (e) => {
-      if (!this.visible) return;
+      if (e.defaultPrevented || !this.visible) return;
 
       const target = e.target as HTMLElement | null;
       const isTextInput =

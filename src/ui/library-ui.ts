@@ -197,7 +197,7 @@ export class LibraryUI {
     });
 
     window.addEventListener('keydown', (e) => {
-      if (!this.shelfModeVisible || e.key !== 'Escape') return;
+      if (e.defaultPrevented || !this.shelfModeVisible || e.key !== 'Escape') return;
       if (!this.shelfModal.classList.contains('hidden')) {
         this.closeShelfModal();
         return;
