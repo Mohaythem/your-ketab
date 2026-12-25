@@ -357,6 +357,8 @@ export class Reader {
     this.text = this.nums = null;
     clearTimeout(this._ahead);
     clearTimeout(this._years);
+    clearTimeout(this._resizeT);
+    this._resizeT = 0;
     renderQueue.lanes = 1;
     pagestore.trim();
     this.ink.dispose();
@@ -1072,7 +1074,7 @@ export class Reader {
   }
 
 
-  resize() {
+  resize(interactive = false) {
     if (!this.active) return;
     const near = this.zoomed;
     if (near || !this.makeRoom()) this.measureView();
@@ -1080,8 +1082,23 @@ export class Reader {
       if (!near) this.home();
       this.updateBar();
     }
-    this.computeTexHeight();
     this.app.shelf.openGapWidth = this.computeGapWidth();
+    if (interactive) {
+      clearTimeout(this._resizeT);
+      this._resizeT = setTimeout(() => {
+        this._resizeT = 0;
+        this.settleResize();
+      }, 160);
+      return;
+    }
+    this.settleResize();
+  }
+
+  settleResize() {
+    if (!this.active) return;
+    clearTimeout(this._resizeT);
+    this._resizeT = 0;
+    this.computeTexHeight();
     if (this.phase === 'reading') this.prefetchSpread(this.s, 1); // (a larger window wants finer pages)
   }
 

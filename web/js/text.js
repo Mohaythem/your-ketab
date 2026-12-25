@@ -584,10 +584,21 @@ export class Numbers {
     this.meta = meta;
     this.N = meta.pages;
   }
+  logical(n) {
+    return this.meta.rtl ? this.N - n + 1 : n;
+  }
+  physical(l) {
+    return this.meta.rtl ? this.N - l + 1 : l;
+  }
   off(n) {
-    const { own, nums } = this.meta;
+    const { own, nums, rtl } = this.meta;
     let o;
-    for (const [from, x] of own || []) if (from <= n) o = x;
+    const list = own || [];
+    if (rtl) {
+      for (let i = list.length - 1; i >= 0; i--) if (list[i][0] >= n) o = list[i][1];
+    } else {
+      for (const [from, x] of list) if (from <= n) o = x;
+    }
     if (o !== undefined) return o;
     o = 0;
     for (const [from, x] of (nums && nums.runs) || []) if (from <= n) o = x;
@@ -595,13 +606,15 @@ export class Numbers {
   }
   /** What page n is called. One without a number of its own: the PDF's, in brackets. */
   name(n) {
-    const { own, nums } = this.meta;
-    if (nums && nums.labels && !(own && own.some(([from]) => from <= n))) return nums.labels[n - 1] || `(${n})`;
+    const { own, nums, rtl } = this.meta;
+    const l = this.logical(n);
+    const hasOwn = own && own.some(([from]) => (rtl ? from >= n : from <= n));
+    if (nums && nums.labels && !hasOwn) return nums.labels[n - 1] || `(${l})`;
     const o = this.off(n);
-    return o == null || n - o < 1 ? `(${n})` : String(n - o);
+    return o == null || l - o < 1 ? `(${l})` : String(l - o);
   }
   get plain() {
-    return this.name(1) === '1' && this.name(this.N) === String(this.N);
+    return this.name(this.physical(1)) === '1' && this.name(this.physical(this.N)) === String(this.N);
   }
   /** The page called that, nearest to `at` if there are several; null when there is none. */
   page(name, at = 1) {
@@ -611,7 +624,8 @@ export class Numbers {
     if (best != null) return best;
     const bare = s.match(/^\(?(\d+)\)?$/);
     if (!bare) return null;
-    if (s.startsWith('(')) return Math.min(this.N, Math.max(1, +bare[1]));
+    const clamped = Math.min(this.N, Math.max(1, +bare[1]));
+    if (s.startsWith('(')) return this.physical(clamped);
     // (a number past the last, or one that isn't printed: the nearest there is)
     let far = Infinity;
     for (let n = 1; n <= this.N; n++) {
@@ -621,12 +635,12 @@ export class Numbers {
         best = n;
       }
     }
-    return best ?? Math.min(this.N, Math.max(1, +bare[1]));
+    return best ?? this.physical(clamped);
   }
   /** Page n is printed `v`: from there on they count from that. null: as it was. */
   set(n, v) {
     const own = (this.meta.own || []).filter(([from]) => from !== n);
-    if (v != null) own.push([n, n - v]);
+    if (v != null) own.push([n, this.logical(n) - v]);
     own.sort((a, b) => a[0] - b[0]);
     // (one that says what holds there anyway is not needed)
     this.meta.own = own.length ? own : undefined;

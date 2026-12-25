@@ -158,35 +158,49 @@ test('the 4 surgical Tauri v2 desktop hooks exist in web/js/main.js', () => {
   assert.match(mainJs, /'sparrr\.'/);
 });
 
-test('v0.2.3 contract: version sync, DESIGN.md, Arabic-keyboard shortcuts, RTL toggle, GPU args, and Settings updater UI', () => {
+test('v0.2.4 contract: version sync, DESIGN.md, Arabic-keyboard shortcuts, RTL toggle, GPU args, smooth resize, and Settings updater UI', () => {
   const designPath = path.join(rootDir, 'DESIGN.md');
   assert.equal(fs.existsSync(designPath), true, 'DESIGN.md must exist');
   assert.ok(fs.readFileSync(designPath, 'utf8').length > 1000, 'DESIGN.md must be populated');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.2.3', 'package.json version should be 0.2.3');
+  assert.equal(pkg.version, '0.2.4', 'package.json version should be 0.2.4');
 
   const tauriConf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri/tauri.conf.json'), 'utf8'));
-  assert.equal(tauriConf.version, '0.2.3', 'src-tauri/tauri.conf.json version should be 0.2.3');
+  assert.equal(tauriConf.version, '0.2.4', 'src-tauri/tauri.conf.json version should be 0.2.4');
   const win = tauriConf.app?.windows?.[0];
   assert.ok(win && typeof win.additionalBrowserArgs === 'string' && win.additionalBrowserArgs.length > 0, 'tauri.conf.json window must define additionalBrowserArgs');
 
   const cargoToml = fs.readFileSync(path.join(rootDir, 'src-tauri/Cargo.toml'), 'utf8');
-  assert.match(cargoToml, /^version\s*=\s*"0\.2\.3"/m, 'src-tauri/Cargo.toml version should be 0.2.3');
+  assert.match(cargoToml, /^version\s*=\s*"0\.2\.4"/m, 'src-tauri/Cargo.toml version should be 0.2.4');
+
+  const mainJs = fs.readFileSync(path.join(webDir, 'js/main.js'), 'utf8');
+  assert.match(mainJs, /onResize\(\)\s*\{[\s\S]*?requestAnimationFrame/, 'web/js/main.js must coalesce resize events via onResize() + requestAnimationFrame');
+  assert.match(mainJs, /window\.addEventListener\('resize',\s*\(\)\s*=>\s*this\.onResize\(\)\)/, 'web/js/main.js must bind window resize to onResize()');
+  assert.match(mainJs, /_resizeSettleT\s*=\s*setTimeout/, 'web/js/main.js must debounce heavy resize settlement');
+  assert.match(mainJs, /this\._resizing\s*\|\|/, 'web/js/main.js must keep stage rushing during interactive resize');
 
   const readerJs = fs.readFileSync(path.join(webDir, 'js/reader.js'), 'utf8');
   assert.match(readerJs, /e\.code === 'KeyZ'/, 'web/js/reader.js must check e.code === \'KeyZ\' for Arabic-keyboard Ctrl+Z');
   assert.match(readerJs, /e\.code === 'KeyY'/, 'web/js/reader.js must check e.code === \'KeyY\' for Arabic-keyboard Ctrl+Y');
   assert.match(readerJs, /e\.code === 'KeyG'/, 'web/js/reader.js must check e.code === \'KeyG\' for Arabic-keyboard Ctrl+G');
   assert.match(readerJs, /e\.code === 'KeyC'/, 'web/js/reader.js must check e.code === \'KeyC\' for Arabic-keyboard Ctrl+C');
+  assert.match(readerJs, /resize\(interactive\s*=\s*false\)/, 'web/js/reader.js resize() must support interactive debounced mode');
+  assert.match(readerJs, /settleResize\(\)/, 'web/js/reader.js must expose settleResize() for debounced PDF texture re-rasterization');
+
+  const uiJs = fs.readFileSync(path.join(webDir, 'js/ui.js'), 'utf8');
+  assert.match(uiJs, /sliderToPage/, 'web/js/ui.js must map #goto-range slider values to logical RTL pages');
+  assert.match(uiJs, /pageToSlider/, 'web/js/ui.js must map logical RTL pages back to #goto-range slider values');
 
   const uiPanelJs = fs.readFileSync(path.join(webDir, 'js/ui-panel.js'), 'utf8');
   assert.match(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*\?.*Read right to left/, 'web/js/ui-panel.js must expose Read right to left without !reading block');
   assert.doesNotMatch(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*&&\s*!reading/, 'web/js/ui-panel.js must not gate Read right to left on !reading');
 
-  // Clean zero-config Settings Updater UI reusing DESIGN.md classes (.line, .btn, .quiet, .meter)
-  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.2\.3'/, 'web/js/ui-panel.js APP_VERSION should be 0.2.3');
-  assert.match(uiPanelJs, /id="st-updates"/, 'web/js/ui-panel.js should render #st-updates section in Settings');
+  // Clean zero-config Settings Updater UI inside Storage & Backup section, zero Sparrr Home Screen hint
+  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.2\.4'/, 'web/js/ui-panel.js APP_VERSION should be 0.2.4');
+  assert.match(uiPanelJs, /Storage[\s\S]*Backup[\s\S]*<div id="st-updates"/, 'web/js/ui-panel.js must place #st-updates inside the Storage & Backup section');
+  assert.doesNotMatch(uiPanelJs, /<section id="st-updates">/, 'web/js/ui-panel.js must not render #st-updates as a separate orphaned section');
+  assert.doesNotMatch(uiPanelJs, /Add Sparrr to the Home Screen/, 'web/js/ui-panel.js must not contain legacy Sparrr Home Screen hint');
   assert.match(uiPanelJs, /id="up-check"/, 'web/js/ui-panel.js should render Check button in Tauri mode');
   assert.match(uiPanelJs, /id="up-install"/, 'web/js/ui-panel.js should render Update button when an update is available');
   assert.match(uiPanelJs, /class="meter"\s+id="up-meter"/, 'web/js/ui-panel.js should reuse .meter progress bar');
@@ -207,6 +221,35 @@ test('v0.2.3 contract: version sync, DESIGN.md, Arabic-keyboard shortcuts, RTL t
   assert.match(workflowYml, /your-ketab-linux-x86_64/, 'build.yml must stage raw Linux executable');
   assert.match(workflowYml, /zstd\b.*--long=31\s+--patch-from=/, 'build.yml must generate zstd --long=31 --patch-from binary deltas');
   assert.match(workflowYml, /node scripts\/make-manifest\.mjs/, 'build.yml must generate latest.json via scripts/make-manifest.mjs');
+});
+
+test('RTL logical page numbering maps physical 144..1 to logical 1..144 and jumps accurately', async () => {
+  const { Numbers } = await import('../web/js/text.js');
+
+  const rtlMeta = { pages: 144, rtl: true };
+  const rtlNums = new Numbers(rtlMeta);
+  assert.equal(rtlNums.name(144), '1', 'RTL first physical page (144) must display as "1"');
+  assert.equal(rtlNums.name(143), '2', 'RTL second physical page (143) must display as "2"');
+  assert.equal(rtlNums.name(142), '3', 'RTL third physical page (142) must display as "3"');
+  assert.equal(rtlNums.name(1), '144', 'RTL last physical page (1) must display as "144"');
+  assert.equal(rtlNums.page('1', 144), 144, 'Jumping to "1" in RTL book must resolve to physical page 144');
+  assert.equal(rtlNums.page('2', 144), 143, 'Jumping to "2" in RTL book must resolve to physical page 143');
+  assert.equal(rtlNums.page('144', 144), 1, 'Jumping to "144" in RTL book must resolve to physical page 1');
+  assert.equal(rtlNums.plain, true, 'Unmodified RTL 1..144 numbering should report plain = true');
+
+  // Custom printed page calibration on RTL book (e.g. physical 140 / logical 5 is printed as "1")
+  rtlNums.set(140, 1);
+  assert.equal(rtlNums.name(140), '1', 'Calibrated RTL physical page 140 should display as "1"');
+  assert.equal(rtlNums.name(139), '2', 'Following RTL physical page 139 should display as "2"');
+  assert.equal(rtlNums.name(144), '1', 'Earlier RTL physical page 144 remains logical "1"');
+
+  // LTR book remains standard 1..144
+  const ltrNums = new Numbers({ pages: 144 });
+  assert.equal(ltrNums.name(1), '1');
+  assert.equal(ltrNums.name(144), '144');
+  assert.equal(ltrNums.page('1', 1), 1);
+  assert.equal(ltrNums.page('144', 1), 144);
+  assert.equal(ltrNums.plain, true);
 });
 
 test('scripts/make-manifest.mjs generates valid latest.json with deltas and exact SHA-256 digests', async () => {

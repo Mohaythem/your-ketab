@@ -199,7 +199,15 @@ class App {
     return this.h || window.innerHeight;
   }
 
-  resize() {
+  onResize() {
+    if (this._resizeRaf) return;
+    this._resizeRaf = requestAnimationFrame(() => {
+      this._resizeRaf = 0;
+      this.resize(true);
+    });
+  }
+
+  resize(interactive = false) {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.w = w;
@@ -224,10 +232,24 @@ class App {
     this.camera.position.copy(this.cameraBase);
     this.camera.updateProjectionMatrix();
     if (this.stage) this.stage.stale = true;
-    this.magnifier && this.magnifier.setSize(w, h, this.renderer.getPixelRatio(), this.renderer.capabilities.maxTextureSize);
     this.titles.layout();
-    if (this.reader) this.reader.resize();
+    if (this.reader) this.reader.resize(interactive);
     if (this.ui) this.ui.placePop();
+    clearTimeout(this._resizeSettleT);
+    if (interactive) {
+      this._resizing = true;
+      this._resizeSettleT = setTimeout(() => {
+        this._resizeSettleT = 0;
+        this._resizing = false;
+        if (this.stage) this.stage.stale = true;
+        this.magnifier && this.magnifier.setSize(this.width, this.height, this.renderer.getPixelRatio(), this.renderer.capabilities.maxTextureSize);
+        if (this.reader) this.reader.settleResize();
+        this.invalidate();
+      }, 160);
+    } else {
+      this._resizing = false;
+      this.magnifier && this.magnifier.setSize(w, h, this.renderer.getPixelRatio(), this.renderer.capabilities.maxTextureSize);
+    }
     this.invalidate();
   }
 
@@ -1306,7 +1328,7 @@ class App {
   // ================================================================= input
   bindInput() {
     const c = this.canvas;
-    window.addEventListener('resize', () => this.resize());
+    window.addEventListener('resize', () => this.onResize());
     // moved to another screen: the same size, but other pixels
     const watch = () =>
       matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', () => (this.resize(), watch()), { once: true });
@@ -1707,7 +1729,7 @@ class App {
       this.stage._deferRush = false;
       const pv = typeof this.shelf.pv === 'number' ? this.shelf.pv : this.shelf.pv?.v || 0;
       const rv = typeof this.shelf.rowV === 'number' ? this.shelf.rowV : this.shelf.rowV?.v || 0;
-      this.stage.rushing = !this.reader.isOpen && (this.stage._shelfRush || Math.abs(pv) > 0.35 || Math.abs(rv) > 0.15);
+      this.stage.rushing = !this.reader.isOpen && (this._resizing || this.stage._shelfRush || Math.abs(pv) > 0.35 || Math.abs(rv) > 0.15);
     }
     if (this.reader.update(dt, this.clock)) busy = true;
     if (this.magnifier.enabled && this.magnifier.update(dt)) busy = true;

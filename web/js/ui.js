@@ -54,18 +54,26 @@ export class UI {
     // to a page: slide, or type its number
     const range = $('goto-range');
     const num = $('goto-num');
+    const sliderToPage = (v) => {
+      const s = this.barState;
+      return s && r().meta && r().meta.rtl ? s.pages - v + s.first : v;
+    };
+    const pageToSlider = (p) => {
+      const s = this.barState;
+      return s && r().meta && r().meta.rtl ? s.pages - p + s.first : p;
+    };
     const go = () => {
       this.toggleGoto(false);
-      r().goToPage(+range.value);
+      r().goToPage(sliderToPage(+range.value));
     };
     range.addEventListener('input', () => {
-      num.value = r().pageName(+range.value);
+      num.value = r().pageName(sliderToPage(+range.value));
       fill(range);
     });
     num.addEventListener('input', () => {
-      const p = num.value.trim() && r().nums.page(num.value, +range.value);
+      const p = num.value.trim() && r().nums.page(num.value, sliderToPage(+range.value));
       if (!p) return;
-      range.value = p;
+      range.value = pageToSlider(p);
       fill(range);
     });
     // a tap on the number empties it for a new one (the old one stays in grey, and comes back if none is typed)
@@ -74,12 +82,12 @@ export class UI {
       num.value = '';
     });
     num.addEventListener('blur', () => (num.value ||= num.placeholder));
-    // what is printed on this page, where Sparrr couldn't tell: from here on the pages are called by that
+    // what is printed on this page, where the reader couldn't tell: from here on the pages are called by that
     const own = $('goto-own');
     typing(own);
     own.addEventListener('change', () => {
       const v = parseInt(own.value, 10);
-      r().numberPage(+range.value, Number.isFinite(v) ? v : null);
+      r().numberPage(sliderToPage(+range.value), Number.isFinite(v) ? v : null);
       this.syncGoto();
     });
     range.addEventListener('change', go);
@@ -281,20 +289,22 @@ export class UI {
   syncGoto() {
     const s = this.barState;
     if (!s) return;
+    const rtl = !!(this.app.reader.meta && this.app.reader.meta.rtl);
     const at = s.right || s.left || 1;
+    const toSlider = (p) => (rtl ? s.pages - p + s.first : p);
     const num = $('goto-num');
     const name = (n) => this.app.reader.pageName(n);
     $('goto-range').min = s.first;
     $('goto-range').max = s.pages;
-    $('goto-range').value = at;
+    $('goto-range').value = toSlider(at);
     if (document.activeElement === num) num.placeholder = name(at); // (a number is being typed)
     else num.value = name(at);
     fill($('goto-range'));
-    $('goto-of').textContent = `/ ${name(this.app.reader.meta.rtl ? s.first : s.pages)}`;
+    $('goto-of').textContent = `/ ${name(rtl ? s.first : s.pages)}`;
     if (document.activeElement !== $('goto-own')) $('goto-own').value = /^\(/.test(name(at)) ? '' : name(at);
     const flags = (this.app.reader.meta && this.app.reader.meta.bookmarks) || [];
     const { from } = this.app.reader.d;
-    $('goto-flags').innerHTML = flags.map((k) => `<i style="left:${((100 * (pageOf(from, s.pages, k) - s.first)) / Math.max(1, s.pages - s.first)).toFixed(2)}%"></i>`).join('');
+    $('goto-flags').innerHTML = flags.map((k) => `<i style="left:${((100 * (toSlider(pageOf(from, s.pages, k)) - s.first)) / Math.max(1, s.pages - s.first)).toFixed(2)}%"></i>`).join('');
   }
 
   // ------------------------------------------------------------------ a raised flag's label

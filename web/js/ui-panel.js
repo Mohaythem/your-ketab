@@ -2,7 +2,7 @@
 // real thing and as this very book's covers and spines.
 import { ICON, nameIt } from './icons.js';
 import { sectionsOf } from './arrange.js';
-import { fromOf, pageOf, readTo } from './leaves.js';
+import { firstInside, fromOf, pageOf, readTo } from './leaves.js';
 import { BINDINGS, bindingKind, defaultBinding, setDefaultBinding } from './binding.js';
 import { GSM_RANGE, PAPER_ORDER, PAPER_TYPES, fullSettings } from './paper.js';
 import { SPINES } from './stamping.js';
@@ -13,7 +13,7 @@ import { Numbers, fold } from './text.js';
 import { $, choose, esc, field, fill, slider, typing } from './ui-common.js';
 import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 
-const APP_VERSION = '0.2.3';
+const APP_VERSION = '0.2.4';
 const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
 const bytes = (n) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(n > 1e7 ? 0 : 1)} MB` : `${Math.max(1, Math.round((n || 0) / 1e3))} KB`);
 const byTitle = (a, b) => (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base', numeric: true });
@@ -251,15 +251,14 @@ export class PanelUI {
          <section><div class="line"><span>Wears as you read</span><button type="button" class="switch" id="st-wear" role="switch" aria-checked="${app.livingWear}" aria-label="Books wear as you read them"></button></div>
          <div class="line"><span>Strong shine-through</span><button type="button" class="switch" id="st-through" role="switch" aria-checked="${app.strongThrough}" aria-label="The other side’s print shows through more strongly"></button></div></section>
          <section><h3>New books</h3><div class="kinds" id="st-bind" role="radiogroup" aria-label="Binding for new books">${this.kinds(defaultBinding(), '#6b2238')}</div></section>
-         <section><div class="line"><span>Storage</span><span class="quiet" id="st-storage"></span></div><div class="meter"><i id="st-bar"></i></div><div class="line" style="margin-top:6px"><span>Backup</span><span style="display:flex"><button type="button" class="ib" id="st-save" aria-label="Save everything in one file" title="Save everything in one file"${app.metas.length ? '' : ' disabled'}>${ICON.keep}</button><button type="button" class="ib" id="st-back" aria-label="Bring a backup back" title="Bring a backup back">${ICON.bring}</button></span></div><p class="quiet" id="st-keep" hidden>Add Sparrr to the Home Screen to keep your books safe.</p></section>
-         <section id="st-updates"><h3>Updates</h3>${
+         <section><div class="line"><span>Storage</span><span class="quiet" id="st-storage"></span></div><div class="meter"><i id="st-bar"></i></div><div class="line" style="margin-top:6px"><span>Backup</span><span style="display:flex"><button type="button" class="ib" id="st-save" aria-label="Save everything in one file" title="Save everything in one file"${app.metas.length ? '' : ' disabled'}>${ICON.keep}</button><button type="button" class="ib" id="st-back" aria-label="Bring a backup back" title="Bring a backup back">${ICON.bring}</button></span></div><div id="st-updates" style="margin-top:8px">${
            hasTauri
-             ? `<div class="line"><span>Your Ketab <span class="quiet" id="up-ver">${ver(APP_VERSION)}</span></span><button type="button" class="btn" id="up-check">Check</button></div>
+             ? `<div class="line"><span>Updates <span class="quiet" id="up-ver">${ver(APP_VERSION)}</span></span><button type="button" class="btn" id="up-check">Check</button></div>
                 <div class="line" id="up-avail" style="margin-top:6px" hidden><span class="quiet" id="up-detail"></span><button type="button" class="btn main" id="up-install">Update</button></div>
                 <div class="meter" id="up-meter" style="margin-top:8px" hidden><i id="up-bar" style="width:0%;transition:width 0.2s ease"></i></div>
                 <p class="quiet" id="up-status" style="margin:6px 0 0" hidden></p>`
-             : `<div class="line"><span>Your Ketab</span><span class="quiet" id="up-ver">${ver(APP_VERSION)}</span></div>`
-         }</section>
+             : `<div class="line"><span>Updates</span><span class="quiet" id="up-ver">${ver(APP_VERSION)}</span></div>`
+         }</div></section>
        </div>
        <div data-pane="help">${HOW}</div>`,
     );
@@ -285,14 +284,12 @@ export class PanelUI {
       choose(bind, 'material', b.dataset.material);
     });
     const { storage } = navigator;
-    Promise.all([storage && storage.estimate ? storage.estimate() : null, storage && storage.persisted ? storage.persisted() : null])
-      .then(([est, kept]) => {
+    Promise.resolve(storage && storage.estimate ? storage.estimate() : null)
+      .then((est) => {
         if (est && est.usage != null) {
           body.querySelector('#st-storage').textContent = est.quota ? `${bytes(est.usage)} of ${bytes(est.quota)}` : bytes(est.usage);
           if (est.quota) body.querySelector('#st-bar').style.width = `${Math.max(1, (100 * est.usage) / est.quota).toFixed(1)}%`;
         }
-        // (the one thing that has to be said: the browser may clear it all unless the app is on the Home Screen)
-        body.querySelector('#st-keep').hidden = kept !== false;
       })
       .catch(() => {});
     if (hasTauri) this.mountUpdater(body, tauriInvoke);
@@ -496,7 +493,7 @@ export class PanelUI {
     // (an open book has its contents and notes in a panel of their own: ui-book.js)
     const outline = reading ? [] : (meta.outline || []).slice(0, 400);
     let here = -1;
-    outline.forEach((o, i) => o.page && o.page <= page + 1 && (here = i));
+    outline.forEach((o, i) => o.page && (meta.rtl ? o.page >= page : o.page <= page + 1) && (here = i));
     const flags = reading ? [] : flagsOf(meta);
     const nums = new Numbers(meta);
     const { look } = meta;
@@ -507,7 +504,7 @@ export class PanelUI {
       'details',
       '',
       `<div class="this-book"><div id="d-cover"></div><div><h1>${esc(meta.title)}</h1>${meta.author ? `<p>${esc(meta.author)}</p>` : ''}</div></div>
-       <div class="goon">${reading ? '' : `<button type="button" class="btn main" data-act="open" aria-label="${go}" title="${go}">${ICON.open}${spread ? nums.name(page) : ''}</button>`}<div class="meter"><i style="width:${read({ ...meta, spread })}%"></i></div><span class="quiet">${reading ? `${nums.name(page)} / ` : ''}${reading ? nums.name(meta.pages) : meta.pages}</span></div>
+       <div class="goon">${reading ? '' : `<button type="button" class="btn main" data-act="open" aria-label="${go}" title="${go}">${ICON.open}${spread ? nums.name(page) : ''}</button>`}<div class="meter"><i style="width:${read({ ...meta, spread })}%"></i></div><span class="quiet">${reading ? `${nums.name(page)} / ` : ''}${reading ? nums.name(meta.rtl ? firstInside(fromOf(meta)) : meta.pages) : meta.pages}</span></div>
        <div class="seg" role="tablist" style="margin-top:22px"${reading ? ' hidden' : ''}><button type="button" role="tab" data-tab="reading" aria-label="Contents and marks" title="Contents and marks">${ICON.index}</button><button type="button" role="tab" data-tab="book" aria-label="The book itself" title="The book itself">${ICON.book}</button></div>
        <div data-pane="reading">
          <section id="d-flags"${flags.length ? '' : ' hidden'}><div class="chips">${flags.map((f) => `<button type="button" class="strip" data-page="${f.page}" aria-label="Bookmark, page ${esc(f.label)}">${esc(f.name || f.label)}</button>`).join('')}</div></section>
