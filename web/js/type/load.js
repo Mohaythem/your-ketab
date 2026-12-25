@@ -71,7 +71,7 @@ export async function prepare(look, story, { bin, text }) {
   const lost = [...signs].filter((c) => c > 0x20 && !has(c) && !own.some((x) => x.has(c)) && !/[\p{M}\p{Cf}\p{Z}]/u.test(String.fromCodePoint(c)));
   const spare = lost.length || holes.size ? [...own, await maybe('noto-r')].filter(Boolean) : own;
   if (lost.some((c) => c >= 0x590 && c < 0x600) || lost.some((c) => c >= 0xfb1d && c < 0xfb50)) spare.push(...[await maybe('hebrew-r')].filter(Boolean));
-  if (lost.some((c) => c >= 0x600 && c < 0x700)) spare.push(...[await maybe('arabic-r')].filter(Boolean));
+  if (lost.some((c) => (c >= 0x600 && c < 0x900) || (c >= 0xfb50 && c < 0xfe00) || (c >= 0xfe70 && c <= 0xfeff))) spare.push(...[await maybe('arabic-r')].filter(Boolean));
   const pats = new Map();
   if (look.hyphens !== false) {
     const langs = new Set([story.lang, story.greek || greek ? 'grc' : null].filter(Boolean));

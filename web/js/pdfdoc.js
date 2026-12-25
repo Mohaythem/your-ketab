@@ -114,8 +114,8 @@ export async function readsRightToLeft(doc, named = '') {
     }
   } catch {}
   if (rtl + ltr >= 40) return rtl > ltr;
-  const [r, l] = count(named);
-  return r >= 4 && r > l;
+  const [r, l] = count(named.replace(/\.pdf\b/gi, ''));
+  return r >= 3 && r >= l * 0.4;
 }
 
 export async function readOutline(doc) {

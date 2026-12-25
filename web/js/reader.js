@@ -1090,11 +1090,12 @@ export class Reader {
     if (!this.active) return false;
     const k = e.key;
     if (e.metaKey || e.ctrlKey) {
-      const c = k.toLowerCase();
-      if (c === 'z') this.undo(e.shiftKey);
-      else if (c === 'y') this.undo(true);
-      else if (c === 'g') this.nextFind(e.shiftKey ? -1 : 1);
-      else if (c === 'c' && this.picked) this.app.ui.copyPicked();
+      const c = (k || '').toLowerCase();
+      const latin = /^[a-z]$/.test(c);
+      if (c === 'z' || (!latin && e.code === 'KeyZ')) this.undo(e.shiftKey);
+      else if (c === 'y' || (!latin && e.code === 'KeyY')) this.undo(true);
+      else if (c === 'g' || (!latin && e.code === 'KeyG')) this.nextFind(e.shiftKey ? -1 : 1);
+      else if ((c === 'c' || (!latin && e.code === 'KeyC')) && this.picked) this.app.ui.copyPicked();
       else return false;
       return true;
     }

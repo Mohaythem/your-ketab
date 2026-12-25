@@ -49,9 +49,11 @@ export async function turnBookRound(meta) {
   if (meta.bookmarks) turned.bookmarks = [...new Set(meta.bookmarks.map((s) => leaves - s))].sort((a, b) => a - b);
   if (meta.flagNames) turned.flagNames = Object.fromEntries(Object.entries(meta.flagNames).map(([s, name]) => [leaves - +s, name]));
   if (meta.outline) turned.outline = meta.outline.map((o) => (o.page ? { ...o, page: n - o.page + 1 } : o));
+  for (const k of ['nums', 'own', 'near']) delete turned[k];
   const marks = new Map([...(await store.getMarks(meta.id))].map(([page, strokes]) => [n - page + 1, strokes]));
   await store.resetBook(turned, new Blob([kept], { type: 'application/pdf' }), null, marks);
   Object.assign(meta, turned);
+  for (const k of ['nums', 'own', 'near']) delete meta[k];
   if (!turned.rtl) delete meta.rtl;
   return meta;
 }
@@ -107,7 +109,7 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
       }
       const m = await readMeta(doc, file.name);
       let outline = await readOutline(doc);
-      const rtl = m.pages > 1 && (await readsRightToLeft(doc, [m.title, m.author, ...outline.map((o) => o.title)].join(' ')).catch(() => false));
+      const rtl = m.pages > 1 && (await readsRightToLeft(doc, [m.title, m.author, file.name, ...outline.map((o) => o.title)].join(' ')).catch(() => false));
       const coverW = 1024;
       const cover = await renderPageToCanvas(doc, 1, coverW, Math.round(coverW / m.coverAspect));
       const analysis = await judgeCover(cover, doc);
@@ -181,7 +183,7 @@ async function makeBook(file, buf, fingerprint, step) {
     const title = made.about.title || m.title;
     // its own cover, or its title page for want of one (the board is stamped then)
     const own = await coverOf(made);
-    const inner = made.rtl ? made.pages : Math.min(made.pages, made.front > 2 ? 3 : 1);
+    const inner = made.rtl ? Math.max(1, made.pages - (made.front > 2 ? 2 : 0)) : Math.min(made.pages, made.front > 2 ? 3 : 1);
     const cover = own || (await renderPageToCanvas(doc, inner, 1024, Math.round(1024 / m.aspect)));
     const analysis = analyseCover(cover);
     const coverBlob = await canvasToBlob(cover, 'image/jpeg', 0.88);

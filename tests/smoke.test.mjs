@@ -156,6 +156,89 @@ test('the 4 surgical Tauri v2 desktop hooks exist in web/js/main.js', () => {
   assert.match(mainJs, /'sparrr\.'/);
 });
 
+test('v0.2.2 contract: DESIGN.md, Arabic-keyboard shortcuts, open-book RTL toggle, and Tauri GPU args', () => {
+  const designPath = path.join(rootDir, 'DESIGN.md');
+  assert.equal(fs.existsSync(designPath), true, 'DESIGN.md must exist');
+  assert.ok(fs.readFileSync(designPath, 'utf8').length > 1000, 'DESIGN.md must be populated');
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  assert.equal(pkg.version, '0.2.2', 'package.json version should be 0.2.2');
+
+  const tauriConf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri/tauri.conf.json'), 'utf8'));
+  assert.equal(tauriConf.version, '0.2.2', 'src-tauri/tauri.conf.json version should be 0.2.2');
+  const win = tauriConf.app?.windows?.[0];
+  assert.ok(win && typeof win.additionalBrowserArgs === 'string' && win.additionalBrowserArgs.length > 0, 'tauri.conf.json window must define additionalBrowserArgs');
+
+  const readerJs = fs.readFileSync(path.join(webDir, 'js/reader.js'), 'utf8');
+  assert.match(readerJs, /e\.code === 'KeyZ'/, 'web/js/reader.js must check e.code === \'KeyZ\' for Arabic-keyboard Ctrl+Z');
+  assert.match(readerJs, /e\.code === 'KeyY'/, 'web/js/reader.js must check e.code === \'KeyY\' for Arabic-keyboard Ctrl+Y');
+  assert.match(readerJs, /e\.code === 'KeyG'/, 'web/js/reader.js must check e.code === \'KeyG\' for Arabic-keyboard Ctrl+G');
+  assert.match(readerJs, /e\.code === 'KeyC'/, 'web/js/reader.js must check e.code === \'KeyC\' for Arabic-keyboard Ctrl+C');
+
+  const uiPanelJs = fs.readFileSync(path.join(webDir, 'js/ui-panel.js'), 'utf8');
+  assert.match(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*\?.*Read right to left/, 'web/js/ui-panel.js must expose Read right to left without !reading block');
+  assert.doesNotMatch(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*&&\s*!reading/, 'web/js/ui-panel.js must not gate Read right to left on !reading');
+
+  const libraryJs = fs.readFileSync(path.join(webDir, 'js/library.js'), 'utf8');
+  assert.match(libraryJs, /readsRightToLeft\(doc,\s*\[[^\]]*file\.name/, 'web/js/library.js must pass file.name to readsRightToLeft');
+
+  const pdfdocJs = fs.readFileSync(path.join(webDir, 'js/pdfdoc.js'), 'utf8');
+  assert.match(pdfdocJs, /r >= 3 && r >= l \* 0\.4/, 'web/js/pdfdoc.js must use smarter scanned-PDF RTL fallback ratio');
+});
+
+test('typesetter auto-detects Arabic RTL books in physical RTL order and keeps English books LTR', async () => {
+  const { readTxt } = await import('../web/js/type/txt.js');
+  const { lookFor } = await import('../web/js/type/styles.js');
+  const { prepare } = await import('../web/js/type/load.js');
+  const { Book } = await import('../web/js/type/compose.js');
+
+  const bin = async (n) => new Uint8Array(fs.readFileSync(path.join(webDir, `assets/type/${n}.bin`)));
+  const text = async (n) => fs.readFileSync(path.join(webDir, `assets/type/${n}.txt`), 'utf8');
+
+  const arabicMd = `# مقدمة في تاريخ الكتاب
+
+## الفصل الأول: نشأة الكتابة
+
+هذا كتاب تجريبي باللغة العربية يختبر الطباعة العربية والتصفح من اليمين إلى اليسار بشكل طبيعي ومتكامل في جميع الصفحات.
+
+## الفصل الثاني: فنون التجليد
+
+ازدهرت صناعة الورق والتجليد في المكتبات الكبرى وحفظت التراث الإنساني عبر العصور.
+`;
+  const arStory = readTxt(arabicMd, 'arabic-sample.md');
+  const arLook = lookFor({}, arStory);
+  const arPrep = await prepare(arLook, arStory, { bin, text });
+  const arMade = new Book(arStory, arLook, arPrep.type, arPrep.hyphens).make();
+  const arBytes = await arMade.pdf.save();
+
+  assert.equal(arMade.rtl, true, 'Predominantly Arabic book should typeset with rtl: true');
+  assert.equal(arMade.pages % 2, 0, 'Full RTL typeset book should have an even number of pages');
+  assert.equal(arMade.places.length, arMade.pages);
+  assert.equal(arMade.spots.length, arMade.pages);
+  assert.ok(arMade.pdf.outline.length >= 2, 'Arabic book outline should contain both chapters');
+  assert.ok(arMade.pdf.outline[0].page > arMade.pdf.outline[1].page, 'RTL outline targets should descend in physical PDF order');
+  assert.equal(arMade.pdf.labels.length, arMade.pages, 'RTL book should emit per-page descending labels');
+  assert.equal(new TextDecoder().decode(arBytes.slice(0, 8)), '%PDF-1.7');
+
+  const englishMd = `# History of Books
+
+## Chapter One
+
+This is an English test book with a brief Arabic word مرحبا that must remain left-to-right because Latin text dominates.
+
+## Chapter Two
+
+Libraries preserved manuscripts and printed volumes across generations.
+`;
+  const enStory = readTxt(englishMd, 'english-sample.md');
+  const enLook = lookFor({}, enStory);
+  const enPrep = await prepare(enLook, enStory, { bin, text });
+  const enMade = new Book(enStory, enLook, enPrep.type, enPrep.hyphens).make();
+
+  assert.equal(enMade.rtl, false, 'Predominantly English book should stay LTR (rtl: false)');
+  assert.ok(enMade.pdf.outline[0].page < enMade.pdf.outline[1].page, 'LTR outline targets should ascend');
+});
+
 test('scripts/build.mjs produces a clean dist/ mirroring web/', () => {
   execFileSync(process.execPath, [path.join(rootDir, 'scripts/build.mjs')], {
     cwd: rootDir,

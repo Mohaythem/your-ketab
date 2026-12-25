@@ -825,6 +825,21 @@ class App {
     if (this.magnifier.enabled) this.toggleMagnifier();
     if (this.theme === 'color') this.setTheme(this.shelf.entries[this.shelf.selected]?.look);
     if (await this.lay(entry.meta)) await store.putBook(entry.meta).catch(() => {});
+    if (this.pending && this.pending.turn) {
+      const meta = this.pending.turn;
+      this.pending = null;
+      this.libraryDirty = false;
+      try {
+        await turnBookRound(meta);
+        await this.loadLibrary(meta.id);
+        this.pending = { id: meta.id };
+        this.invalidate();
+      } catch (err) {
+        console.error('turnBook', err);
+        this.ui.toast('Could not turn book: ' + (err.message || err));
+      }
+      return;
+    }
     if (this.pending && this.pending.remove) {
       const meta = this.pending.remove;
       this.pending = null;
@@ -904,7 +919,14 @@ class App {
 
   /** Read this book from the other end from now on (or back again): its pages are turned round. */
   async turnBook(meta) {
-    if (this.reader.isOpen && this.reader.meta.id === meta.id) return false;
+    if (this.reader.isOpen && this.reader.meta.id === meta.id) {
+      if (this.pending && this.pending.turn && this.pending.turn.id === meta.id) return false;
+      this.saveNow();
+      this.ui.closePanel();
+      this.pending = { turn: meta };
+      this.reader.close();
+      return true;
+    }
     await turnBookRound(meta);
     await this.loadLibrary(meta.id);
     return true;
@@ -1585,7 +1607,7 @@ class App {
       if (this.ui.escape()) return;
       if (this.peek) return this.clearPeek();
     }
-    if (e.key === '/' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f')) {
+    if (e.key === '/' || ((e.ctrlKey || e.metaKey) && ((e.key || '').toLowerCase() === 'f' || e.code === 'KeyF'))) {
       if (this.metas.length) this.ui.openSearch();
       e.preventDefault();
       return;
@@ -1603,6 +1625,11 @@ class App {
         return;
       }
       if (this.reader.key(e)) e.preventDefault();
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && ((e.key || '').toLowerCase() === 'o' || e.code === 'KeyO')) {
+      e.preventDefault();
+      this.pickFiles();
       return;
     }
     switch (e.key) {
@@ -1631,12 +1658,6 @@ class App {
         break;
       case 'i':
         this.ui.openIndex();
-        break;
-      case 'o':
-        if (e.metaKey || e.ctrlKey) {
-          e.preventDefault();
-          this.pickFiles();
-        }
         break;
     }
   }
@@ -1680,7 +1701,14 @@ class App {
     this.clock += dt;
 
     let busy = false;
+    if (this.stage) this.stage._deferRush = true;
     if (this.shelf.update(dt)) busy = true;
+    if (this.stage) {
+      this.stage._deferRush = false;
+      const pv = typeof this.shelf.pv === 'number' ? this.shelf.pv : this.shelf.pv?.v || 0;
+      const rv = typeof this.shelf.rowV === 'number' ? this.shelf.rowV : this.shelf.rowV?.v || 0;
+      this.stage.rushing = !this.reader.isOpen && (this.stage._shelfRush || Math.abs(pv) > 0.35 || Math.abs(rv) > 0.15);
+    }
     if (this.reader.update(dt, this.clock)) busy = true;
     if (this.magnifier.enabled && this.magnifier.update(dt)) busy = true;
     const lightFps = this.lighting.update(dt);

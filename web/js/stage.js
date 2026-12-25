@@ -306,6 +306,9 @@ export class Stage {
     this.fine = small();
     this.coarse = small(); // while the books rush past
     this.rush = false;
+    this.lastRushT = 0; // throttles heavy analytical PASS during rapid shelf motion
+    this._deferRush = false;
+    this._shelfRush = false;
     const v4 = () => Array.from({ length: MAX }, () => new THREE.Vector4());
     this.uniforms = {
       ...roomLight,
@@ -406,9 +409,16 @@ void main() {
 
   /** The books rush past, too fast to see how fine their shade on the ground is: half as fine will do. */
   set rushing(on) {
+    on = !!on;
+    if (this._deferRush) {
+      this._shelfRush = on;
+      return;
+    }
     if (on === this.rush) return;
     this.rush = on;
+    this.lastRushT = 0;
     this.stale = true;
+    if (!on && this.app) this.app.invalidate();
   }
 
   /** The books: [{ x, z, yaw, w, t (half its width and thickness; -1: it's round), y0, y1, color }] in the room's units. */
@@ -441,11 +451,21 @@ void main() {
     this.app.palette.under(u);
     u.levels.value.copy(roomLight.dome.value).divide(_day.set(...DAY.dome)).divideScalar(roomLight.dome.value.y / DAY.dome[1] || 1);
     if (!this.stale) return;
-    this.stale = false;
     const { width, height } = renderer.domElement;
     const small = this.rush ? this.coarse : this.fine;
     const w = Math.max(64, Math.round(Math.min(720, width / 4) / (this.rush ? 2 : 1)));
     const h = Math.max(64, Math.round((w * height) / width));
+    if (this.rush && small.width === w && small.height === h) {
+      const now = performance.now();
+      if (this.lastRushT && now - this.lastRushT < 32) {
+        [u.tShare.value, u.tMirror.value] = small.textures;
+        return;
+      }
+      this.lastRushT = now;
+    } else if (this.rush) {
+      this.lastRushT = performance.now();
+    }
+    this.stale = false;
     if (small.width !== w || small.height !== h) small.setSize(w, h);
     [u.tShare.value, u.tMirror.value] = small.textures;
     camera.updateMatrixWorld();

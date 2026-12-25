@@ -383,7 +383,7 @@ export class PanelUI {
          <section><div class="kinds" role="radiogroup" aria-label="Bound in">${this.kinds(bindingKind(look), look.cloth)}<button type="button" class="btn" data-act="material-all">All books</button></div></section>
          <section><div class="covers" id="d-covers"></div></section>
          ${meta.text ? `<section><button type="button" class="more" data-act="type">${ICON.type}<span>Type</span>${ICON.right}</button></section>` : ''}
-         ${!meta.text && meta.pages > 1 && !reading ? `<section><div class="line"><span>Read right to left</span><button type="button" class="switch" data-act="rtl" role="switch" aria-checked="${!!meta.rtl}" aria-label="Read this book right to left"></button></div></section>` : ''}
+         ${!meta.text && meta.pages > 1 ? `<section><div class="line"><span>Read right to left</span><button type="button" class="switch" data-act="rtl" role="switch" aria-checked="${!!meta.rtl}" aria-label="Read this book right to left"></button></div></section>` : ''}
          <section><h3>Paper</h3><div id="pe-book"></div><button type="button" class="btn" data-act="paper-lib"${meta.paper ? '' : ' hidden'}>Like the others</button></section>
          <section><p class="quiet">${esc(meta.fileName || '')}<br>${bytes(meta.size)}, ${meta.pages} pages</p>
            <div class="confirm" style="margin-top:12px"><button type="button" class="btn" data-act="export" aria-label="Export the PDF with its marks" title="Export the PDF with its marks" style="flex:1">${ICON.share}</button><div style="flex:1">${binRow('remove', 'Remove the book', 'Remove it, with its marks')}</div></div></section>
@@ -462,7 +462,10 @@ export class PanelUI {
       rtlSwitch.addEventListener('click', async () => {
         rtlSwitch.disabled = true;
         try {
-          if (await app.turnBook(meta)) this.openDetails(meta);
+          if (reading) {
+            this.closePanel();
+            await app.turnBook(meta);
+          } else if (await app.turnBook(meta)) this.openDetails(meta);
         } catch (e) {
           console.warn('turn round', e);
           rtlSwitch.disabled = false;
