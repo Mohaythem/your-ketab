@@ -1,7 +1,7 @@
 // The whole library in one file, to keep somewhere safe or take to another device: a ZIP with every PDF as it is (it can
 // be opened without Sparrr, too), the texts and EPUBs books were made from here, and library.json with everything Sparrr knows about them: titles, covers, shelves, where
 // you were, bookmarks, all you marked and wrote, and the settings. Bringing one back never takes anything away.
-import { loadShelves, saveShelves } from './arrange.js';
+import { exportBookcasesPayload, loadBookcases, loadShelves, migrateBookcasesAndShelves, restoreBookcasesAndShelves, saveBookcases, saveShelves } from './arrange.js';
 import { fromOf, relay } from './leaves.js';
 import { openPdf } from './pdfdoc.js';
 import * as store from './store.js';
@@ -45,7 +45,8 @@ export async function makeBackup(metas, step = () => {}) {
     if (k.startsWith('sparrr.') && !NOT_KEPT.test(k)) settings[k] = localStorage.getItem(k);
   }
   const made = new Date();
-  const json = new Blob([JSON.stringify({ sparrr: VERSION, made: made.toISOString(), books, marks, shelves: loadShelves(), settings })], { type: 'application/json' });
+  const { bookcases, shelves } = exportBookcasesPayload(loadBookcases(), loadShelves());
+  const json = new Blob([JSON.stringify({ sparrr: VERSION, made: made.toISOString(), books, marks, bookcases, shelves, settings })], { type: 'application/json' });
   const out = await zip([{ name: 'library.json', blob: json }, ...files], (i) => step(i, files.length + 1, i ? files[i - 1].title : ''));
   const day = [made.getFullYear(), made.getMonth() + 1, made.getDate()].map((x) => String(x).padStart(2, '0')).join('-');
   return new File([out], `Sparrr ${day}.zip`, { type: 'application/zip' });
@@ -73,18 +74,12 @@ export async function openBackup(file) {
 export async function restoreBackup({ parts, lib }, metas, step = () => {}) {
   const fresh = !metas.length;
   const res = { added: [], joined: 0, lost: [], settings: false, marked: [] };
-  const shelves = loadShelves();
-  const shelfOf = new Map(); // the backup's shelf → the one here
-  const shelfFor = (id, name) => {
-    if (!id) return null;
-    if (!shelfOf.has(id)) {
-      let s = shelves.find((x) => x.id === id) || shelves.find((x) => name && x.name === name);
-      if (!s) shelves.push((s = { id, name: name || 'Shelf' }));
-      shelfOf.set(id, s);
-    }
-    return shelfOf.get(id);
-  };
-  if (fresh) for (const s of lib.shelves || []) if (s && s.id) shelfFor(s.id, s.name);
+  const restored = restoreBookcasesAndShelves(lib, {
+    bookcases: loadBookcases(),
+    shelves: loadShelves(),
+    fresh,
+  });
+  const { bookcases, shelves, shelfFor } = restored;
   const here = new Map(metas.filter((m) => m.fingerprint).map((m) => [m.fingerprint, m]));
   const ids = new Set(metas.map((m) => m.id));
   let i = 0;
@@ -117,7 +112,9 @@ export async function restoreBackup({ parts, lib }, metas, step = () => {}) {
     for (const [k, v] of Object.entries(lib.settings || {})) if (k.startsWith('sparrr.') && !NOT_KEPT.test(k)) localStorage.setItem(k, v);
     res.settings = true;
   }
-  saveShelves(shelves);
+  const final = migrateBookcasesAndShelves(bookcases, shelves);
+  saveBookcases(final.bookcases);
+  saveShelves(final.shelves);
   return res;
 }
 

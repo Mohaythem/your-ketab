@@ -14,7 +14,59 @@
 // shelf again).
 
 import { readTo } from './leaves.js';
-import { hexToRgb } from './textures.js';
+import {
+  BOOKCASE_FRAMES,
+  BOOKCASE_FRAME_LABELS,
+  BOOKCASES_KEY,
+  DEFAULT_BOOKCASE_ID,
+  DEFAULT_BOOKCASE_NAME,
+  assignShelfToBookcase,
+  createBookcase,
+  deleteBookcase,
+  exportBookcasesPayload,
+  isValidFrame,
+  loadBookcases,
+  migrateBookcasesAndShelves,
+  moveBookcase,
+  moveShelfInBookcase,
+  newBookcaseId,
+  normalizeFrame,
+  renameBookcase,
+  restoreBookcasesAndShelves,
+  saveBookcases,
+  setBookcaseFrame,
+  unassignBooksFromShelf,
+} from './bookcases.js';
+
+export {
+  BOOKCASE_FRAMES,
+  BOOKCASE_FRAME_LABELS,
+  BOOKCASES_KEY,
+  DEFAULT_BOOKCASE_ID,
+  DEFAULT_BOOKCASE_NAME,
+  assignShelfToBookcase,
+  createBookcase,
+  deleteBookcase,
+  exportBookcasesPayload,
+  isValidFrame,
+  loadBookcases,
+  migrateBookcasesAndShelves,
+  moveBookcase,
+  moveShelfInBookcase,
+  newBookcaseId,
+  normalizeFrame,
+  renameBookcase,
+  restoreBookcasesAndShelves,
+  saveBookcases,
+  setBookcaseFrame,
+  unassignBooksFromShelf,
+};
+
+function hexToRgb(hex) {
+  const h = (hex || '#888888').replace('#', '');
+  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
 
 export const GROUPS = [
   { key: 'none', label: 'None', title: 'FULL LIBRARY' },
@@ -135,28 +187,38 @@ export function sortBooks(list, order, reverse = false, marks = new Map()) {
 
 // ------------------------------------------------------------------ your shelves
 const SHELVES_KEY = 'sparrr.shelves';
-export function loadShelves() {
+function defaultStorage() {
   try {
-    const v = JSON.parse(localStorage.getItem(SHELVES_KEY) || '[]');
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+export function loadShelves(storage = defaultStorage()) {
+  if (!storage) return [];
+  try {
+    const v = JSON.parse(storage.getItem(SHELVES_KEY) || '[]');
     return Array.isArray(v) ? v.filter((s) => s && s.id && s.name) : [];
   } catch {
     return [];
   }
 }
-export function saveShelves(list) {
+export function saveShelves(list, storage = defaultStorage()) {
+  if (!storage) return;
   try {
-    localStorage.setItem(SHELVES_KEY, JSON.stringify(list));
+    storage.setItem(SHELVES_KEY, JSON.stringify(list));
   } catch {
     /* not remembered */
   }
 }
 /** Shelves named on books but missing from the list (storage cleared, say) come back, at the end. */
-export function reconcileShelves(shelves, metas) {
+export function reconcileShelves(shelves, metas, bookcases = null) {
   const known = new Set(shelves.map((s) => s.id));
+  const fallbackBcId = (Array.isArray(bookcases) && bookcases[0] && bookcases[0].id) || DEFAULT_BOOKCASE_ID;
   let changed = false;
   for (const m of metas)
     if (m.shelf && !known.has(m.shelf)) {
-      shelves.push({ id: m.shelf, name: m.shelfName || 'Shelf' });
+      shelves.push({ id: m.shelf, name: m.shelfName || 'Shelf', bookcaseId: fallbackBcId });
       known.add(m.shelf);
       changed = true;
     }
@@ -168,16 +230,45 @@ export function newShelfId() {
 
 // ------------------------------------------------------------------ the layout
 /**
- * What stands where. Returns { mode: 'row' | 'case', rows: [{ key, label, metas, sections }] } where sections
+ * What stands where. Returns { mode: 'row' | 'case', rows: [{ key, label, metas, sections }], bookcases? } where sections
  * are [{ label, from, to }] (indices into metas, `to` exclusive), only for grouped rows.
  */
-export function layout(metas, { group = 'none', order = 'added', reverse = false, shelves = [], marks = new Map() } = {}) {
+export function layout(metas, { group = 'none', order = 'added', reverse = false, shelves = [], bookcases = [], marks = new Map() } = {}) {
   const sort = (list) => sortBooks(list, order, reverse, marks);
   if (group === 'shelves') {
-    const rows = shelves.map((s) => shelfRow(s, metas.filter((m) => m.shelf === s.id), sort));
-    const loose = metas.filter((m) => !m.shelf || !shelves.some((s) => s.id === m.shelf));
-    if (loose.length || !rows.length) rows.push({ key: 'shelf:none', shelfId: null, label: shelves.length ? 'Not on a shelf' : 'All books', metas: sort(loose) });
-    return { mode: 'case', rows };
+    const migrated = migrateBookcasesAndShelves(bookcases, shelves);
+    const rows = [];
+    const layoutBookcases = [];
+    for (const bc of migrated.bookcases) {
+      const bcShelves = migrated.shelves.filter((s) => s.bookcaseId === bc.id);
+      const bcRows = bcShelves.map((s) => {
+        const r = shelfRow(s, metas.filter((m) => m.shelf === s.id), sort);
+        r.bookcaseId = bc.id;
+        r.bookcaseName = bc.name;
+        r.bookcaseFrame = bc.frame;
+        return r;
+      });
+      rows.push(...bcRows);
+      layoutBookcases.push({
+        id: bc.id,
+        name: bc.name,
+        frame: bc.frame,
+        rows: bcRows,
+      });
+    }
+    const loose = metas.filter((m) => !m.shelf || !migrated.shelves.some((s) => s.id === m.shelf));
+    if (loose.length || !rows.length) {
+      rows.push({
+        key: 'shelf:none',
+        shelfId: null,
+        bookcaseId: null,
+        bookcaseName: null,
+        bookcaseFrame: null,
+        label: migrated.shelves.length ? 'Not on a shelf' : 'All books',
+        metas: sort(loose),
+      });
+    }
+    return { mode: 'case', rows, bookcases: layoutBookcases };
   }
   if (group === 'none') return { mode: 'row', rows: [{ key: 'all', label: '', metas: sort(metas), sections: null }] };
 

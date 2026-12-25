@@ -19,7 +19,30 @@ import { importFiles, exportAnnotated, folderShelves, filesFromDrop, turnBookRou
 import { fromFor, fromOf, relay } from './leaves.js';
 import { openPdf, renderPageToCanvas, samplePages, TONE_V } from './pdfdoc.js';
 import { COVER_V, coverCut, judgeCover } from './cover.js';
-import { GROUPS, ORDERS, layout as arrangeLayout, sortBooks, loadShelves, saveShelves, reconcileShelves, newShelfId, seedManualOrder, orderBetween } from './arrange.js';
+import {
+  DEFAULT_BOOKCASE_ID,
+  GROUPS,
+  ORDERS,
+  assignShelfToBookcase,
+  createBookcase as createBookcaseInList,
+  deleteBookcase as deleteBookcaseFromList,
+  layout as arrangeLayout,
+  loadBookcases,
+  loadShelves,
+  migrateBookcasesAndShelves,
+  moveBookcase as moveBookcaseInList,
+  moveShelfInBookcase,
+  newShelfId,
+  orderBetween,
+  reconcileShelves,
+  renameBookcase as renameBookcaseInList,
+  saveBookcases,
+  saveShelves,
+  seedManualOrder,
+  setBookcaseFrame as setBookcaseFrameInList,
+  sortBooks,
+  unassignBooksFromShelf,
+} from './arrange.js';
 import { chooseLook, hexToRgb, luminance } from './textures.js';
 import { PaperMaps } from './papermaps.js';
 import { resetBook } from './textbook.js';
@@ -97,7 +120,13 @@ class App {
     this.group = GROUPS.some((g) => g.key === pref('group', 'none')) ? pref('group', 'none') : 'none';
     this.reverse = pref('reverse', '0') === '1';
     this.plank = pref('plank', 'none');
-    this.shelves = loadShelves();
+    const migrated = migrateBookcasesAndShelves(loadBookcases(), loadShelves(), this.plank && this.plank !== 'none' ? this.plank : 'oak');
+    this.bookcases = migrated.bookcases;
+    this.shelves = migrated.shelves;
+    if (migrated.changed) {
+      saveBookcases(this.bookcases);
+      saveShelves(this.shelves);
+    }
     this.marks = new Map();
     this.libraryPaper = loadLibraryPaper(); // the paper of every book that hasn't one of its own
     this.livingWear = loadLivingWear(); // books wear as you read them (an option in Settings)
@@ -279,7 +308,14 @@ class App {
     const laid = [];
     for (const m of this.metas) if (await this.lay(m)) laid.push(m);
     if (laid.length) store.putBooks(laid).catch((e) => console.warn('lay', e));
-    if (reconcileShelves(this.shelves, this.metas)) saveShelves(this.shelves);
+    const reconciled = reconcileShelves(this.shelves, this.metas, this.bookcases);
+    const migrated = migrateBookcasesAndShelves(this.bookcases, this.shelves, this.plank && this.plank !== 'none' ? this.plank : 'oak');
+    this.bookcases = migrated.bookcases;
+    this.shelves = migrated.shelves;
+    if (reconciled || migrated.changed) {
+      saveBookcases(this.bookcases);
+      saveShelves(this.shelves);
+    }
     if (!selectId) {
       const recent = [...this.metas].sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0))[0];
       selectId = recent ? recent.id : null;
@@ -476,7 +512,7 @@ class App {
 
   /** Stand the books on the shelf as the current grouping and order say. */
   arrange(selectId = null, { animate = false } = {}) {
-    const L = arrangeLayout(this.metas, { group: this.group, order: this.sort, reverse: this.reverse, shelves: this.shelves, marks: this.marks });
+    const L = arrangeLayout(this.metas, { group: this.group, order: this.sort, reverse: this.reverse, shelves: this.shelves, bookcases: this.bookcases, marks: this.marks });
     this.shelf.setLayout(L, selectId, { animate });
     this.titles.set(this.shelf.entries.map((e) => e.meta));
     this.ui.setSortLabel(this.arrangeLabel());
@@ -682,12 +718,59 @@ class App {
     this.reader.saveNow();
   }
 
-  // ---------------------------------------------------------------- your shelves
-  createShelf(name) {
-    const s = { id: newShelfId(), name: (name || '').trim().slice(0, 40) || 'New shelf' };
-    this.shelves.push(s);
+  // ---------------------------------------------------------------- your bookcases & shelves
+  createBookcase(name, frame = 'oak') {
+    const res = createBookcaseInList(this.bookcases, name, frame);
+    this.bookcases = res.bookcases;
+    saveBookcases(this.bookcases);
+    this.relayout();
+    return res.bookcase;
+  }
+
+  renameBookcase(id, name) {
+    this.bookcases = renameBookcaseInList(this.bookcases, id, name);
+    saveBookcases(this.bookcases);
+    this.relayout();
+  }
+
+  setBookcaseFrame(id, frame) {
+    this.bookcases = setBookcaseFrameInList(this.bookcases, id, frame);
+    saveBookcases(this.bookcases);
+    this.relayout();
+  }
+
+  moveBookcase(id, dir) {
+    this.bookcases = moveBookcaseInList(this.bookcases, id, dir);
+    saveBookcases(this.bookcases);
+    this.relayout();
+  }
+
+  deleteBookcase(id) {
+    const res = deleteBookcaseFromList(this.bookcases, this.shelves, id);
+    this.bookcases = res.bookcases;
+    this.shelves = res.shelves;
+    saveBookcases(this.bookcases);
     saveShelves(this.shelves);
-    this.relayout(null, true);
+    this.relayout();
+    return res;
+  }
+
+  moveShelfToBookcase(shelfId, bookcaseId) {
+    this.shelves = assignShelfToBookcase(this.shelves, this.bookcases, shelfId, bookcaseId);
+    saveShelves(this.shelves);
+    this.relayout();
+  }
+
+  createShelf(name, bookcaseId = null) {
+    const mig = migrateBookcasesAndShelves(this.bookcases, this.shelves);
+    this.bookcases = mig.bookcases;
+    this.shelves = mig.shelves;
+    const validBcId = bookcaseId && this.bookcases.some((b) => b.id === bookcaseId) ? bookcaseId : this.bookcases[0].id;
+    const s = { id: newShelfId(), name: (name || '').trim().slice(0, 40) || 'New shelf', bookcaseId: validBcId };
+    this.shelves.push(s);
+    saveBookcases(this.bookcases);
+    saveShelves(this.shelves);
+    this.relayout(null, s.id);
     return s;
   }
 
@@ -704,21 +787,13 @@ class App {
   }
 
   moveShelf(id, dir) {
-    const i = this.shelves.findIndex((x) => x.id === id);
-    const j = i + dir;
-    if (i < 0 || j < 0 || j >= this.shelves.length) return;
-    [this.shelves[i], this.shelves[j]] = [this.shelves[j], this.shelves[i]];
+    this.shelves = moveShelfInBookcase(this.shelves, id, dir);
     saveShelves(this.shelves);
     this.relayout();
   }
 
   async deleteShelf(id) {
-    const changed = this.metas.filter((m) => m.shelf === id);
-    for (const m of changed) {
-      m.shelf = null;
-      m.shelfName = null;
-      m.section = null;
-    }
+    const changed = unassignBooksFromShelf(this.metas, id);
     await store.putBooks(changed);
     this.shelves = this.shelves.filter((x) => x.id !== id);
     saveShelves(this.shelves);
@@ -763,7 +838,10 @@ class App {
     }
     const cur = this.currentMeta();
     this.arrange(selectId || (cur && cur.id), { animate: true });
-    if (toNewShelf && this.group === 'shelves') this.shelf.goToRow(this.shelves.length - 1);
+    if (toNewShelf && this.group === 'shelves') {
+      const ri = typeof toNewShelf === 'string' ? this.shelf.rows.findIndex((r) => r.shelfId === toNewShelf) : this.shelves.length - 1;
+      if (ri >= 0) this.shelf.goToRow(ri);
+    }
     this.invalidate();
   }
 
@@ -1062,7 +1140,13 @@ class App {
         location.reload(); // (the settings came along: they count from the start)
         return;
       }
-      this.shelves = loadShelves();
+      const restored = migrateBookcasesAndShelves(loadBookcases(), loadShelves());
+      this.bookcases = restored.bookcases;
+      this.shelves = restored.shelves;
+      if (restored.changed) {
+        saveBookcases(this.bookcases);
+        saveShelves(this.shelves);
+      }
       const parts = [`${res.added.length} added`];
       if (res.joined) parts.push(`${res.joined} already here`);
       if (res.lost.length) parts.push(`missing: ${res.lost.slice(0, 2).join(', ')}${res.lost.length > 2 ? ` and ${res.lost.length - 2} more` : ''}`);
@@ -1176,7 +1260,8 @@ class App {
         const name = g.name.trim().slice(0, 40) || 'New shelf';
         let s = this.shelves.find((x) => x.name.toLowerCase() === name.toLowerCase());
         if (!s) {
-          s = { id: newShelfId(), name };
+          const defaultBcId = (this.bookcases[0] && this.bookcases[0].id) || DEFAULT_BOOKCASE_ID;
+          s = { id: newShelfId(), name, bookcaseId: defaultBcId };
           this.shelves.push(s);
           saveShelves(this.shelves);
         }
