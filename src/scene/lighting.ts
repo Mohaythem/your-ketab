@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import { LIGHT_PRESETS, type LightModeId } from './paper-presets';
+import {
+  LIGHT_PRESETS,
+  resolveLightModeId,
+  type LightModeId,
+  type LightSide,
+  type LightTuning,
+} from './paper-presets';
 
 export interface CandleState {
   active: boolean;
@@ -18,8 +24,16 @@ export interface PaperLightUniformValues {
 
 type CandleTickCallback = (state: CandleState) => void;
 
+const WARM_SHIFT_COLOR = new THREE.Color('#ff9436');
+const COOL_SHIFT_COLOR = new THREE.Color('#dbeeff');
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
 /**
- * Manages the reading room's 6-mode dynamic lighting (daylight, desk, candle, oil, sun, rain),
+ * Manages the reading room's 6-mode dynamic lighting (candle, oil, desk, fire, sun, rain),
+ * per-light tunable parameters (brightness, warmth, liveliness, side, daylight),
  * organic flame flicker, smooth preset transitions, and built-in Candle Reading Timer.
  */
 export class LightingManager {
@@ -30,7 +44,10 @@ export class LightingManager {
   private readonly fillLight: THREE.DirectionalLight;
   private readonly lampPointLight: THREE.PointLight;
 
-  private mode: LightModeId = 'daylight';
+  private mode: LightModeId = 'sun';
+  private daylightLevel = 1.0;
+  private wallBgColor: THREE.Color | null = null;
+  private readonly tuningByMode: Record<LightModeId, LightTuning>;
 
   // Target values for smooth transitions
   private readonly targetBg = new THREE.Color();
@@ -38,16 +55,18 @@ export class LightingManager {
   private readonly targetKeyColor = new THREE.Color();
   private readonly targetRimColor = new THREE.Color();
   private readonly targetKeyPos = new THREE.Vector3();
+  private readonly targetRimPos = new THREE.Vector3(-3.4, 1.8, 2.8);
   private targetAmbientIntensity = 0.9;
   private targetKeyIntensity = 1.35;
   private targetRimIntensity = 0.35;
   private targetFlicker = 0;
+  private targetLampIntensity = 0;
 
   // Smoothed base values (before instantaneous flame flicker)
   private baseKeyIntensity = 1.35;
   private baseLampIntensity = 0;
   private currentFlicker = 0;
-  private readonly currentBg = new THREE.Color('#e7e2d8');
+  private readonly currentBg = new THREE.Color('#e6e3db');
 
   // Paper shader lighting mirror
   private readonly paperLightColor = new THREE.Color('#fff3de');
@@ -67,6 +86,15 @@ export class LightingManager {
   constructor(scene: THREE.Scene) {
     this.scene = scene;
     this.scene.background = this.currentBg;
+
+    this.tuningByMode = {
+      candle: { ...LIGHT_PRESETS.candle.defaultTuning },
+      oil: { ...LIGHT_PRESETS.oil.defaultTuning },
+      desk: { ...LIGHT_PRESETS.desk.defaultTuning },
+      fire: { ...LIGHT_PRESETS.fire.defaultTuning },
+      sun: { ...LIGHT_PRESETS.sun.defaultTuning },
+      rain: { ...LIGHT_PRESETS.rain.defaultTuning },
+    };
 
     this.hemiLight = new THREE.HemisphereLight('#fffaf0', '#b7a996', 0.94);
     this.scene.add(this.hemiLight);
@@ -98,7 +126,7 @@ export class LightingManager {
     this.lampPointLight.position.set(1.15, 0.95, 1.55);
     this.scene.add(this.lampPointLight);
 
-    this.setMode('daylight', true);
+    this.setMode('sun', true);
   }
 
   getMode(): LightModeId {
@@ -106,21 +134,109 @@ export class LightingManager {
   }
 
   /**
-   * Switches the active lighting preset with smooth color/intensity interpolation.
+   * Switches the active lighting preset (accepting canonical IDs or legacy aliases)
+   * with smooth color/intensity interpolation.
    */
-  setMode(mode: LightModeId, immediate = false): void {
-    const preset = LIGHT_PRESETS[mode] ?? LIGHT_PRESETS.daylight;
-    this.mode = preset.id;
+  setMode(mode: LightModeId | string, immediate = false): void {
+    this.mode = resolveLightModeId(mode, 'sun');
+    this.recomputeTargets(immediate);
+  }
 
+  getTuning(mode: LightModeId = this.mode): LightTuning {
+    return { ...this.tuningByMode[mode] };
+  }
+
+  /**
+   * Updates per-light tunable parameters (brightness, warmth, liveliness, side).
+   */
+  setTuning(patch: Partial<LightTuning>, mode: LightModeId = this.mode, immediate = false): void {
+    const current = this.tuningByMode[mode];
+    if (!current) return;
+
+    if (typeof patch.brightness === 'number' && Number.isFinite(patch.brightness)) {
+      current.brightness = clamp(patch.brightness, 0.4, 1.5);
+    }
+    if (typeof patch.warmth === 'number' && Number.isFinite(patch.warmth)) {
+      current.warmth = clamp(patch.warmth, 0, 1);
+    }
+    if (typeof patch.liveliness === 'number' && Number.isFinite(patch.liveliness)) {
+      current.liveliness = clamp(patch.liveliness, 0, 1.5);
+    }
+    if (patch.side === -1 || patch.side === 1) {
+      current.side = patch.side;
+    }
+
+    if (mode === this.mode) {
+      this.recomputeTargets(immediate);
+    }
+  }
+
+  getDaylight(): number {
+    return this.daylightLevel;
+  }
+
+  /**
+   * Sets how much ambient room daylight is let in (0.2..1.0).
+   */
+  setDaylight(level: number, immediate = false): void {
+    if (!Number.isFinite(level)) return;
+    this.daylightLevel = clamp(level, 0.2, 1.0);
+    this.recomputeTargets(immediate);
+  }
+
+  /**
+   * Sets the wall preset's base background color so the scene background blends
+   * the chosen wall paint with the active lighting mood.
+   */
+  setWallBg(hexColor: string | null, immediate = false): void {
+    if (!hexColor) {
+      this.wallBgColor = null;
+    } else {
+      this.wallBgColor = new THREE.Color(hexColor);
+    }
+    this.recomputeTargets(immediate);
+  }
+
+  private recomputeTargets(immediate: boolean): void {
+    const preset = LIGHT_PRESETS[this.mode];
+    const tuning = this.tuningByMode[this.mode];
+    const side: LightSide = tuning.side;
+    const dayScale = preset.isDaylight
+      ? 0.45 + 0.55 * this.daylightLevel
+      : 0.72 + 0.28 * this.daylightLevel;
+
+    // Blend room background with optional wall preset tint
     this.targetBg.set(preset.roomBg);
+    if (this.wallBgColor) {
+      const blendWeight = preset.isDaylight ? 0.68 : 0.28;
+      this.targetBg.lerp(this.wallBgColor, blendWeight);
+    }
+    this.targetBg.multiplyScalar(0.55 + 0.45 * this.daylightLevel);
+
     this.targetAmbient.set(preset.ambientColor);
-    this.targetAmbientIntensity = preset.ambientIntensity;
+    this.targetAmbientIntensity = preset.ambientIntensity * dayScale;
+
     this.targetKeyColor.set(preset.keyColor);
-    this.targetKeyIntensity = preset.keyIntensity;
-    this.targetKeyPos.set(preset.keyPos[0], preset.keyPos[1], preset.keyPos[2]);
+    if (tuning.warmth > 0.5) {
+      this.targetKeyColor.lerp(WARM_SHIFT_COLOR, (tuning.warmth - 0.5) * 0.65);
+    } else if (tuning.warmth < 0.5) {
+      this.targetKeyColor.lerp(COOL_SHIFT_COLOR, (0.5 - tuning.warmth) * 0.55);
+    }
+
+    this.targetKeyIntensity = preset.keyIntensity * tuning.brightness * (preset.isDaylight ? dayScale : 1.0);
+    this.targetKeyPos.set(
+      Math.abs(preset.keyPos[0]) * side,
+      preset.keyPos[1],
+      preset.keyPos[2],
+    );
+
     this.targetRimColor.set(preset.rimColor);
-    this.targetRimIntensity = preset.rimIntensity;
-    this.targetFlicker = preset.flicker;
+    this.targetRimIntensity = preset.rimIntensity * dayScale;
+    this.targetRimPos.set(-3.4 * side, 1.8, 2.8);
+
+    const livelinessScale = preset.supportsLiveliness ? tuning.liveliness : 0;
+    this.targetFlicker = preset.flicker * livelinessScale;
+    this.targetLampIntensity = this.computeTargetLampIntensity(this.mode) * tuning.brightness;
 
     if (immediate) {
       this.currentBg.copy(this.targetBg);
@@ -132,9 +248,11 @@ export class LightingManager {
       this.keyLight.position.copy(this.targetKeyPos);
       this.rimLight.color.copy(this.targetRimColor);
       this.rimLight.intensity = this.targetRimIntensity;
+      this.rimLight.position.copy(this.targetRimPos);
       this.currentFlicker = this.targetFlicker;
-      this.baseLampIntensity = this.computeTargetLampIntensity(this.mode);
+      this.baseLampIntensity = this.targetLampIntensity;
       this.lampPointLight.intensity = this.baseLampIntensity;
+      this.lampPointLight.position.set(1.15 * side, 0.95, 1.55);
       this.syncPaperUniforms(1.0);
     }
   }
@@ -147,6 +265,8 @@ export class LightingManager {
         return 1.85;
       case 'desk':
         return 1.25;
+      case 'fire':
+        return 2.05;
       case 'sun':
         return 0.45;
       default:
@@ -236,7 +356,7 @@ export class LightingManager {
     const ambScale = Math.max(0.32, Math.min(0.62, this.hemiLight.intensity * 0.56));
     this.paperAmbientColor.copy(this.hemiLight.color).multiplyScalar(ambScale);
 
-    const keyScale = Math.max(0.58, Math.min(1.18, this.baseKeyIntensity * 0.62));
+    const keyScale = Math.max(0.58, Math.min(1.24, this.baseKeyIntensity * 0.62));
     this.paperLightIntensity = keyScale * flickerMod;
   }
 
@@ -257,14 +377,16 @@ export class LightingManager {
 
     this.rimLight.color.lerp(this.targetRimColor, alpha);
     this.rimLight.intensity += (this.targetRimIntensity - this.rimLight.intensity) * alpha;
+    this.rimLight.position.lerp(this.targetRimPos, alpha);
 
     this.currentFlicker += (this.targetFlicker - this.currentFlicker) * alpha;
-
-    const targetLamp = this.computeTargetLampIntensity(this.mode);
-    this.baseLampIntensity += (targetLamp - this.baseLampIntensity) * alpha;
+    this.baseLampIntensity += (this.targetLampIntensity - this.baseLampIntensity) * alpha;
     this.lampPointLight.color.copy(this.keyLight.color);
 
-    // Subtle organic flame flicker for candle & oil lamp modes
+    const side = this.tuningByMode[this.mode].side;
+    const baseLampX = 1.15 * side;
+
+    // Subtle organic flame flicker for candle, oil lamp, and fireside modes
     let flickerMod = 1.0;
     if (this.currentFlicker > 0.002) {
       const wave =
@@ -274,12 +396,12 @@ export class LightingManager {
       flickerMod = 1.0 + wave * this.currentFlicker * 0.16;
 
       this.lampPointLight.position.set(
-        1.15 + Math.sin(elapsed * 5.1) * 0.05 * this.currentFlicker,
+        baseLampX + Math.sin(elapsed * 5.1) * 0.05 * this.currentFlicker,
         0.92 + Math.cos(elapsed * 6.7) * 0.04 * this.currentFlicker,
         1.55,
       );
     } else {
-      this.lampPointLight.position.set(1.15, 0.95, 1.55);
+      this.lampPointLight.position.set(baseLampX, 0.95, 1.55);
     }
 
     // Gentle candle burn-down dimming in the final 25 seconds of a candle sitting
