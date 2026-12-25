@@ -1,10 +1,18 @@
 import * as THREE from 'three';
 import {
+  bandPicture,
+  BINDINGS,
+  bindingKind,
+  clamp,
+  type BookLook,
+} from './stamping';
+import {
   createCoverTexture,
   createSpineTexture,
+  getLeatherBumpTexture,
   hashString,
   mulberry32,
-  resolveSpineColor,
+  resolveBookLook,
   type BookLike,
 } from './textures';
 
@@ -19,38 +27,220 @@ export interface BookDimensions {
   thickness: number;
   height: number;
   depth: number;
+  // Exact Sparrr physical dimensions in centimetres (for 1:1 stamping & spine curve)
+  thicknessCm: number;
+  heightCm: number;
+  widthCm: number;
+  roundCm: number;
+  arcCm: number;
+}
+
+const CM_TO_WORLD = 0.0285;
+const SPINE_NS = 24;
+
+// French groove parameters in cm (from reference book3d.js)
+const GROOVE_DEPTH_CM = 0.11;
+const GROOVE_AT_CM = 0.36;
+const GROOVE_WIDTH_CM = 0.17;
+
+function grooveDipCm(arcDistCm: number): number {
+  const t = (arcDistCm - GROOVE_AT_CM) / GROOVE_WIDTH_CM;
+  return GROOVE_DEPTH_CM * Math.exp(-t * t);
 }
 
 /**
- * Computes realistic hardcover book dimensions from pageCount, aspect, and subtle per-book variation.
+ * Computes Sparrr-faithful hardcover book dimensions in cm and shelf world units.
  */
 export function computeBookDimensions(book: BookLike): BookDimensions {
   const rand = mulberry32(hashString(`dim:${book.id}`));
+  const pages = clamp(Number(book.pageCount) || 200, 20, 1200);
+  const aspect = clamp(Number(book.aspect) > 0 ? Number(book.aspect) : 0.7, 0.52, 0.92);
 
-  // Thickness scales naturally with page count: ~50p -> 0.048, 300p -> 0.095, 800+p -> 0.16
-  const pages = Math.max(20, Math.min(1200, Number(book.pageCount) || 200));
-  const normPages = Math.max(0, Math.min(1, (pages - 30) / 820));
-  const thickness = 0.044 + Math.pow(normPages, 0.78) * 0.122;
+  // Reference book3d.js proportions (cm) with gentle organic per-book height variation
+  let Hp = 22.6 + (rand() - 0.5) * 2.8;
+  let Wp = Hp * aspect;
+  if (Wp > 17.4) {
+    Wp = 17.4;
+    Hp = Wp / aspect;
+  }
+  const ov = 0.36; // board overhang beyond leaves (cm)
+  const bt = 0.2; // board thickness (cm)
+  const jb = 0.3; // half joint gap (cm)
+  const tp = clamp(0.55 + pages * 0.0082, 0.9, 5.6); // text block thickness (cm)
 
-  // Natural height variation so the shelf looks organic & alive
-  const aspect = Number(book.aspect) > 0 ? Math.max(0.55, Math.min(0.9, Number(book.aspect))) : 0.68;
-  const heightVariation = (rand() - 0.5) * 0.11;
-  const aspectHeightOffset = (0.72 - aspect) * 0.14;
-  const height = Math.max(0.56, Math.min(0.77, 0.665 + heightVariation + aspectHeightOffset));
+  const heightCm = clamp(Hp + 2 * ov, 19.6, 26.2);
+  const widthCm = clamp(Wp + ov - jb, 13.5, 19.0);
+  const thicknessCm = clamp(tp + 2 * bt, 1.5, 6.0);
+  const roundCm = clamp(0.11 * tp + 0.1, 0.12, 0.52);
 
-  // Depth (cover width) proportional to height * aspect, clamped to sit comfortably on the plank
-  const depth = Math.max(0.39, Math.min(0.55, height * aspect));
+  // Compute outer spine arc length (cm) across the rounded back + French grooves
+  const halfT = thicknessCm / 2;
+  let arcCm = 0;
+  let prevX = -halfT;
+  let prevZ = 0;
+  for (let i = 1; i <= SPINE_NS; i++) {
+    const theta = -Math.PI / 2 + (i / SPINE_NS) * Math.PI;
+    const x = Math.sin(theta) * halfT;
+    const z = Math.cos(theta) * roundCm;
+    arcCm += Math.hypot(x - prevX, z - prevZ);
+    prevX = x;
+    prevZ = z;
+  }
 
-  return { thickness, height, depth };
+  const thickness = clamp(thicknessCm * CM_TO_WORLD, 0.044, 0.172);
+  const height = clamp(heightCm * CM_TO_WORLD, 0.56, 0.76);
+  const depth = clamp(widthCm * CM_TO_WORLD, 0.39, 0.55);
+
+  return {
+    thickness,
+    height,
+    depth,
+    thicknessCm,
+    heightCm,
+    widthCm,
+    roundCm,
+    arcCm: Math.max(thicknessCm, arcCm),
+  };
 }
 
 /**
- * Realistic 3D hardcover book with front & back boards, curved spine,
- * recessed cream page block, and smooth animated states (idle / hover / selected).
+ * Enhances a MeshStandardMaterial carrying a Sparrr `stamped()` RGBA DataTexture:
+ * - Gold/copper foil (`map.a > 0` + warm gold hue) becomes metallic (`metalness ~0.82`, `roughness 0.24`)
+ * - Blind-pressed & pigmented ink impressions flatten grain (`roughness 0.55`)
+ * - Unstamped cloth/leather keeps its full tactile roughness and bump.
+ */
+function applyStampedFoilShader(mat: THREE.MeshStandardMaterial): void {
+  mat.customProgramCacheKey = () => 'sparrr-stamped-foil-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <roughnessmap_fragment>',
+        /* glsl */ `
+        float sparrrStamp = diffuseColor.a;
+        float sparrrMetal = sparrrStamp
+          * smoothstep(0.18, 0.32, diffuseColor.r)
+          * step(diffuseColor.g * 1.2, diffuseColor.r)
+          * step(diffuseColor.b * 1.5, diffuseColor.g);
+        diffuseColor.a = 1.0;
+        #include <roughnessmap_fragment>
+        roughnessFactor = mix(mix(roughnessFactor, 0.55, sparrrStamp), 0.24, sparrrMetal);
+        `,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        /* glsl */ `
+        #include <metalnessmap_fragment>
+        metalnessFactor = max(metalnessFactor, sparrrMetal * 0.82);
+        `,
+      );
+  };
+}
+
+/**
+ * Builds a rounded hardcover spine mesh with French grooves along the board joints,
+ * rolled head & tail caps, arc-length UVs (zero lettering stretch), and vertex-color
+ * ambient occlusion in the French grooves (matching reference `spineOcclusion`).
+ */
+function createRoundedSpineGeometry(
+  thickness: number,
+  height: number,
+  archDepth: number,
+  thicknessCm: number,
+  arcCm: number,
+): THREE.BufferGeometry {
+  const halfT = thickness / 2;
+  const capRadius = Math.min(0.0045, thickness * 0.08);
+  const yBot = capRadius;
+  const yTop = height - capRadius;
+
+  // Profile rows from tail cap -> bottom -> top -> head cap
+  const rows: Array<{ y: number; zOff: number; v: number; capOcc: number }> = [
+    { y: 0, zOff: -capRadius * 0.85, v: 0.0, capOcc: 0.1 },
+    { y: yBot * 0.5, zOff: -capRadius * 0.22, v: 0.015, capOcc: 0.03 },
+    { y: yBot, zOff: 0, v: 0.03, capOcc: 0 },
+    { y: yTop, zOff: 0, v: 0.97, capOcc: 0 },
+    { y: height - capRadius * 0.5, zOff: -capRadius * 0.22, v: 0.985, capOcc: 0.03 },
+    { y: height, zOff: -capRadius * 0.85, v: 1.0, capOcc: 0.1 },
+  ];
+
+  // Cross-section points from -halfT (left) to +halfT (right)
+  const xs: number[] = [];
+  const zs: number[] = [];
+  const arcDist: number[] = [0];
+  for (let i = 0; i <= SPINE_NS; i++) {
+    const theta = -Math.PI / 2 + (i / SPINE_NS) * Math.PI;
+    const x = Math.sin(theta) * halfT;
+    const z = Math.cos(theta) * archDepth;
+    xs.push(x);
+    zs.push(z);
+    if (i > 0) {
+      arcDist.push(arcDist[i - 1] + Math.hypot(x - xs[i - 1], z - zs[i - 1]));
+    }
+  }
+  const totalArc = arcDist[SPINE_NS] || 1;
+  const worldPerCm = thickness / Math.max(thicknessCm, 0.5);
+
+  // Apply subtle French groove dip near both board joints (reference book3d.js)
+  const grooveOcc: number[] = [];
+  for (let i = 0; i <= SPINE_NS; i++) {
+    const u = arcDist[i] / totalArc;
+    const sCm = u * arcCm;
+    const sEndCm = Math.min(sCm, arcCm - sCm);
+    const dipCm = grooveDipCm(sEndCm);
+    const dipWorld = dipCm * worldPerCm * 0.55;
+    // Dip inward along the spine normal (mostly -Z near center, slightly inward in X near joints)
+    const theta = -Math.PI / 2 + (i / SPINE_NS) * Math.PI;
+    zs[i] -= Math.cos(theta) * dipWorld;
+    xs[i] -= Math.sin(theta) * dipWorld * 0.35;
+    const g = (sEndCm - GROOVE_AT_CM) / GROOVE_WIDTH_CM;
+    grooveOcc.push(0.11 * Math.exp(-g * g));
+  }
+
+  const cols = SPINE_NS + 1;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const colors: number[] = [];
+  const idx: number[] = [];
+
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    for (let i = 0; i <= SPINE_NS; i++) {
+      const u = arcDist[i] / totalArc;
+      pos.push(xs[i], row.y, zs[i] + row.zOff);
+      uv.push(u, row.v);
+      const keep = clamp(1 - grooveOcc[i] - row.capOcc, 0.72, 1);
+      colors.push(keep, keep, keep);
+    }
+  }
+
+  for (let r = 0; r < rows.length - 1; r++) {
+    for (let i = 0; i < SPINE_NS; i++) {
+      const a = r * cols + i;
+      const b = a + 1;
+      const c = (r + 1) * cols + i;
+      const d = c + 1;
+      idx.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Realistic 3D hardcover book with front & back boards, curved spine with French grooves,
+ * die-stamped foil/blind artwork, real cloth/leather grain, woven silk headbands,
+ * recessed page block with real edges texture, and smooth spring-damped states.
  */
 export class Book3D {
   readonly group: THREE.Group;
   readonly dimensions: BookDimensions;
+  readonly look: BookLook;
   book: BookLike;
 
   readonly restPosition = new THREE.Vector3();
@@ -78,6 +268,7 @@ export class Book3D {
   constructor(book: BookLike, shared: BookSharedResources) {
     this.book = book;
     this.dimensions = computeBookDimensions(book);
+    this.look = resolveBookLook(book);
     this.group = new THREE.Group();
     this.group.name = `book-${book.id}`;
 
@@ -93,50 +284,73 @@ export class Book3D {
   }
 
   private buildGeometry(shared: BookSharedResources): void {
-    const { thickness, height, depth } = this.dimensions;
-    const boardThick = Math.min(0.0085, thickness * 0.14);
+    const { thickness, height, depth, thicknessCm, heightCm, widthCm, roundCm, arcCm } = this.dimensions;
+    const boardThick = Math.min(0.0062, thickness * 0.13);
     const halfT = thickness / 2;
     const halfD = depth / 2;
-    const spineColor = resolveSpineColor(this.book);
 
-    const spineTex = createSpineTexture(this.book, this.dimensions);
-    const coverTex = createCoverTexture(this.book);
+    const kind = bindingKind(this.look);
+    const bindingSpec = BINDINGS[kind];
+    const bindingBumpMap = kind === 'leather' ? getLeatherBumpTexture() : shared.clothBumpMap;
+    const baseBumpScale = kind === 'leather' ? 0.0048 : 0.004;
+
+    const clothColor = new THREE.Color(this.look.cloth);
+    const spineTex = createSpineTexture(
+      this.book,
+      {
+        thickness,
+        height,
+        depth,
+        arcCm,
+        heightCm,
+        faceCm: thicknessCm,
+        widthCm,
+      },
+      this.look,
+    );
+    const coverTex = createCoverTexture(this.book, { widthCm, heightCm }, this.look);
     this.ownedTextures.push(spineTex, coverTex);
 
     const clothMat = new THREE.MeshStandardMaterial({
-      color: spineColor,
-      roughness: 0.78,
-      metalness: 0.04,
-      bumpMap: shared.clothBumpMap,
-      bumpScale: 0.0035,
+      color: clothColor,
+      roughness: bindingSpec.rough,
+      metalness: kind === 'leather' ? 0.06 : 0.03,
+      bumpMap: bindingBumpMap,
+      bumpScale: baseBumpScale,
     });
 
     const coverMat = new THREE.MeshStandardMaterial({
       map: coverTex,
-      roughness: 0.62,
-      metalness: 0.04,
-      bumpMap: shared.clothBumpMap,
-      bumpScale: 0.0022,
+      roughness: bindingSpec.rough,
+      metalness: kind === 'leather' ? 0.06 : 0.03,
+      bumpMap: bindingBumpMap,
+      bumpScale: baseBumpScale * 0.85,
     });
+    applyStampedFoilShader(coverMat);
 
     const spineMat = new THREE.MeshStandardMaterial({
       map: spineTex,
-      roughness: 0.68,
-      metalness: 0.06,
-      bumpMap: shared.clothBumpMap,
-      bumpScale: 0.0028,
+      roughness: bindingSpec.rough,
+      metalness: kind === 'leather' ? 0.06 : 0.03,
+      bumpMap: bindingBumpMap,
+      bumpScale: baseBumpScale * 0.9,
+      vertexColors: true,
     });
+    applyStampedFoilShader(spineMat);
 
     const pageEdgeMat = new THREE.MeshStandardMaterial({
       map: shared.pageEdgesMap,
-      color: '#f7f1e3',
-      roughness: 0.92,
+      color: '#f3ebda',
+      roughness: 0.9,
       metalness: 0.0,
     });
 
+    // Two-color woven silk headband (ivory + deepened binding cloth, matching reference book3d.js)
+    const deepCloth = clothColor.clone().multiplyScalar(0.22);
+    const headbandTex = bandPicture('#ebe3cd', '#' + deepCloth.getHexString());
     const headbandMat = new THREE.MeshStandardMaterial({
-      color: '#d4b886',
-      roughness: 0.85,
+      map: headbandTex,
+      roughness: 0.5,
       metalness: 0.05,
     });
 
@@ -164,51 +378,40 @@ export class Book3D {
     this.tagMesh(leftBoard);
     this.group.add(leftBoard);
 
-    // Curved / rounded spine wrapping smoothly across +Z
-    const spineRadius = halfT;
-    const spineGeo = new THREE.CylinderGeometry(
-      spineRadius,
-      spineRadius,
-      height,
-      16,
-      1,
-      false,
-      -Math.PI / 2,
-      Math.PI,
-    );
+    // Curved / rounded spine with French grooves & rolled caps wrapping smoothly across +Z
+    const archDepth = clamp(roundCm * CM_TO_WORLD * 1.15, 0.008, halfT * 0.55);
+    const spineGeo = createRoundedSpineGeometry(thickness, height, archDepth, thicknessCm, arcCm);
     this.geometries.push(spineGeo);
 
-    const spineMesh = new THREE.Mesh(spineGeo, [spineMat, clothMat, clothMat]);
-    // Gentle elliptical arch so the spine looks naturally rounded without bulging too far
-    const archDepthScale = Math.min(0.45, Math.max(0.24, 0.022 / Math.max(spineRadius, 0.02)));
-    spineMesh.scale.set(1, 1, archDepthScale);
-    spineMesh.position.set(0, height / 2, halfD - 0.001);
+    const spineMesh = new THREE.Mesh(spineGeo, spineMat);
+    spineMesh.position.set(0, 0, halfD - 0.001);
     this.tagMesh(spineMesh);
     this.group.add(spineMesh);
 
-    // Recessed cream page block inside the boards
+    // Recessed cream page block inside the boards (mapped with real edges.webp)
     const pageW = Math.max(0.012, thickness - boardThick * 2 - 0.002);
-    const pageH = height - 0.016;
-    const pageD = depth - 0.014;
+    const pageH = height - 0.018;
+    const pageD = depth - 0.016;
     const pageGeo = new THREE.BoxGeometry(pageW, pageH, pageD);
     this.geometries.push(pageGeo);
 
     const pageBlock = new THREE.Mesh(pageGeo, pageEdgeMat);
-    pageBlock.position.set(0, height / 2, -0.005);
+    pageBlock.position.set(0, height / 2, -0.006);
     this.tagMesh(pageBlock);
     this.group.add(pageBlock);
 
-    // Subtle woven headband strips at top & bottom of the spine
-    const bandGeo = new THREE.BoxGeometry(pageW * 0.96, 0.008, 0.014);
+    // Woven silk headbands tucked in the hollow at head & tail of the spine
+    const bandGeo = new THREE.CylinderGeometry(0.0042, 0.0042, pageW * 0.94, 10);
+    bandGeo.rotateZ(Math.PI / 2);
     this.geometries.push(bandGeo);
 
     const topBand = new THREE.Mesh(bandGeo, headbandMat);
-    topBand.position.set(0, height - 0.011, halfD - 0.009);
+    topBand.position.set(0, height - 0.011, halfD - 0.008);
     this.tagMesh(topBand);
     this.group.add(topBand);
 
     const bottomBand = new THREE.Mesh(bandGeo, headbandMat);
-    bottomBand.position.set(0, 0.011, halfD - 0.009);
+    bottomBand.position.set(0, 0.011, halfD - 0.008);
     this.tagMesh(bottomBand);
     this.group.add(bottomBand);
   }

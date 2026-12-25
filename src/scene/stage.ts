@@ -174,8 +174,9 @@ export class Stage {
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.0;
 
     this.scene = new THREE.Scene();
 
@@ -193,6 +194,7 @@ export class Stage {
 
     this.shelf = new Shelf3D();
     this.scene.add(this.shelf.group);
+    this.setWallPreset('plaster', true);
 
     this.loupe = new ReadingLoupe();
 
@@ -277,6 +279,7 @@ export class Stage {
     if (immediate && this.wallMat) {
       this.wallMat.color.copy(this.targetWallColor);
     }
+    this.shelf?.setDarkTheme(preset.theme === 'dark');
     this.lighting.setWallBg(preset.bg, immediate);
   }
 
@@ -1069,15 +1072,17 @@ export class Stage {
 
   private setupRoom(): void {
     this.plasterTextures = createPlasterTextures();
+    this.plasterTextures.map.repeat.set(3, 2.4);
+    this.plasterTextures.bumpMap.repeat.set(3, 2.4);
     this.wallMat = new THREE.MeshStandardMaterial({
       map: this.plasterTextures.map,
       bumpMap: this.plasterTextures.bumpMap,
-      bumpScale: 0.004,
-      color: '#efeae0',
-      roughness: 0.95,
+      bumpScale: 0.0055,
+      color: WALL_PRESETS.plaster.wallTint,
+      roughness: 0.96,
       metalness: 0.0,
     });
-    this.wallGeo = new THREE.PlaneGeometry(18, 14);
+    this.wallGeo = new THREE.PlaneGeometry(24, 16);
     this.wallMesh = new THREE.Mesh(this.wallGeo, this.wallMat);
     this.wallMesh.position.set(0, 0, -0.65);
     this.wallMesh.receiveShadow = true;

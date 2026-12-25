@@ -11,17 +11,136 @@ import {
   type BookLike,
 } from './textures';
 
-const PLANK_WIDTH = 4.6;
-const PLANK_HEIGHT = 0.095;
-const PLANK_DEPTH = 0.72;
-const PLANK_Z = -0.28;
+const PLANK_WIDTH = 12.0;
+const PLANK_HEIGHT = 0.068;
+const GLASS_HEIGHT = 0.022;
+const PLANK_DEPTH = 0.76;
+const PLANK_Z = -0.27;
+const PLANK_Z0 = PLANK_Z - PLANK_DEPTH / 2; // -0.65: flush with the plaster wall
+const PLANK_Z1 = PLANK_Z + PLANK_DEPTH / 2; // +0.11: front edge
+const OAK_REPEAT_X = 1.72; // matches reference OAK_LONG/depth ratio (~2.25)
+const OAK_EDGE_V = 64 / 576; // share of public/assets/oak.webp showing the front edge
 const USABLE_WIDTH = 2.76;
 const TOP_ROW_Y = -0.18;
 const ROW_HEIGHT = 0.98;
 const MIN_SHELF_ROWS = 2;
 
 /**
- * Multi-row 3D wooden bookshelf managing oak planks, bookends,
+ * Builds an architectural shelf board cross-section along X (matching reference shelfdeco.js):
+ * flat top at y = 0, eased front upper & lower arrises, flat underside at y = -thickness.
+ * UVs map oak.webp top grain to v in [OAK_EDGE_V..1] and front edge grain to [0..OAK_EDGE_V].
+ */
+function buildBoardGeometry(
+  width: number,
+  thickness: number,
+  z0: number,
+  z1: number,
+  radius: number,
+): THREE.BufferGeometry {
+  const pts: Array<[number, number, number, number, number]> = [[z0, 0, 0, 1, 1]];
+  const arc = (cz: number, cy: number, from: number, v0: number, v1: number) => {
+    for (let i = 0; i <= 5; i++) {
+      const a = from + (i / 5) * (Math.PI / 2);
+      pts.push([
+        cz + radius * Math.sin(a),
+        cy + radius * Math.cos(a),
+        Math.sin(a),
+        Math.cos(a),
+        v0 + ((v1 - v0) * i) / 5,
+      ]);
+    }
+  };
+  const soft = (OAK_EDGE_V * radius) / Math.max(thickness, 1e-4);
+  arc(z1 - radius, -radius, 0, OAK_EDGE_V + soft * 0.3, OAK_EDGE_V - soft);
+  arc(z1 - radius, -thickness + radius, Math.PI / 2, soft, 0);
+  pts.push([z0, -thickness, 0, -1, 0.9]);
+
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+
+  pts.forEach(([z, y, nz, ny, v], i) => {
+    for (const x of [-width / 2, width / 2]) {
+      pos.push(x, y, z);
+      nor.push(0, ny, nz);
+      uv.push(x / OAK_REPEAT_X, v);
+    }
+    if (i > 0) {
+      idx.push(2 * i - 2, 2 * i, 2 * i - 1, 2 * i - 1, 2 * i, 2 * i + 1);
+    }
+  });
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  return geo;
+}
+
+/**
+ * Creates the green-edge glass lip gradient texture matching reference shelfdeco.js.
+ */
+function createGlassEdgeTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 4;
+  c.height = 32;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const grad = ctx.createLinearGradient(0, 0, 0, 32);
+  const stops: Array<[number, string]> = [
+    [0, '#f2fffa'],
+    [0.1, '#cfe9de'],
+    [0.2, '#6fa593'],
+    [0.5, '#4d8a76'],
+    [0.8, '#7db09f'],
+    [0.92, '#bfe0d3'],
+    [1, '#e9fbf4'],
+  ];
+  for (const [at, tone] of stops) {
+    grad.addColorStop(at, tone);
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 4, 32);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Creates a soft vertical ambient-occlusion shadow gradient cast by each plank onto the wall below.
+ */
+function createWallShadowTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 4;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const grad = ctx.createLinearGradient(0, 0, 0, 64);
+  grad.addColorStop(0.0, 'rgba(24, 18, 12, 0.26)');
+  grad.addColorStop(0.18, 'rgba(24, 18, 12, 0.14)');
+  grad.addColorStop(0.55, 'rgba(24, 18, 12, 0.04)');
+  grad.addColorStop(1.0, 'rgba(24, 18, 12, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 4, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+interface PlankRowObjects {
+  plank: THREE.Mesh;
+  glassLip: THREE.Mesh;
+  brackets: THREE.Mesh[];
+  wallShadow: THREE.Mesh;
+}
+
+/**
+ * Multi-row 3D wooden bookshelf managing oak/painted/glass planks, bookends,
  * left-to-right Book3D layout, raycasting, and smooth vertical scrolling.
  */
 export class Shelf3D {
@@ -32,21 +151,33 @@ export class Shelf3D {
   private readonly bookendsGroup: THREE.Group;
 
   private readonly oakTextures: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
+  private loadedOakTexture: THREE.Texture | null = null;
+  private readonly glassEdgeTexture: THREE.CanvasTexture | null;
+  private readonly wallShadowTexture: THREE.CanvasTexture | null;
+
   private readonly oakMaterial: THREE.MeshStandardMaterial;
   private readonly paintedMaterial: THREE.MeshStandardMaterial;
   private readonly glassMaterial: THREE.MeshStandardMaterial;
-  private readonly bracketMaterial: THREE.MeshStandardMaterial;
-  private readonly plankGeometry: THREE.BoxGeometry;
-  private readonly shadowStripGeometry: THREE.BoxGeometry;
+  private readonly glassLipMaterial: THREE.MeshStandardMaterial;
+  private readonly brassBracketMaterial: THREE.MeshStandardMaterial;
+  private readonly bookendMaterial: THREE.MeshStandardMaterial;
+  private readonly wallShadowMaterial: THREE.MeshBasicMaterial;
+
+  private readonly woodPlankGeometry: THREE.BufferGeometry;
+  private readonly glassPlankGeometry: THREE.BufferGeometry;
+  private readonly glassLipGeometry: THREE.PlaneGeometry;
+  private readonly glassBracketGeometry: THREE.BoxGeometry;
+  private readonly wallShadowGeometry: THREE.PlaneGeometry;
   private readonly bookendBaseGeo: THREE.BoxGeometry;
   private readonly bookendWallGeo: THREE.BoxGeometry;
   private readonly sharedBookResources: BookSharedResources;
 
   private readonly bookMap = new Map<string, Book3D>();
   private orderedBooks: Book3D[] = [];
-  private plankMeshes: THREE.Mesh[] = [];
-  private railMeshes: THREE.Mesh[] = [];
+  private plankRows: PlankRowObjects[] = [];
   private boardStyle: BoardStyleId = 'oak';
+  private darkTheme = false;
+  private disposed = false;
 
   private hoveredId: string | null = null;
   private selectedId: string | null = null;
@@ -66,41 +197,84 @@ export class Shelf3D {
     this.bookendsGroup = new THREE.Group();
     this.group.add(this.planksGroup, this.bookendsGroup, this.booksGroup);
 
+    // Procedural fallback oak texture immediately available (also safe in Vitest/jsdom)
     this.oakTextures = createOakTextures(101);
     this.oakMaterial = new THREE.MeshStandardMaterial({
       map: this.oakTextures.map,
       bumpMap: this.oakTextures.bumpMap,
-      bumpScale: 0.006,
-      roughness: 0.64,
-      metalness: 0.04,
+      bumpScale: 0.0022,
+      roughness: 0.46,
+      metalness: 0.03,
     });
+    this.loadOakWebpTexture();
 
     this.paintedMaterial = new THREE.MeshStandardMaterial({
-      color: '#dfd9cd',
+      color: '#dcd8cc',
       bumpMap: this.oakTextures.bumpMap,
-      bumpScale: 0.002,
-      roughness: 0.62,
+      bumpScale: 0.0012,
+      roughness: 0.52,
       metalness: 0.02,
     });
 
     this.glassMaterial = new THREE.MeshStandardMaterial({
-      color: '#d4ebe2',
-      roughness: 0.16,
-      metalness: 0.12,
+      color: '#d9ece4',
+      roughness: 0.18,
+      metalness: 0.08,
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.42,
+      depthWrite: false,
     });
 
-    this.bracketMaterial = new THREE.MeshStandardMaterial({
+    this.glassEdgeTexture = createGlassEdgeTexture();
+    this.glassLipMaterial = new THREE.MeshStandardMaterial({
+      map: this.glassEdgeTexture ?? undefined,
+      color: this.glassEdgeTexture ? '#ffffff' : '#6fa593',
+      roughness: 0.2,
+      metalness: 0.06,
+      transparent: true,
+      opacity: 0.94,
+    });
+
+    this.brassBracketMaterial = new THREE.MeshStandardMaterial({
+      color: '#c79a4e',
+      roughness: 0.3,
+      metalness: 0.85,
+    });
+
+    this.bookendMaterial = new THREE.MeshStandardMaterial({
       color: '#463b32',
-      roughness: 0.45,
-      metalness: 0.55,
+      roughness: 0.42,
+      metalness: 0.58,
     });
 
-    this.plankGeometry = new THREE.BoxGeometry(PLANK_WIDTH, PLANK_HEIGHT, PLANK_DEPTH);
-    this.shadowStripGeometry = new THREE.BoxGeometry(PLANK_WIDTH - 0.06, 0.018, 0.024);
-    this.bookendBaseGeo = new THREE.BoxGeometry(0.11, 0.008, 0.24);
-    this.bookendWallGeo = new THREE.BoxGeometry(0.01, 0.22, 0.24);
+    this.wallShadowTexture = createWallShadowTexture();
+    this.wallShadowMaterial = new THREE.MeshBasicMaterial({
+      map: this.wallShadowTexture ?? undefined,
+      color: '#000000',
+      transparent: true,
+      opacity: this.wallShadowTexture ? 1.0 : 0.0,
+      depthWrite: false,
+    });
+
+    this.woodPlankGeometry = buildBoardGeometry(
+      PLANK_WIDTH,
+      PLANK_HEIGHT,
+      PLANK_Z0,
+      PLANK_Z1,
+      0.0045,
+    );
+    this.glassPlankGeometry = buildBoardGeometry(
+      PLANK_WIDTH,
+      GLASS_HEIGHT,
+      PLANK_Z0,
+      PLANK_Z1,
+      0.0026,
+    );
+    this.glassLipGeometry = new THREE.PlaneGeometry(PLANK_WIDTH, GLASS_HEIGHT);
+    this.glassBracketGeometry = new THREE.BoxGeometry(0.024, 0.095, PLANK_DEPTH * 0.78);
+    this.wallShadowGeometry = new THREE.PlaneGeometry(PLANK_WIDTH, 0.19);
+    this.bookendBaseGeo = new THREE.BoxGeometry(0.105, 0.007, 0.22);
+    this.bookendWallGeo = new THREE.BoxGeometry(0.009, 0.21, 0.22);
 
     this.sharedBookResources = {
       clothBumpMap: createClothBumpTexture(),
@@ -108,6 +282,40 @@ export class Shelf3D {
     };
 
     this.ensurePlankRows(MIN_SHELF_ROWS);
+  }
+
+  /**
+   * Loads the reference quarter-sawn oak texture (/assets/oak.webp) via THREE.TextureLoader
+   * with graceful fallback to procedural oak textures in headless/jsdom test environments.
+   */
+  private loadOakWebpTexture(): void {
+    if (typeof window === 'undefined' || typeof Image === 'undefined') return;
+    try {
+      const loader = new THREE.TextureLoader();
+      loader.load(
+        '/assets/oak.webp',
+        (tex) => {
+          if (this.disposed) {
+            tex.dispose();
+            return;
+          }
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.anisotropy = 8;
+          tex.needsUpdate = true;
+          this.loadedOakTexture = tex;
+          this.oakMaterial.map = tex;
+          this.oakMaterial.needsUpdate = true;
+        },
+        undefined,
+        () => {
+          // Keep procedural oak fallback silently
+        },
+      );
+    } catch {
+      // Keep procedural oak fallback silently in jsdom/non-DOM environments
+    }
   }
 
   get selectedBook(): Book | null {
@@ -129,6 +337,19 @@ export class Shelf3D {
   }
 
   /**
+   * Adapts the painted plank tone (light plaster vs dark room wall) matching reference shelfdeco.js.
+   */
+  setDarkTheme(dark: boolean): void {
+    this.darkTheme = Boolean(dark);
+    this.paintedMaterial.color.set(this.darkTheme ? '#26241f' : '#dcd8cc');
+    this.wallShadowMaterial.opacity = this.wallShadowTexture
+      ? this.darkTheme
+        ? 0.55
+        : 1.0
+      : 0.0;
+  }
+
+  /**
    * Switches the shelf plank material and visibility ('oak' | 'painted' | 'glass' | 'none').
    */
   setBoardStyle(style: BoardStyleId): void {
@@ -141,12 +362,11 @@ export class Shelf3D {
   }
 
   private applyBoardStyleToPlanks(): void {
-    if (this.boardStyle === 'none') {
-      this.planksGroup.visible = false;
-      return;
-    }
+    const isNone = this.boardStyle === 'none';
+    this.planksGroup.visible = !isNone;
+    this.bookendsGroup.visible = !isNone;
+    if (isNone) return;
 
-    this.planksGroup.visible = true;
     const isGlass = this.boardStyle === 'glass';
     const mat =
       this.boardStyle === 'oak'
@@ -155,29 +375,32 @@ export class Shelf3D {
           ? this.paintedMaterial
           : this.glassMaterial;
 
-    const scaleY = isGlass ? 0.42 : 1.0;
-    const effectiveHeight = PLANK_HEIGHT * scaleY;
+    this.bookendMaterial.color.set(isGlass ? '#c79a4e' : '#463b32');
+    this.bookendMaterial.metalness = isGlass ? 0.78 : 0.58;
+    this.bookendMaterial.roughness = isGlass ? 0.3 : 0.42;
 
-    this.bracketMaterial.color.set(isGlass ? '#c79a4e' : '#463b32');
-    this.bracketMaterial.metalness = isGlass ? 0.72 : 0.55;
-    this.bracketMaterial.roughness = isGlass ? 0.32 : 0.45;
-
-    for (let r = 0; r < this.plankMeshes.length; r++) {
+    for (let r = 0; r < this.plankRows.length; r++) {
       const rowTopY = TOP_ROW_Y - r * ROW_HEIGHT;
-      const plank = this.plankMeshes[r];
-      plank.material = mat;
-      plank.scale.set(1, scaleY, 1);
-      plank.position.set(0, rowTopY - effectiveHeight / 2, PLANK_Z);
-      plank.castShadow = !isGlass;
+      const rowObj = this.plankRows[r];
+      const { plank, glassLip, brackets, wallShadow } = rowObj;
 
-      const rail = this.railMeshes[r];
-      if (rail) {
-        rail.position.set(
-          0,
-          rowTopY - effectiveHeight - 0.009,
-          PLANK_Z - PLANK_DEPTH / 2 + 0.02,
-        );
+      plank.geometry = isGlass ? this.glassPlankGeometry : this.woodPlankGeometry;
+      plank.material = mat;
+      plank.position.set(0, rowTopY, 0);
+      plank.castShadow = !isGlass;
+      plank.receiveShadow = !isGlass;
+      plank.renderOrder = isGlass ? 2 : 0;
+
+      glassLip.visible = isGlass;
+      glassLip.position.set(0, rowTopY - GLASS_HEIGHT / 2, PLANK_Z1 + 0.0012);
+
+      for (const b of brackets) {
+        b.visible = isGlass;
+        b.position.y = rowTopY - GLASS_HEIGHT - 0.0475;
       }
+
+      wallShadow.visible = !isGlass && Boolean(this.wallShadowTexture);
+      wallShadow.position.set(0, rowTopY - PLANK_HEIGHT - 0.095, PLANK_Z0 + 0.003);
     }
   }
 
@@ -258,7 +481,7 @@ export class Shelf3D {
       const rowTopY = TOP_ROW_Y - row * ROW_HEIGHT;
       // Align spines near the front third of the oak plank with slight natural variation
       const zJitter = (rand() - 0.5) * 0.024;
-      const centerZ = PLANK_Z + PLANK_DEPTH / 2 - 0.075 - depth / 2 + zJitter;
+      const centerZ = PLANK_Z1 - 0.095 - depth / 2 + zJitter;
       const leanZ = (rand() - 0.5) * 0.014;
       const yawY = (rand() - 0.5) * 0.022;
 
@@ -276,7 +499,7 @@ export class Shelf3D {
     // Place subtle matte-bronze bookends at the right end of partially filled rows
     for (const { row: r, x } of rowEndPositions) {
       if (x + 0.12 <= endX + 0.14) {
-        this.addBookend(x + 0.012, TOP_ROW_Y - r * ROW_HEIGHT);
+        this.addBookend(x + 0.014, TOP_ROW_Y - r * ROW_HEIGHT);
       }
     }
 
@@ -294,29 +517,40 @@ export class Shelf3D {
     while (this.planksGroup.children.length > 0) {
       this.planksGroup.remove(this.planksGroup.children[0]);
     }
-    this.plankMeshes = [];
-    this.railMeshes = [];
+    this.plankRows = [];
 
     for (let r = 0; r < count; r++) {
       const rowTopY = TOP_ROW_Y - r * ROW_HEIGHT;
-      const plank = new THREE.Mesh(this.plankGeometry, this.oakMaterial);
-      plank.position.set(0, rowTopY - PLANK_HEIGHT / 2, PLANK_Z);
+
+      const plank = new THREE.Mesh(this.woodPlankGeometry, this.oakMaterial);
+      plank.position.set(0, rowTopY, 0);
       plank.castShadow = true;
       plank.receiveShadow = true;
       this.planksGroup.add(plank);
-      this.plankMeshes.push(plank);
 
-      // Subtle architectural wall-mount rail beneath each plank
-      const rail = new THREE.Mesh(this.shadowStripGeometry, this.bracketMaterial);
-      rail.position.set(
-        0,
-        rowTopY - PLANK_HEIGHT - 0.009,
-        PLANK_Z - PLANK_DEPTH / 2 + 0.02,
-      );
-      rail.castShadow = true;
-      rail.receiveShadow = true;
-      this.planksGroup.add(rail);
-      this.railMeshes.push(rail);
+      const glassLip = new THREE.Mesh(this.glassLipGeometry, this.glassLipMaterial);
+      glassLip.position.set(0, rowTopY - GLASS_HEIGHT / 2, PLANK_Z1 + 0.0012);
+      glassLip.renderOrder = 3;
+      glassLip.visible = false;
+      this.planksGroup.add(glassLip);
+
+      const brackets: THREE.Mesh[] = [];
+      for (const bx of [-1.18, 1.18]) {
+        const bracket = new THREE.Mesh(this.glassBracketGeometry, this.brassBracketMaterial);
+        bracket.position.set(bx, rowTopY - GLASS_HEIGHT - 0.0475, PLANK_Z0 + PLANK_DEPTH * 0.44);
+        bracket.castShadow = true;
+        bracket.receiveShadow = true;
+        bracket.visible = false;
+        this.planksGroup.add(bracket);
+        brackets.push(bracket);
+      }
+
+      const wallShadow = new THREE.Mesh(this.wallShadowGeometry, this.wallShadowMaterial);
+      wallShadow.position.set(0, rowTopY - PLANK_HEIGHT - 0.095, PLANK_Z0 + 0.003);
+      wallShadow.renderOrder = -1;
+      this.planksGroup.add(wallShadow);
+
+      this.plankRows.push({ plank, glassLip, brackets, wallShadow });
     }
 
     this.plankRowCount = count;
@@ -331,13 +565,13 @@ export class Shelf3D {
 
   private addBookend(x: number, rowTopY: number): void {
     const holder = new THREE.Group();
-    const wall = new THREE.Mesh(this.bookendWallGeo, this.bracketMaterial);
-    wall.position.set(0, 0.11, -0.14);
+    const wall = new THREE.Mesh(this.bookendWallGeo, this.bookendMaterial);
+    wall.position.set(0, 0.105, -0.17);
     wall.castShadow = true;
     wall.receiveShadow = true;
 
-    const base = new THREE.Mesh(this.bookendBaseGeo, this.bracketMaterial);
-    base.position.set(0.055, 0.004, -0.14);
+    const base = new THREE.Mesh(this.bookendBaseGeo, this.bookendMaterial);
+    base.position.set(0.052, 0.0035, -0.17);
     base.castShadow = true;
     base.receiveShadow = true;
 
@@ -463,22 +697,34 @@ export class Shelf3D {
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const book3d of this.bookMap.values()) {
       book3d.dispose();
     }
     this.bookMap.clear();
     this.orderedBooks = [];
 
-    this.plankGeometry.dispose();
-    this.shadowStripGeometry.dispose();
+    this.woodPlankGeometry.dispose();
+    this.glassPlankGeometry.dispose();
+    this.glassLipGeometry.dispose();
+    this.glassBracketGeometry.dispose();
+    this.wallShadowGeometry.dispose();
     this.bookendBaseGeo.dispose();
     this.bookendWallGeo.dispose();
+
     this.oakMaterial.dispose();
     this.paintedMaterial.dispose();
     this.glassMaterial.dispose();
-    this.bracketMaterial.dispose();
+    this.glassLipMaterial.dispose();
+    this.brassBracketMaterial.dispose();
+    this.bookendMaterial.dispose();
+    this.wallShadowMaterial.dispose();
+
     this.oakTextures.map.dispose();
     this.oakTextures.bumpMap.dispose();
+    this.loadedOakTexture?.dispose();
+    this.glassEdgeTexture?.dispose();
+    this.wallShadowTexture?.dispose();
     this.sharedBookResources.clothBumpMap.dispose();
     this.sharedBookResources.pageEdgesMap.dispose();
   }
