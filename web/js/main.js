@@ -120,6 +120,7 @@ class App {
       document.fonts.load('400 40px "Sparrr Caps"'),
       document.fonts.load('400 40px "Sparrr Display"'),
       document.fonts.load('italic 400 40px "Sparrr Display"'),
+      document.fonts.load('400 40px "IBM Plex Sans Arabic"'),
     ]).catch(() => {});
     await retryFailedFonts();
 

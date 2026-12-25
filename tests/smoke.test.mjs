@@ -48,6 +48,7 @@ test('all critical web/ files, assets, fonts, and vendor bundles exist', () => {
     'fonts/sparrr-display.woff2',
     'fonts/sparrr-display-italic.woff2',
     'fonts/sparrr-caps.woff2',
+    'fonts/ibm-plex-sans-arabic.woff2',
     'icons/icon-180.png',
     'icons/icon-192.png',
     'icons/icon-512.png',
@@ -158,21 +159,39 @@ test('the 4 surgical Tauri v2 desktop hooks exist in web/js/main.js', () => {
   assert.match(mainJs, /'sparrr\.'/);
 });
 
-test('v0.2.5 contract: version sync, DESIGN.md, Arabic-keyboard shortcuts, RTL toggle, GPU args, smooth resize, and single-row Settings updater UI', () => {
+test('v0.2.6 contract: version sync, DESIGN.md, touchpad pinch, smart zoomed arrows, IBM Plex Sans Arabic, 3-zone tap + 1.2s guide, and Settings updater UI', () => {
   const designPath = path.join(rootDir, 'DESIGN.md');
   assert.equal(fs.existsSync(designPath), true, 'DESIGN.md must exist');
   assert.ok(fs.readFileSync(designPath, 'utf8').length > 1000, 'DESIGN.md must be populated');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.2.5', 'package.json version should be 0.2.5');
+  assert.equal(pkg.version, '0.2.6', 'package.json version should be 0.2.6');
 
   const tauriConf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri/tauri.conf.json'), 'utf8'));
-  assert.equal(tauriConf.version, '0.2.5', 'src-tauri/tauri.conf.json version should be 0.2.5');
+  assert.equal(tauriConf.version, '0.2.6', 'src-tauri/tauri.conf.json version should be 0.2.6');
   const win = tauriConf.app?.windows?.[0];
   assert.ok(win && typeof win.additionalBrowserArgs === 'string' && win.additionalBrowserArgs.length > 0, 'tauri.conf.json window must define additionalBrowserArgs');
+  assert.equal(win.zoomHotkeysEnabled, false, 'tauri.conf.json window must disable zoomHotkeysEnabled for touchpad pinch');
 
   const cargoToml = fs.readFileSync(path.join(rootDir, 'src-tauri/Cargo.toml'), 'utf8');
-  assert.match(cargoToml, /^version\s*=\s*"0\.2\.5"/m, 'src-tauri/Cargo.toml version should be 0.2.5');
+  assert.match(cargoToml, /^version\s*=\s*"0\.2\.6"/m, 'src-tauri/Cargo.toml version should be 0.2.6');
+
+  const fontBuf = fs.readFileSync(path.join(webDir, 'fonts/ibm-plex-sans-arabic.woff2'));
+  assert.equal(fontBuf.subarray(0, 4).toString('ascii'), 'wOF2', 'ibm-plex-sans-arabic.woff2 must be a valid wOF2 font');
+
+  const appCss = fs.readFileSync(path.join(webDir, 'css/app.css'), 'utf8');
+  assert.match(appCss, /font-family:\s*'IBM Plex Sans Arabic'/, 'web/css/app.css must declare @font-face for IBM Plex Sans Arabic');
+  assert.match(appCss, /#zone-hint/, 'web/css/app.css must style #zone-hint');
+
+  const indexHtml = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
+  assert.match(indexHtml, /id="zone-hint"/, 'web/index.html must include #zone-hint overlay');
+
+  const gesturesJs = fs.readFileSync(path.join(webDir, 'js/gestures.js'), 'utf8');
+  assert.match(gesturesJs, /zoomZone\(/, 'web/js/gestures.js must dispatch top/bottom third taps to zoomZone()');
+
+  const readerViewJs = fs.readFileSync(path.join(webDir, 'js/reader-view.js'), 'utf8');
+  assert.match(readerViewJs, /zoomArrow\(dir\)/, 'web/js/reader-view.js must implement zoomArrow(dir)');
+  assert.match(readerViewJs, /zoomZone\(side,\s*top\)/, 'web/js/reader-view.js must implement zoomZone(side, top)');
 
   const mainJs = fs.readFileSync(path.join(webDir, 'js/main.js'), 'utf8');
   assert.match(mainJs, /onResize\(\)\s*\{[\s\S]*?requestAnimationFrame/, 'web/js/main.js must coalesce resize events via onResize() + requestAnimationFrame');
@@ -197,7 +216,7 @@ test('v0.2.5 contract: version sync, DESIGN.md, Arabic-keyboard shortcuts, RTL t
   assert.doesNotMatch(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*&&\s*!reading/, 'web/js/ui-panel.js must not gate Read right to left on !reading');
 
   // Clean single-row Settings Updater UI inside Storage & Backup section, zero Sparrr Home Screen hint
-  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.2\.5'/, 'web/js/ui-panel.js APP_VERSION should be 0.2.5');
+  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.2\.6'/, 'web/js/ui-panel.js APP_VERSION should be 0.2.6');
   assert.match(uiPanelJs, /Storage[\s\S]*Backup[\s\S]*<div id="st-updates"/, 'web/js/ui-panel.js must place #st-updates inside the Storage & Backup section');
   assert.doesNotMatch(uiPanelJs, /<section id="st-updates">/, 'web/js/ui-panel.js must not render #st-updates as a separate orphaned section');
   assert.doesNotMatch(uiPanelJs, /Add Sparrr to the Home Screen/, 'web/js/ui-panel.js must not contain legacy Sparrr Home Screen hint');

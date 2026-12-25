@@ -388,6 +388,47 @@ export class View {
     this.panTarget.y = clamp(this.panTarget.y, lerp(from.y, -limY, k), lerp(from.y, limY, k));
   }
 
+  /** Zoomed in, ArrowLeft / ArrowRight pans to the top of the other page in the spread first, then turns the leaf. */
+  zoomArrow(dir) {
+    const targetSide = dir > 0 ? 1 : 0;
+    const spread = this.spreadPages();
+    const hasTarget = Boolean(targetSide ? spread.right : spread.left);
+    if (hasTarget) {
+      const prevX = this.panTarget.x;
+      const prevY = this.panTarget.y;
+      this.arrive(1, targetSide);
+      const nextX = this.panTarget.x;
+      if (dir > 0 ? nextX - prevX > 0.05 : prevX - nextX > 0.05) {
+        if (this.alone) {
+          this.side = targetSide;
+          this.setRest();
+          this.looked();
+        }
+        return;
+      }
+      this.panTarget.set(prevX, prevY);
+    }
+    const turned = dir > 0 ? this.next() : this.prev();
+    if (turned && this.zoomed) {
+      this.cameFrom = null;
+      this.arrive(1, dir > 0 ? 0 : 1, this.ahead);
+    }
+  }
+
+  /** Clean tap on top or bottom third of a page: zoom (~1.85x) to that half, or smoothly reset to home() if zoomed. */
+  zoomZone(side, top) {
+    this.dropPicked();
+    if (this.zoomed) return this.home();
+    this.zoomTarget = clamp(this.alone ? Math.max(this.alone * 1.35, 1.85) : 1.85, 1.4, 4);
+    if (this.alone) {
+      this.both = false;
+      this.side = this.sideOf(this.s, side);
+      this.setRest();
+      this.updateBar();
+    }
+    this.arrive(top ? 1 : -1, side, this.s);
+  }
+
   toggleZoomAt(x, y) {
     this.dropPicked();
     if (this.zoomed) return this.home();

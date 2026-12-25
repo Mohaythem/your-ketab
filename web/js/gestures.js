@@ -439,13 +439,22 @@ export class Gestures {
     }
     const n = this.flights.length;
     this.lastTap = { t: now, x, y, turned: null, bars: false };
+    const hit = this.hitPage(x, y);
+    if (hit && !this.tool && !(this.app.magnifier && this.app.magnifier.enabled)) {
+      if (hit.uvy > 2 / 3 || hit.uvy < 1 / 3) {
+        this.zoomZone(hit.front ? 1 : 0, hit.uvy > 2 / 3);
+        return;
+      }
+      if (hit.front) this.next();
+      else this.prev();
+      if (this.flights.length > n) this.lastTap.turned = this.flights[n];
+      return;
+    }
     let dir = 0;
     if (type === 'mouse' && !this.zoomed && !this.solo) {
-      // click a page, or beside the book: on the right → forward, on the left → back
-      const hit = this.hitPage(x, y);
+      // click beside the book: on the right → forward, on the left → back
       const bp = !hit && this.bookPoint(x, y);
-      if (hit) dir = hit.front ? 1 : -1;
-      else if (bp && Math.abs(bp.x) > this.d.Wp) dir = Math.sign(bp.x);
+      if (bp && Math.abs(bp.x) > this.d.Wp) dir = Math.sign(bp.x);
     } else {
       dir = this.turnAt(x, y);
       if (!dir && type !== 'mouse') {
@@ -544,7 +553,8 @@ export class Gestures {
   wheelZoom(e) {
     const d = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
     if (this.app.ctrlDown) return clamp(d * 0.001, -0.25, 0.25);
-    return NOTCH * Math.tanh((d * 0.01) / NOTCH);
+    const scale = e.ctrlKey && Math.abs(d) < 40 ? 0.012 : 0.01;
+    return NOTCH * Math.tanh((d * scale) / NOTCH);
   }
 
 

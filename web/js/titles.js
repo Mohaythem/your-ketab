@@ -7,7 +7,7 @@ import { clamp, lerp, smoothDamp, smoothstep } from './anim.js';
 import { SHELF_Z } from './shelf.js';
 import { roomLight } from './roomlight.js';
 
-const FACES = '"Sparrr Display", "Sparrr Serif", Georgia, serif';
+const FACES = '"Sparrr Display", "IBM Plex Sans Arabic", "Sparrr Serif", Georgia, serif';
 const STYLES = ['normal', 'italic'];
 const [PAD, UP, DOWN] = [0.16, 1.08, 0.36]; // round the letters in their picture, over and under the line (ems)
 const LOOK = {

@@ -13,7 +13,7 @@ import { Numbers, fold } from './text.js';
 import { $, choose, esc, field, fill, slider, typing } from './ui-common.js';
 import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 
-const APP_VERSION = '0.2.5';
+const APP_VERSION = '0.2.6';
 const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
 const friendlyUpdateError = (err, fallback) => {
   const raw = (typeof err === 'string' ? err : err?.message || '').trim();
@@ -702,6 +702,21 @@ export class PanelUI {
 
   onOpened() {
     this.pokeChrome();
+    if (this._zoneHintShown) return;
+    this._zoneHintShown = true;
+    const el = document.getElementById('zone-hint');
+    if (!el) return;
+    clearTimeout(this._zhT1);
+    clearTimeout(this._zhT2);
+    el.hidden = false;
+    el.classList.remove('show');
+    requestAnimationFrame(() => el.classList.add('show'));
+    this._zhT1 = setTimeout(() => {
+      el.classList.remove('show');
+      this._zhT2 = setTimeout(() => {
+        el.hidden = true;
+      }, 380);
+    }, 1200);
   }
 }
 
@@ -710,6 +725,7 @@ const draw = (d) => `<svg viewBox="0 0 74 52" fill="none" stroke="currentColor" 
 const tip = (x, y) => `<circle cx="${x}" cy="${y}" r="5" fill="currentColor" stroke="none"/>`;
 const HOW = `<section><div class="how">
   ${draw(`${tip(61, 29)}<path d="M53 29H33M38 24l-5 5 5 5"/>`)}<span>Swipe, tap a side, or take the page by a corner</span>
+  ${draw('<path opacity=".45" stroke-dasharray="2.5 2.5" d="M40 21h24M40 34h24"/><circle cx="52" cy="16" r="2.6" fill="currentColor" stroke="none"/><circle cx="52" cy="39" r="2.6" fill="currentColor" stroke="none"/><path d="M56 27.5H45M49 24l-4 3.5 4 3.5"/>')}<span>Tap top or bottom to zoom; middle to turn</span>
   ${draw(`${tip(37, 27)}<circle cx="37" cy="27" r="9.5"/>`)}<span>Tap the middle to show or hide the buttons</span>
   ${draw(`${tip(28, 34)}${tip(46, 20)}<path d="M23 38l-5 4M51 16l5-4"/>`)}<span>Pinch, or tap the text twice</span>
   ${draw(`<path d="M16 24h12M54 24h12"/><path d="M30 16h22v16H30z" fill="currentColor" fill-opacity=".3" stroke="none"/><path d="M34 24h14"/>${tip(43, 31)}`)}<span>Hold a word to copy, mark or look it up; draw on for more</span>

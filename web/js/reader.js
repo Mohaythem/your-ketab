@@ -1118,10 +1118,12 @@ export class Reader {
     }
     switch (k) {
       case 'ArrowRight':
-        this.next();
+        if (this.zoomed) this.zoomArrow(1);
+        else this.next();
         return true;
       case 'ArrowLeft':
-        this.prev();
+        if (this.zoomed) this.zoomArrow(-1);
+        else this.prev();
         return true;
       // (reading on: to the left in a book that is read from right to left)
       case 'PageDown':
