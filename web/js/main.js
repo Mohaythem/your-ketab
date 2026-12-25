@@ -1361,6 +1361,16 @@ class App {
     window.addEventListener('pointerup', (e) => this.onPointerUp(e));
     window.addEventListener('pointercancel', (e) => this.onPointerUp(e));
     c.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          if (e.target !== c) this.onWheel(e);
+        }
+      },
+      { passive: false },
+    );
     window.addEventListener('keydown', (e) => this.onKey(e));
     // is Ctrl (⌘) really held? a pinch on a touchpad only says so (see wheelZoom)
     for (const type of ['keydown', 'keyup']) window.addEventListener(type, (e) => (this.ctrlDown = e.ctrlKey || e.metaKey), true);

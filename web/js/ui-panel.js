@@ -13,7 +13,7 @@ import { Numbers, fold } from './text.js';
 import { $, choose, esc, field, fill, slider, typing } from './ui-common.js';
 import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 
-const APP_VERSION = '0.2.6';
+const APP_VERSION = '0.2.7';
 const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
 const friendlyUpdateError = (err, fallback) => {
   const raw = (typeof err === 'string' ? err : err?.message || '').trim();
@@ -703,9 +703,21 @@ export class PanelUI {
   onOpened() {
     this.pokeChrome();
     if (this._zoneHintShown) return;
-    this._zoneHintShown = true;
     const el = document.getElementById('zone-hint');
     if (!el) return;
+    const box = this.app.reader.openBookScreenBounds && this.app.reader.openBookScreenBounds();
+    if (!box || box.width < 40 || box.height < 40) return;
+    this._zoneHintShown = true;
+    el.style.left = `${Math.round(box.left)}px`;
+    el.style.top = `${Math.round(box.top)}px`;
+    el.style.width = `${Math.round(box.width)}px`;
+    el.style.height = `${Math.round(box.height)}px`;
+    el.dataset.single = box.single ? 'true' : 'false';
+    const pages = el.querySelectorAll('.zh-page');
+    if (pages.length === 2) {
+      pages[0].hidden = box.single && box.side === 'right';
+      pages[1].hidden = box.single && box.side === 'left';
+    }
     clearTimeout(this._zhT1);
     clearTimeout(this._zhT2);
     el.hidden = false;

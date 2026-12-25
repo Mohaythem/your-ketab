@@ -131,6 +131,57 @@ export class ReaderFit {
   }
 
 
+  /** Project the actual 3D open book's visible page corners to screen CSS pixels { left, top, width, height, single, side }. */
+  openBookScreenBounds() {
+    if (!this.active || !this.model) return null;
+    const { app, d } = this;
+    const { left: pLeft, right: pRight } = this.spreadPages();
+    const hasLeft = pLeft != null;
+    const hasRight = pRight != null;
+    const single = !(hasLeft && hasRight);
+    const xMin = hasLeft ? -d.Wp : 0;
+    const xMax = hasRight ? d.Wp : 0;
+    if (xMax <= xMin) return null;
+    const yMin = -d.Hp / 2;
+    const yMax = d.Hp / 2;
+    const z = d.tp * 0.5;
+    const g = this.model.group;
+    g.updateWorldMatrix(true, false);
+    const cam = app.camera;
+    let left = Infinity;
+    let right = -Infinity;
+    let top = Infinity;
+    let bottom = -Infinity;
+    const corners = [
+      [xMin, yMin, z],
+      [xMax, yMin, z],
+      [xMin, yMax, z],
+      [xMax, yMax, z],
+    ];
+    for (const [cx, cy, cz] of corners) {
+      _T.set(cx, cy, cz).applyMatrix4(g.matrixWorld).project(cam);
+      const sx = ((_T.x + 1) / 2) * app.width;
+      const sy = ((1 - _T.y) / 2) * app.height;
+      if (sx < left) left = sx;
+      if (sx > right) right = sx;
+      if (sy < top) top = sy;
+      if (sy > bottom) bottom = sy;
+    }
+    left = Math.max(0, Math.min(app.width, left));
+    right = Math.max(0, Math.min(app.width, right));
+    top = Math.max(0, Math.min(app.height, top));
+    bottom = Math.max(0, Math.min(app.height, bottom));
+    return {
+      left,
+      top,
+      width: Math.max(0, right - left),
+      height: Math.max(0, bottom - top),
+      single,
+      side: hasRight ? 'right' : 'left',
+    };
+  }
+
+
   computeGapWidth() {
     const fit = this.readFit();
     const app = this.app;

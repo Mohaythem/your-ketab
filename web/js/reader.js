@@ -359,6 +359,8 @@ export class Reader {
     clearTimeout(this._years);
     clearTimeout(this._resizeT);
     this._resizeT = 0;
+    clearTimeout(this._zoomSharpenT);
+    this._zoomSharpenT = 0;
     renderQueue.lanes = 1;
     pagestore.trim();
     this.ink.dispose();
@@ -459,12 +461,14 @@ export class Reader {
     if (this.moveView(dt, smoothDamp)) {
       busy = true;
       if (this.picked) this.app.ui.placePicked();
-      this.zoomSettleAt = time + 0.3;
+      clearTimeout(this._zoomSharpenT);
+      this._zoomSharpenT = 0;
+      this.zoomSettleAt = time + 0.05;
     }
     if (this.zoomSettleAt && time > this.zoomSettleAt) {
       this.zoomSettleAt = 0;
-      if (this.refit && !this.zoomed) this.resize();
-      this.onZoomSettled();
+      if (this.refit && !this.zoomed) this.resize(true);
+      this.scheduleZoomSharpen(220);
       if ((this.zoomed || this.meta.near) && this.phase === 'reading') {
         clearTimeout(this._saveT); // (where you are on the page belongs to your place)
         this._saveT = setTimeout(() => this.saveSpread(), 600);
@@ -1100,6 +1104,16 @@ export class Reader {
     this._resizeT = 0;
     this.computeTexHeight();
     if (this.phase === 'reading') this.prefetchSpread(this.s, 1); // (a larger window wants finer pages)
+  }
+
+  /** Defer sharper PDF page re-render until after zoom glides to a stop (~220ms debounce). */
+  scheduleZoomSharpen(ms = 220) {
+    clearTimeout(this._zoomSharpenT);
+    this._zoomSharpenT = setTimeout(() => {
+      this._zoomSharpenT = 0;
+      if (!this.active || this.phase !== 'reading' || this.nearing) return;
+      this.onZoomSettled();
+    }, ms);
   }
 
 

@@ -159,22 +159,22 @@ test('the 4 surgical Tauri v2 desktop hooks exist in web/js/main.js', () => {
   assert.match(mainJs, /'sparrr\.'/);
 });
 
-test('v0.2.6 contract: version sync, DESIGN.md, touchpad pinch, smart zoomed arrows, IBM Plex Sans Arabic, 3-zone tap + 1.2s guide, and Settings updater UI', () => {
+test('v0.2.7 contract: version sync, DESIGN.md, touchpad pinch, smart zoomed arrows, IBM Plex Sans Arabic, bounded 3-zone tap guide, deferred zoom sharpen, and Settings updater UI', () => {
   const designPath = path.join(rootDir, 'DESIGN.md');
   assert.equal(fs.existsSync(designPath), true, 'DESIGN.md must exist');
   assert.ok(fs.readFileSync(designPath, 'utf8').length > 1000, 'DESIGN.md must be populated');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.2.6', 'package.json version should be 0.2.6');
+  assert.equal(pkg.version, '0.2.7', 'package.json version should be 0.2.7');
 
   const tauriConf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri/tauri.conf.json'), 'utf8'));
-  assert.equal(tauriConf.version, '0.2.6', 'src-tauri/tauri.conf.json version should be 0.2.6');
+  assert.equal(tauriConf.version, '0.2.7', 'src-tauri/tauri.conf.json version should be 0.2.7');
   const win = tauriConf.app?.windows?.[0];
   assert.ok(win && typeof win.additionalBrowserArgs === 'string' && win.additionalBrowserArgs.length > 0, 'tauri.conf.json window must define additionalBrowserArgs');
   assert.equal(win.zoomHotkeysEnabled, false, 'tauri.conf.json window must disable zoomHotkeysEnabled for touchpad pinch');
 
   const cargoToml = fs.readFileSync(path.join(rootDir, 'src-tauri/Cargo.toml'), 'utf8');
-  assert.match(cargoToml, /^version\s*=\s*"0\.2\.6"/m, 'src-tauri/Cargo.toml version should be 0.2.6');
+  assert.match(cargoToml, /^version\s*=\s*"0\.2\.7"/m, 'src-tauri/Cargo.toml version should be 0.2.7');
 
   const fontBuf = fs.readFileSync(path.join(webDir, 'fonts/ibm-plex-sans-arabic.woff2'));
   assert.equal(fontBuf.subarray(0, 4).toString('ascii'), 'wOF2', 'ibm-plex-sans-arabic.woff2 must be a valid wOF2 font');
@@ -182,12 +182,18 @@ test('v0.2.6 contract: version sync, DESIGN.md, touchpad pinch, smart zoomed arr
   const appCss = fs.readFileSync(path.join(webDir, 'css/app.css'), 'utf8');
   assert.match(appCss, /font-family:\s*'IBM Plex Sans Arabic'/, 'web/css/app.css must declare @font-face for IBM Plex Sans Arabic');
   assert.match(appCss, /#zone-hint/, 'web/css/app.css must style #zone-hint');
+  assert.doesNotMatch(appCss, /#zone-hint[\s\S]*?backdrop-filter/, 'web/css/app.css must not use backdrop-filter on #zone-hint');
+  assert.doesNotMatch(appCss, /#zone-hint\s*\{[^}]*inset:\s*0/, 'web/css/app.css must not span #zone-hint full-screen with inset: 0');
+
+  const readerFitJs = fs.readFileSync(path.join(webDir, 'js/reader-fit.js'), 'utf8');
+  assert.match(readerFitJs, /openBookScreenBounds\(\)/, 'web/js/reader-fit.js must project 3D open book page bounds');
 
   const indexHtml = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
   assert.match(indexHtml, /id="zone-hint"/, 'web/index.html must include #zone-hint overlay');
 
   const gesturesJs = fs.readFileSync(path.join(webDir, 'js/gestures.js'), 'utf8');
   assert.match(gesturesJs, /zoomZone\(/, 'web/js/gestures.js must dispatch top/bottom third taps to zoomZone()');
+  assert.match(gesturesJs, /e\.ctrlKey\s*&&\s*!this\.app\.ctrlDown\)\s*return\s+clamp\(d\s*\*\s*0\.012,\s*-0\.3,\s*0\.3\)/, 'web/js/gestures.js must give Windows Precision Touchpad pinch a responsive zoom step');
 
   const readerViewJs = fs.readFileSync(path.join(webDir, 'js/reader-view.js'), 'utf8');
   assert.match(readerViewJs, /zoomArrow\(dir\)/, 'web/js/reader-view.js must implement zoomArrow(dir)');
@@ -206,6 +212,7 @@ test('v0.2.6 contract: version sync, DESIGN.md, touchpad pinch, smart zoomed arr
   assert.match(readerJs, /e\.code === 'KeyC'/, 'web/js/reader.js must check e.code === \'KeyC\' for Arabic-keyboard Ctrl+C');
   assert.match(readerJs, /resize\(interactive\s*=\s*false\)/, 'web/js/reader.js resize() must support interactive debounced mode');
   assert.match(readerJs, /settleResize\(\)/, 'web/js/reader.js must expose settleResize() for debounced PDF texture re-rasterization');
+  assert.match(readerJs, /scheduleZoomSharpen\(/, 'web/js/reader.js must defer post-zoom PDF sharpen via scheduleZoomSharpen()');
 
   const uiJs = fs.readFileSync(path.join(webDir, 'js/ui.js'), 'utf8');
   assert.match(uiJs, /sliderToPage/, 'web/js/ui.js must map #goto-range slider values to logical RTL pages');
@@ -216,7 +223,7 @@ test('v0.2.6 contract: version sync, DESIGN.md, touchpad pinch, smart zoomed arr
   assert.doesNotMatch(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*&&\s*!reading/, 'web/js/ui-panel.js must not gate Read right to left on !reading');
 
   // Clean single-row Settings Updater UI inside Storage & Backup section, zero Sparrr Home Screen hint
-  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.2\.6'/, 'web/js/ui-panel.js APP_VERSION should be 0.2.6');
+  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.2\.7'/, 'web/js/ui-panel.js APP_VERSION should be 0.2.7');
   assert.match(uiPanelJs, /Storage[\s\S]*Backup[\s\S]*<div id="st-updates"/, 'web/js/ui-panel.js must place #st-updates inside the Storage & Backup section');
   assert.doesNotMatch(uiPanelJs, /<section id="st-updates">/, 'web/js/ui-panel.js must not render #st-updates as a separate orphaned section');
   assert.doesNotMatch(uiPanelJs, /Add Sparrr to the Home Screen/, 'web/js/ui-panel.js must not contain legacy Sparrr Home Screen hint');

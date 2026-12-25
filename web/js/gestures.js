@@ -513,6 +513,9 @@ export class Gestures {
   wheel(e) {
     if (!this.active || this.phase !== 'reading') return;
     if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      clearTimeout(this._zoomSharpenT);
+      this._zoomSharpenT = 0;
       const z0 = this.zoomTarget;
       this.zoomAround(e.clientX, e.clientY, z0, this.zoomStep(Math.exp(-this.wheelZoom(e))), this.panTarget.clone());
       this.app.invalidate();
@@ -552,9 +555,9 @@ export class Gestures {
    */
   wheelZoom(e) {
     const d = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
+    if (e.ctrlKey && !this.app.ctrlDown) return clamp(d * 0.012, -0.3, 0.3);
     if (this.app.ctrlDown) return clamp(d * 0.001, -0.25, 0.25);
-    const scale = e.ctrlKey && Math.abs(d) < 40 ? 0.012 : 0.01;
-    return NOTCH * Math.tanh((d * scale) / NOTCH);
+    return NOTCH * Math.tanh((d * 0.01) / NOTCH);
   }
 
 

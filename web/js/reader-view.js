@@ -418,6 +418,8 @@ export class View {
   /** Clean tap on top or bottom third of a page: zoom (~1.85x) to that half, or smoothly reset to home() if zoomed. */
   zoomZone(side, top) {
     this.dropPicked();
+    clearTimeout(this._zoomSharpenT);
+    this._zoomSharpenT = 0;
     if (this.zoomed) return this.home();
     this.zoomTarget = clamp(this.alone ? Math.max(this.alone * 1.35, 1.85) : 1.85, 1.4, 4);
     if (this.alone) {
