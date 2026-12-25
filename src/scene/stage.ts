@@ -3,6 +3,7 @@ import type { Book, InkStroke, InkTool } from '../bridge';
 import {
   cloneStrokes,
   createInkStroke,
+  getToolConfig,
   hitTestStroke,
   InkHistory,
   renderStrokesToCanvas,
@@ -16,7 +17,14 @@ import {
 } from '../reader/pdf-engine';
 import { LightingManager, type CandleState } from './lighting';
 import { OpenBook3D } from './openbook';
-import { DEFAULT_ATMOSPHERE, type AtmosphereSettings } from './paper-presets';
+import {
+  DEFAULT_ATMOSPHERE,
+  WALL_PRESETS,
+  type AtmosphereSettings,
+  type BoardStyleId,
+  type LightTuning,
+  type WallPresetId,
+} from './paper-presets';
 import { Shelf3D } from './shelf';
 import { createPlasterTextures } from './textures';
 import { PageTurner, type TurnDirection } from './turning';
@@ -96,6 +104,8 @@ export class Stage {
   private wallGeo!: THREE.PlaneGeometry;
   private wallMat!: THREE.MeshStandardMaterial;
   private plasterTextures!: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
+  private wallPreset: WallPresetId = 'plaster';
+  private readonly targetWallColor = new THREE.Color(WALL_PRESETS.plaster.wallTint);
 
   // Mode, Atmosphere & Reader state
   private mode: StageMode = 'shelf';
@@ -238,9 +248,51 @@ export class Stage {
     if (this.disposed) return;
     this.atmosphere = { ...settings };
     this.lighting.setMode(settings.lightMode);
+    this.lighting.setTuning({
+      brightness: settings.brightness,
+      warmth: settings.warmth,
+      liveliness: settings.liveliness,
+      side: settings.side,
+    });
+    this.lighting.setDaylight(settings.daylight);
+    this.setWallPreset(settings.wallPreset);
+    this.shelf.setBoardStyle(settings.boardStyle);
     this.openBook3D?.applyAtmosphere(this.atmosphere);
     this.pageTurner?.applyAtmosphere(this.atmosphere);
     this.loupe.setDarkMode(Boolean(settings.darkPages));
+  }
+
+  getWallPreset(): WallPresetId {
+    return this.wallPreset;
+  }
+
+  /**
+   * Smoothly tints the plaster wall and scene background to the chosen wall preset.
+   */
+  setWallPreset(key: WallPresetId, immediate = false): void {
+    if (this.disposed) return;
+    const preset = WALL_PRESETS[key] ?? WALL_PRESETS.plaster;
+    this.wallPreset = preset.id;
+    this.targetWallColor.set(preset.wallTint);
+    if (immediate && this.wallMat) {
+      this.wallMat.color.copy(this.targetWallColor);
+    }
+    this.lighting.setWallBg(preset.bg, immediate);
+  }
+
+  setBoardStyle(style: BoardStyleId): void {
+    if (this.disposed) return;
+    this.shelf.setBoardStyle(style);
+  }
+
+  setLightTuning(patch: Partial<LightTuning>): void {
+    if (this.disposed) return;
+    this.lighting.setTuning(patch);
+  }
+
+  setDaylight(level: number): void {
+    if (this.disposed) return;
+    this.lighting.setDaylight(level);
   }
 
   startCandleTimer(minutes: number): void {
@@ -627,7 +679,8 @@ export class Stage {
     const existing = this.marksByPage.get(pageNum);
     if (!existing || existing.length === 0) return;
 
-    const hitId = hitTestStroke(existing, u, v, 0.024);
+    const eraseRadius = getToolConfig('eraser').width;
+    const hitId = hitTestStroke(existing, u, v, eraseRadius);
     if (!hitId) return;
 
     this.inkHistory.push(pageNum, existing);
@@ -1383,6 +1436,8 @@ export class Stage {
     this.lastTime = now;
 
     this.lighting.update(dt, elapsed);
+    const wallAlpha = 1 - Math.exp(-5.0 * dt);
+    this.wallMat.color.lerp(this.targetWallColor, wallAlpha);
 
     if (this.mode === 'shelf') {
       const parallaxScale = this.shelf.selectedBook ? 0.45 : 1.0;

@@ -90,7 +90,19 @@ export const PAPER_PRESETS: Record<PaperPresetId, PaperPreset> = {
   },
 };
 
-export type LightModeId = 'daylight' | 'desk' | 'candle' | 'oil' | 'sun' | 'rain';
+export type LightModeId = 'candle' | 'oil' | 'desk' | 'fire' | 'sun' | 'rain';
+export type LightSide = -1 | 1;
+
+export interface LightTuning {
+  /** Relative source brightness multiplier (0.4..1.5, default 1.0). */
+  brightness: number;
+  /** Normalized warmth shift (0 = cooler, 0.5 = neutral preset, 1 = warmer). */
+  warmth: number;
+  /** Motion / flame / weather liveliness (0..1.5). */
+  liveliness: number;
+  /** Horizontal side of the book/shelf (-1 left, 1 right). */
+  side: LightSide;
+}
 
 export interface LightPreset {
   id: LightModeId;
@@ -104,45 +116,37 @@ export interface LightPreset {
   rimColor: string;
   rimIntensity: number;
   flicker: number;
+  isDaylight?: boolean;
   hasTimer?: boolean;
+  /** Default per-light tunable values. */
+  defaultTuning: LightTuning;
+  /** Whether liveliness slider applies to this source. */
+  supportsLiveliness: boolean;
 }
 
 export const LIGHT_MODE_ORDER: readonly LightModeId[] = [
-  'daylight',
-  'desk',
   'candle',
   'oil',
+  'desk',
+  'fire',
   'sun',
   'rain',
 ] as const;
 
+/**
+ * Maps legacy or alternate light mode IDs from saved settings to the 6 canonical modes.
+ */
+export const LIGHT_MODE_ALIASES: Readonly<Record<string, LightModeId>> = {
+  daylight: 'sun',
+  morning: 'sun',
+  afternoon: 'sun',
+  lamp: 'desk',
+  night: 'candle',
+  fireplace: 'fire',
+  fireside: 'fire',
+};
+
 export const LIGHT_PRESETS: Record<LightModeId, LightPreset> = {
-  daylight: {
-    id: 'daylight',
-    label: 'Daylight',
-    roomBg: '#e8e0d2',
-    ambientColor: '#f5efe4',
-    ambientIntensity: 0.92,
-    keyColor: '#fff9ef',
-    keyIntensity: 1.55,
-    keyPos: [2.2, 4.2, 3.6],
-    rimColor: '#dce6f2',
-    rimIntensity: 0.48,
-    flicker: 0.0,
-  },
-  desk: {
-    id: 'desk',
-    label: "Banker's Lamp",
-    roomBg: '#1c1b18',
-    ambientColor: '#3f493e',
-    ambientIntensity: 0.46,
-    keyColor: '#ffdfa8',
-    keyIntensity: 2.05,
-    keyPos: [-1.4, 3.2, 2.3],
-    rimColor: '#4f7a61',
-    rimIntensity: 0.52,
-    flicker: 0.0,
-  },
   candle: {
     id: 'candle',
     label: 'Candle',
@@ -156,6 +160,8 @@ export const LIGHT_PRESETS: Record<LightModeId, LightPreset> = {
     rimIntensity: 0.38,
     flicker: 0.28,
     hasTimer: true,
+    defaultTuning: { brightness: 1.0, warmth: 0.5, liveliness: 1.0, side: 1 },
+    supportsLiveliness: true,
   },
   oil: {
     id: 'oil',
@@ -165,10 +171,42 @@ export const LIGHT_PRESETS: Record<LightModeId, LightPreset> = {
     ambientIntensity: 0.42,
     keyColor: '#ffc26b',
     keyIntensity: 2.0,
-    keyPos: [-1.8, 2.3, 2.15],
+    keyPos: [1.8, 2.3, 2.15],
     rimColor: '#996432',
     rimIntensity: 0.44,
     flicker: 0.14,
+    defaultTuning: { brightness: 1.0, warmth: 0.5, liveliness: 0.6, side: 1 },
+    supportsLiveliness: true,
+  },
+  desk: {
+    id: 'desk',
+    label: "Banker's Lamp",
+    roomBg: '#1c1b18',
+    ambientColor: '#3f493e',
+    ambientIntensity: 0.46,
+    keyColor: '#ffdfa8',
+    keyIntensity: 2.05,
+    keyPos: [1.4, 3.2, 2.3],
+    rimColor: '#4f7a61',
+    rimIntensity: 0.52,
+    flicker: 0.0,
+    defaultTuning: { brightness: 1.0, warmth: 0.5, liveliness: 0.0, side: 1 },
+    supportsLiveliness: false,
+  },
+  fire: {
+    id: 'fire',
+    label: 'Fireside',
+    roomBg: '#160e0a',
+    ambientColor: '#3d2014',
+    ambientIntensity: 0.36,
+    keyColor: '#ff8a42',
+    keyIntensity: 2.2,
+    keyPos: [-2.4, 1.45, 2.1],
+    rimColor: '#8f3f1e',
+    rimIntensity: 0.46,
+    flicker: 0.34,
+    defaultTuning: { brightness: 1.0, warmth: 0.5, liveliness: 1.0, side: -1 },
+    supportsLiveliness: true,
   },
   sun: {
     id: 'sun',
@@ -176,12 +214,15 @@ export const LIGHT_PRESETS: Record<LightModeId, LightPreset> = {
     roomBg: '#efe5d1',
     ambientColor: '#fff4de',
     ambientIntensity: 0.96,
-    keyColor: '#ffe3a8',
-    keyIntensity: 2.1,
-    keyPos: [3.8, 3.6, 2.2],
+    keyColor: '#ffe9c2',
+    keyIntensity: 1.95,
+    keyPos: [-3.6, 3.8, 2.5],
     rimColor: '#c9dff5',
-    rimIntensity: 0.56,
+    rimIntensity: 0.54,
     flicker: 0.0,
+    isDaylight: true,
+    defaultTuning: { brightness: 1.0, warmth: 0.5, liveliness: 0.8, side: -1 },
+    supportsLiveliness: true,
   },
   rain: {
     id: 'rain',
@@ -194,7 +235,119 @@ export const LIGHT_PRESETS: Record<LightModeId, LightPreset> = {
     keyPos: [-3.1, 3.4, 2.8],
     rimColor: '#e6caa8',
     rimIntensity: 0.54,
-    flicker: 0.0,
+    flicker: 0.04,
+    isDaylight: true,
+    defaultTuning: { brightness: 1.0, warmth: 0.5, liveliness: 0.8, side: -1 },
+    supportsLiveliness: true,
+  },
+};
+
+export type WallPresetId = 'plaster' | 'linen' | 'sage' | 'slate' | 'espresso' | 'midnight';
+
+export interface WallPreset {
+  id: WallPresetId;
+  label: string;
+  bg: string;
+  fg: string;
+  wallTint: string;
+  theme: 'light' | 'dark';
+}
+
+export const WALL_PRESET_ORDER: readonly WallPresetId[] = [
+  'plaster',
+  'linen',
+  'sage',
+  'slate',
+  'espresso',
+  'midnight',
+] as const;
+
+export const WALL_PRESETS: Record<WallPresetId, WallPreset> = {
+  plaster: {
+    id: 'plaster',
+    label: 'Plaster',
+    bg: '#e6e3db',
+    fg: '#1a1917',
+    wallTint: '#efeae0',
+    theme: 'light',
+  },
+  linen: {
+    id: 'linen',
+    label: 'Warm Linen',
+    bg: '#efe7d6',
+    fg: '#241e18',
+    wallTint: '#f4ecdc',
+    theme: 'light',
+  },
+  sage: {
+    id: 'sage',
+    label: 'Sage',
+    bg: '#d4dcd2',
+    fg: '#1c241d',
+    wallTint: '#dde4db',
+    theme: 'light',
+  },
+  slate: {
+    id: 'slate',
+    label: 'Slate',
+    bg: '#2b323b',
+    fg: '#eef0f2',
+    wallTint: '#363f4a',
+    theme: 'dark',
+  },
+  espresso: {
+    id: 'espresso',
+    label: 'Espresso',
+    bg: '#221a15',
+    fg: '#f3eadc',
+    wallTint: '#2f241d',
+    theme: 'dark',
+  },
+  midnight: {
+    id: 'midnight',
+    label: 'Midnight',
+    bg: '#12151c',
+    fg: '#eceff4',
+    wallTint: '#1a1f29',
+    theme: 'dark',
+  },
+};
+
+export type BoardStyleId = 'oak' | 'painted' | 'glass' | 'none';
+
+export interface BoardStyle {
+  id: BoardStyleId;
+  label: string;
+  description: string;
+}
+
+export const BOARD_STYLE_ORDER: readonly BoardStyleId[] = [
+  'oak',
+  'painted',
+  'glass',
+  'none',
+] as const;
+
+export const BOARD_STYLES: Record<BoardStyleId, BoardStyle> = {
+  oak: {
+    id: 'oak',
+    label: 'Oak',
+    description: 'Warm natural quarter-sawn oak shelves',
+  },
+  painted: {
+    id: 'painted',
+    label: 'Painted',
+    description: 'Matte architectural painted timber planks',
+  },
+  glass: {
+    id: 'glass',
+    label: 'Glass',
+    description: 'Translucent green-edge glass shelves on brass brackets',
+  },
+  none: {
+    id: 'none',
+    label: 'None',
+    description: 'Clean floating books without visible planks',
   },
 };
 
@@ -204,6 +357,13 @@ export interface AtmosphereSettings {
   shineThrough: number;
   darkPages: boolean;
   lightMode: LightModeId;
+  brightness: number;
+  warmth: number;
+  liveliness: number;
+  side: LightSide;
+  daylight: number;
+  wallPreset: WallPresetId;
+  boardStyle: BoardStyleId;
 }
 
 export const DEFAULT_ATMOSPHERE: AtmosphereSettings = {
@@ -211,7 +371,14 @@ export const DEFAULT_ATMOSPHERE: AtmosphereSettings = {
   aging: 0.12,
   shineThrough: PAPER_PRESETS.wove.defaultShineThrough,
   darkPages: false,
-  lightMode: 'daylight',
+  lightMode: 'sun',
+  brightness: 1.0,
+  warmth: 0.5,
+  liveliness: 0.8,
+  side: -1,
+  daylight: 1.0,
+  wallPreset: 'plaster',
+  boardStyle: 'oak',
 };
 
 /**
@@ -227,11 +394,15 @@ export function seedFromBookId(bookId: string): number {
   return (hash >>> 0) / 0x100000000;
 }
 
-function clampUnit(value: unknown, fallback: number): number {
+function clampRange(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return fallback;
   }
-  return Math.max(0, Math.min(1, value));
+  return Math.max(min, Math.min(max, value));
+}
+
+function clampUnit(value: unknown, fallback: number): number {
+  return clampRange(value, 0, 1, fallback);
 }
 
 function isPaperPresetId(value: unknown): value is PaperPresetId {
@@ -242,9 +413,34 @@ function isLightModeId(value: unknown): value is LightModeId {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(LIGHT_PRESETS, value);
 }
 
+function isWallPresetId(value: unknown): value is WallPresetId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(WALL_PRESETS, value);
+}
+
+function isBoardStyleId(value: unknown): value is BoardStyleId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(BOARD_STYLES, value);
+}
+
+/**
+ * Resolves a canonical LightModeId or legacy alias (e.g. 'daylight' -> 'sun').
+ */
+export function resolveLightModeId(
+  value: unknown,
+  fallback: LightModeId = DEFAULT_ATMOSPHERE.lightMode,
+): LightModeId {
+  if (isLightModeId(value)) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const alias = LIGHT_MODE_ALIASES[value.toLowerCase()];
+    if (alias) return alias;
+  }
+  return fallback;
+}
+
 /**
  * Safely parses a JSON-encoded AtmosphereSettings string, falling back to
- * DEFAULT_ATMOSPHERE for missing/corrupt fields and clamping numeric values to 0..1.
+ * DEFAULT_ATMOSPHERE for missing/corrupt fields and clamping numeric values.
  */
 export function parseAtmosphereSettings(raw: string | null): AtmosphereSettings {
   if (!raw) {
@@ -266,9 +462,16 @@ export function parseAtmosphereSettings(raw: string | null): AtmosphereSettings 
   const paper: PaperPresetId = isPaperPresetId(obj.paper)
     ? obj.paper
     : DEFAULT_ATMOSPHERE.paper;
-  const lightMode: LightModeId = isLightModeId(obj.lightMode)
-    ? obj.lightMode
-    : DEFAULT_ATMOSPHERE.lightMode;
+  const lightMode: LightModeId = resolveLightModeId(obj.lightMode, DEFAULT_ATMOSPHERE.lightMode);
+  const presetDefaults = LIGHT_PRESETS[lightMode].defaultTuning;
+  const wallPreset: WallPresetId = isWallPresetId(obj.wallPreset)
+    ? obj.wallPreset
+    : DEFAULT_ATMOSPHERE.wallPreset;
+  const boardStyle: BoardStyleId = isBoardStyleId(obj.boardStyle)
+    ? obj.boardStyle
+    : DEFAULT_ATMOSPHERE.boardStyle;
+  const side: LightSide =
+    obj.side === 1 || obj.side === -1 ? obj.side : presetDefaults.side;
 
   return {
     paper,
@@ -277,5 +480,12 @@ export function parseAtmosphereSettings(raw: string | null): AtmosphereSettings 
     darkPages:
       typeof obj.darkPages === 'boolean' ? obj.darkPages : DEFAULT_ATMOSPHERE.darkPages,
     lightMode,
+    brightness: clampRange(obj.brightness, 0.4, 1.5, presetDefaults.brightness),
+    warmth: clampUnit(obj.warmth, presetDefaults.warmth),
+    liveliness: clampRange(obj.liveliness, 0, 1.5, presetDefaults.liveliness),
+    side,
+    daylight: clampRange(obj.daylight, 0.2, 1.0, DEFAULT_ATMOSPHERE.daylight),
+    wallPreset,
+    boardStyle,
   };
 }

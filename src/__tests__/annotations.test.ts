@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Book, InkStroke } from '../bridge/types';
 import { WebBridge } from '../bridge/web-adapter';
+import {
+  createInkStroke,
+  getToolConfig,
+  MARKER_COLORS,
+  PEN_COLORS,
+  PENCIL_COLORS,
+  resetToolConfig,
+  setToolConfig,
+} from '../reader/ink';
 import { SamplePageSource } from '../reader/sample-pages';
 
 function makeStroke(id: string, tool: InkStroke['tool'] = 'pen'): InkStroke {
@@ -154,5 +163,42 @@ describe('SamplePageSource.searchText', () => {
 
     source.dispose();
     expect(await source.searchText('daylight')).toEqual([]);
+  });
+});
+
+describe('Ink tool customization and color presets', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    resetToolConfig();
+  });
+
+  it('exposes PEN_COLORS, PENCIL_COLORS, and MARKER_COLORS with hex colors', () => {
+    expect(PEN_COLORS.length).toBeGreaterThanOrEqual(4);
+    expect(PENCIL_COLORS.length).toBeGreaterThanOrEqual(3);
+    expect(MARKER_COLORS.length).toBeGreaterThanOrEqual(5);
+
+    for (const preset of [...PEN_COLORS, ...PENCIL_COLORS, ...MARKER_COLORS]) {
+      expect(preset.color).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(preset.label.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('updates and clamps per-tool config and applies it to new strokes', () => {
+    const redPen = PEN_COLORS.find((c) => c.id === 'red')!;
+    const updated = setToolConfig('pen', { color: redPen.color, width: 0.008 });
+    expect(updated.color).toBe(redPen.color);
+    expect(updated.width).toBe(0.008);
+
+    const stroke = createInkStroke('pen', [0.2, 0.3]);
+    expect(stroke.color).toBe(redPen.color);
+    expect(stroke.width).toBe(0.008);
+
+    // Clamps out-of-range widths
+    const clampedEraser = setToolConfig('eraser', { width: 99 });
+    expect(clampedEraser.width).toBeLessThanOrEqual(0.08);
+    expect(getToolConfig('eraser').width).toBe(clampedEraser.width);
+
+    resetToolConfig('pen');
+    expect(getToolConfig('pen').color).toBe(PEN_COLORS[0].color);
   });
 });

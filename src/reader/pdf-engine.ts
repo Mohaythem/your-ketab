@@ -9,12 +9,20 @@ import { SamplePageSource } from './sample-pages';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
+export interface OutlineItem {
+  title: string;
+  page: number;
+  depth: number;
+}
+
 export interface PageSource {
   readonly pageCount: number;
   readonly aspect: number;
   renderPage(pageNum: number, scale?: number): Promise<HTMLCanvasElement>;
   prefetchAround(pageNum: number): void;
   searchText(query: string): Promise<SearchHit[]>;
+  getOutline?(): Promise<OutlineItem[]>;
+  renderThumbnail?(pageNum: number, maxWidth?: number): Promise<HTMLCanvasElement | null>;
   setStyle?(styleId: TypesetStyleId): void;
   dispose(): void;
 }
@@ -132,6 +140,70 @@ export class LruPageCache<T> {
 
 const BASE_PAGE_WIDTH = 900;
 const MAX_CANVAS_DIM = 2400;
+const DEFAULT_THUMB_WIDTH = 180;
+const MAX_THUMB_CACHE_ENTRIES = 24;
+
+interface PdfOutlineNodeLike {
+  title?: string;
+  dest?: string | unknown[] | null;
+  items?: PdfOutlineNodeLike[];
+}
+
+export interface PdfOutlineDocumentLike {
+  getOutline(): Promise<PdfOutlineNodeLike[] | null>;
+  getDestination(id: string): Promise<unknown[] | null>;
+  getPageIndex(ref: unknown): Promise<number>;
+}
+
+/**
+ * Extracts a flattened table of contents from a pdf.js document using
+ * getOutline / getDestination / getPageIndex.
+ */
+export async function extractPdfOutline(
+  pdf: PdfOutlineDocumentLike,
+  pageCount: number,
+): Promise<OutlineItem[]> {
+  const rawOutline = await pdf.getOutline();
+  if (!rawOutline || rawOutline.length === 0) return [];
+
+  const safeCount = Math.max(1, Math.floor(pageCount));
+  const result: OutlineItem[] = [];
+
+  const resolvePage = async (dest: string | unknown[] | null | undefined): Promise<number | null> => {
+    if (!dest) return null;
+    try {
+      const resolved = typeof dest === 'string' ? await pdf.getDestination(dest) : dest;
+      if (!Array.isArray(resolved) || resolved.length === 0) return null;
+      const ref = resolved[0];
+      let pageIndex: number | null = null;
+      if (typeof ref === 'number' && Number.isFinite(ref)) {
+        pageIndex = ref;
+      } else if (ref && typeof ref === 'object') {
+        pageIndex = await pdf.getPageIndex(ref);
+      }
+      if (pageIndex === null || !Number.isFinite(pageIndex)) return null;
+      return Math.max(1, Math.min(safeCount, Math.floor(pageIndex) + 1));
+    } catch {
+      return null;
+    }
+  };
+
+  const walk = async (nodes: PdfOutlineNodeLike[], depth: number): Promise<void> => {
+    for (const node of nodes) {
+      const page = await resolvePage(node.dest);
+      if (page !== null) {
+        const title = (node.title ?? '').replace(/\s+/g, ' ').trim() || 'Untitled';
+        result.push({ title, page, depth });
+      }
+      if (Array.isArray(node.items) && node.items.length > 0) {
+        await walk(node.items, depth + 1);
+      }
+    }
+  };
+
+  await walk(rawOutline, 0);
+  return result;
+}
 
 export class PdfPageSource implements PageSource {
   readonly pageCount: number;
@@ -140,8 +212,11 @@ export class PdfPageSource implements PageSource {
   private readonly loadingTask: pdfjsLib.PDFDocumentLoadingTask;
   private readonly pdf: pdfjsLib.PDFDocumentProxy;
   private readonly cache: LruPageCache<HTMLCanvasElement>;
+  private readonly thumbCache: LruPageCache<HTMLCanvasElement>;
   private readonly inFlight = new Map<string, Promise<HTMLCanvasElement>>();
+  private readonly thumbInFlight = new Map<string, Promise<HTMLCanvasElement | null>>();
   private readonly textCache = new Map<number, string>();
+  private outlineCache: OutlineItem[] | null = null;
   private disposed = false;
 
   private constructor(
@@ -155,6 +230,10 @@ export class PdfPageSource implements PageSource {
     this.pageCount = Math.max(1, pdf.numPages);
     this.aspect = aspect;
     this.cache = new LruPageCache<HTMLCanvasElement>(maxCacheEntries, (canvas) => {
+      canvas.width = 0;
+      canvas.height = 0;
+    });
+    this.thumbCache = new LruPageCache<HTMLCanvasElement>(MAX_THUMB_CACHE_ENTRIES, (canvas) => {
       canvas.width = 0;
       canvas.height = 0;
     });
@@ -319,12 +398,103 @@ export class PdfPageSource implements PageSource {
     return hits;
   }
 
+  async getOutline(): Promise<OutlineItem[]> {
+    if (this.disposed) return [];
+    if (this.outlineCache) {
+      return this.outlineCache.map((item) => ({ ...item }));
+    }
+    try {
+      const items = await extractPdfOutline(
+        this.pdf as unknown as PdfOutlineDocumentLike,
+        this.pageCount,
+      );
+      if (this.disposed) return [];
+      this.outlineCache = items;
+      return items.map((item) => ({ ...item }));
+    } catch {
+      return [];
+    }
+  }
+
+  async renderThumbnail(
+    pageNum: number,
+    maxWidth = DEFAULT_THUMB_WIDTH,
+  ): Promise<HTMLCanvasElement | null> {
+    if (this.disposed) return null;
+
+    const clampedPage = Math.max(1, Math.min(this.pageCount, Math.floor(pageNum)));
+    const safeWidth = Math.max(
+      48,
+      Math.min(480, Math.round(Number.isFinite(maxWidth) ? maxWidth : DEFAULT_THUMB_WIDTH)),
+    );
+    const cacheKey = `${clampedPage}@${safeWidth}`;
+
+    const cached = this.thumbCache.get(cacheKey);
+    if (cached) return cached;
+
+    const pending = this.thumbInFlight.get(cacheKey);
+    if (pending) return pending;
+
+    const job = this.renderThumbnailUncached(clampedPage, safeWidth, cacheKey).finally(() => {
+      this.thumbInFlight.delete(cacheKey);
+    });
+    this.thumbInFlight.set(cacheKey, job);
+    return job;
+  }
+
+  private async renderThumbnailUncached(
+    pageNum: number,
+    maxWidth: number,
+    cacheKey: string,
+  ): Promise<HTMLCanvasElement | null> {
+    try {
+      const page = await this.pdf.getPage(pageNum);
+      try {
+        const baseVp = page.getViewport({ scale: 1 });
+        const renderScale = baseVp.width > 0 ? maxWidth / baseVp.width : 0.25;
+        const viewport = page.getViewport({ scale: renderScale });
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(viewport.width));
+        canvas.height = Math.max(1, Math.round(viewport.height));
+
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#faf7f0';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          await page.render({
+            canvas,
+            canvasContext: ctx,
+            viewport,
+          }).promise;
+        }
+
+        if (this.disposed) {
+          canvas.width = 0;
+          canvas.height = 0;
+          return null;
+        }
+
+        this.thumbCache.set(cacheKey, canvas);
+        return canvas;
+      } finally {
+        page.cleanup();
+      }
+    } catch {
+      return null;
+    }
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.inFlight.clear();
+    this.thumbInFlight.clear();
     this.textCache.clear();
+    this.outlineCache = null;
     this.cache.clear();
+    this.thumbCache.clear();
     void this.pdf.cleanup().catch(() => {});
     void this.loadingTask.destroy().catch(() => {});
   }

@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Book, PlatformBridge } from '../bridge/types';
 import {
+  extractPdfOutline,
   LruPageCache,
   nextSpreadPage,
   normalizeSpread,
   openBookSource,
   prevSpreadPage,
+  type PdfOutlineDocumentLike,
 } from '../reader/pdf-engine';
 import { SamplePageSource } from '../reader/sample-pages';
 
@@ -120,5 +122,41 @@ describe('SamplePageSource & openBookSource', () => {
     // Dispose invalidates further renders
     source.dispose();
     await expect(source.renderPage(1)).rejects.toThrow(/disposed/i);
+  });
+});
+
+describe('extractPdfOutline', () => {
+  it('flattens nested PDF outline items and resolves named and explicit destinations', async () => {
+    const pageRefA = { num: 10, gen: 0 };
+    const pageRefB = { num: 20, gen: 0 };
+    const fakePdf: PdfOutlineDocumentLike = {
+      getOutline: async () => [
+        {
+          title: '  Part I: Foundations  ',
+          dest: 'ch1-named',
+          items: [
+            { title: '1.1 Light & Space', dest: [pageRefB, { name: 'XYZ' }] },
+            { title: '1.2 Direct Index', dest: [6] },
+          ],
+        },
+        {
+          title: 'Unresolvable Node',
+          dest: 'missing-dest',
+        },
+      ],
+      getDestination: async (id: string) => (id === 'ch1-named' ? [pageRefA] : null),
+      getPageIndex: async (ref: unknown) => {
+        if (ref === pageRefA) return 0;
+        if (ref === pageRefB) return 3;
+        throw new Error('Unknown ref');
+      },
+    };
+
+    const outline = await extractPdfOutline(fakePdf, 20);
+    expect(outline).toEqual([
+      { title: 'Part I: Foundations', page: 1, depth: 0 },
+      { title: '1.1 Light & Space', page: 4, depth: 1 },
+      { title: '1.2 Direct Index', page: 7, depth: 1 },
+    ]);
   });
 });

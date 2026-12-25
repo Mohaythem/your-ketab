@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Book } from '../bridge';
 import { Book3D, type BookSharedResources } from './book3d';
+import type { BoardStyleId } from './paper-presets';
 import {
   createClothBumpTexture,
   createOakTextures,
@@ -32,6 +33,8 @@ export class Shelf3D {
 
   private readonly oakTextures: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture };
   private readonly oakMaterial: THREE.MeshStandardMaterial;
+  private readonly paintedMaterial: THREE.MeshStandardMaterial;
+  private readonly glassMaterial: THREE.MeshStandardMaterial;
   private readonly bracketMaterial: THREE.MeshStandardMaterial;
   private readonly plankGeometry: THREE.BoxGeometry;
   private readonly shadowStripGeometry: THREE.BoxGeometry;
@@ -41,6 +44,9 @@ export class Shelf3D {
 
   private readonly bookMap = new Map<string, Book3D>();
   private orderedBooks: Book3D[] = [];
+  private plankMeshes: THREE.Mesh[] = [];
+  private railMeshes: THREE.Mesh[] = [];
+  private boardStyle: BoardStyleId = 'oak';
 
   private hoveredId: string | null = null;
   private selectedId: string | null = null;
@@ -67,6 +73,22 @@ export class Shelf3D {
       bumpScale: 0.006,
       roughness: 0.64,
       metalness: 0.04,
+    });
+
+    this.paintedMaterial = new THREE.MeshStandardMaterial({
+      color: '#dfd9cd',
+      bumpMap: this.oakTextures.bumpMap,
+      bumpScale: 0.002,
+      roughness: 0.62,
+      metalness: 0.02,
+    });
+
+    this.glassMaterial = new THREE.MeshStandardMaterial({
+      color: '#d4ebe2',
+      roughness: 0.16,
+      metalness: 0.12,
+      transparent: true,
+      opacity: 0.44,
     });
 
     this.bracketMaterial = new THREE.MeshStandardMaterial({
@@ -100,6 +122,63 @@ export class Shelf3D {
 
   get canScroll(): boolean {
     return this.maxScrollY > 0.001;
+  }
+
+  getBoardStyle(): BoardStyleId {
+    return this.boardStyle;
+  }
+
+  /**
+   * Switches the shelf plank material and visibility ('oak' | 'painted' | 'glass' | 'none').
+   */
+  setBoardStyle(style: BoardStyleId): void {
+    const valid: BoardStyleId =
+      style === 'oak' || style === 'painted' || style === 'glass' || style === 'none'
+        ? style
+        : 'oak';
+    this.boardStyle = valid;
+    this.applyBoardStyleToPlanks();
+  }
+
+  private applyBoardStyleToPlanks(): void {
+    if (this.boardStyle === 'none') {
+      this.planksGroup.visible = false;
+      return;
+    }
+
+    this.planksGroup.visible = true;
+    const isGlass = this.boardStyle === 'glass';
+    const mat =
+      this.boardStyle === 'oak'
+        ? this.oakMaterial
+        : this.boardStyle === 'painted'
+          ? this.paintedMaterial
+          : this.glassMaterial;
+
+    const scaleY = isGlass ? 0.42 : 1.0;
+    const effectiveHeight = PLANK_HEIGHT * scaleY;
+
+    this.bracketMaterial.color.set(isGlass ? '#c79a4e' : '#463b32');
+    this.bracketMaterial.metalness = isGlass ? 0.72 : 0.55;
+    this.bracketMaterial.roughness = isGlass ? 0.32 : 0.45;
+
+    for (let r = 0; r < this.plankMeshes.length; r++) {
+      const rowTopY = TOP_ROW_Y - r * ROW_HEIGHT;
+      const plank = this.plankMeshes[r];
+      plank.material = mat;
+      plank.scale.set(1, scaleY, 1);
+      plank.position.set(0, rowTopY - effectiveHeight / 2, PLANK_Z);
+      plank.castShadow = !isGlass;
+
+      const rail = this.railMeshes[r];
+      if (rail) {
+        rail.position.set(
+          0,
+          rowTopY - effectiveHeight - 0.009,
+          PLANK_Z - PLANK_DEPTH / 2 + 0.02,
+        );
+      }
+    }
   }
 
   /**
@@ -215,6 +294,8 @@ export class Shelf3D {
     while (this.planksGroup.children.length > 0) {
       this.planksGroup.remove(this.planksGroup.children[0]);
     }
+    this.plankMeshes = [];
+    this.railMeshes = [];
 
     for (let r = 0; r < count; r++) {
       const rowTopY = TOP_ROW_Y - r * ROW_HEIGHT;
@@ -223,8 +304,9 @@ export class Shelf3D {
       plank.castShadow = true;
       plank.receiveShadow = true;
       this.planksGroup.add(plank);
+      this.plankMeshes.push(plank);
 
-      // Subtle architectural wall-mount rail beneath each oak plank
+      // Subtle architectural wall-mount rail beneath each plank
       const rail = new THREE.Mesh(this.shadowStripGeometry, this.bracketMaterial);
       rail.position.set(
         0,
@@ -234,9 +316,11 @@ export class Shelf3D {
       rail.castShadow = true;
       rail.receiveShadow = true;
       this.planksGroup.add(rail);
+      this.railMeshes.push(rail);
     }
 
     this.plankRowCount = count;
+    this.applyBoardStyleToPlanks();
   }
 
   private clearBookends(): void {
@@ -390,6 +474,8 @@ export class Shelf3D {
     this.bookendBaseGeo.dispose();
     this.bookendWallGeo.dispose();
     this.oakMaterial.dispose();
+    this.paintedMaterial.dispose();
+    this.glassMaterial.dispose();
     this.bracketMaterial.dispose();
     this.oakTextures.map.dispose();
     this.oakTextures.bumpMap.dispose();
