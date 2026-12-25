@@ -5,6 +5,7 @@ import {
   normalizeSpread,
   type PageSource,
 } from './pdf-engine';
+import type { WordBox } from './text-select';
 import { ARABIC_FONT_STACK, detectRtl } from '../typeset/styles';
 
 const CHAPTER_THEMES: Record<
@@ -315,6 +316,124 @@ function wrapLines(
 
 const PAGES_PER_CHAPTER = 16;
 
+function parseFontSizePx(font: string): number {
+  const m = /(\d+(?:\.\d+)?)px/.exec(font);
+  return m ? Number.parseFloat(m[1]) : 22;
+}
+
+function recordDrawnTextWords(
+  collector: WordBox[],
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  maxWidth?: number,
+): void {
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return;
+
+  const fontSize = parseFontSizePx(ctx.font || '22px serif');
+  const rawTotalW = Math.max(1, ctx.measureText(trimmed).width);
+  const scaleX =
+    typeof maxWidth === 'number' && maxWidth > 0 && rawTotalW > maxWidth
+      ? maxWidth / rawTotalW
+      : 1;
+  const totalW = rawTotalW * scaleX;
+  const spaceW = Math.max(2, ctx.measureText(' ').width * scaleX);
+
+  const isRtl = ctx.direction === 'rtl';
+  const align = ctx.textAlign || (isRtl ? 'right' : 'left');
+
+  const y0 = Math.max(0, Math.min(1, (y - fontSize * 0.82) / h));
+  const y1 = Math.max(y0, Math.min(1, (y + fontSize * 0.22) / h));
+
+  if (isRtl) {
+    let cursor =
+      align === 'center'
+        ? x + totalW * 0.5
+        : align === 'left'
+          ? x + totalW
+          : x;
+
+    for (const word of words) {
+      const wordW = Math.max(4, ctx.measureText(word).width * scaleX);
+      const wx1 = cursor;
+      const wx0 = cursor - wordW;
+      collector.push({
+        text: word,
+        x0: Math.max(0, Math.min(1, wx0 / w)),
+        y0,
+        x1: Math.max(0, Math.min(1, wx1 / w)),
+        y1,
+      });
+      cursor -= wordW + spaceW;
+    }
+    return;
+  }
+
+  let cursor =
+    align === 'center'
+      ? x - totalW * 0.5
+      : align === 'right'
+        ? x - totalW
+        : x;
+
+  for (const word of words) {
+    const wordW = Math.max(4, ctx.measureText(word).width * scaleX);
+    const wx0 = cursor;
+    const wx1 = cursor + wordW;
+    collector.push({
+      text: word,
+      x0: Math.max(0, Math.min(1, wx0 / w)),
+      y0,
+      x1: Math.max(0, Math.min(1, wx1 / w)),
+      y1,
+    });
+    cursor += wordW + spaceW;
+  }
+}
+
+function createHeadlessMeasureContext(): CanvasRenderingContext2D {
+  let currentFont = '22px serif';
+  const noop = () => {};
+  const grad = { addColorStop: noop };
+  const ctx = {
+    get font() {
+      return currentFont;
+    },
+    set font(v: string) {
+      currentFont = v;
+    },
+    direction: 'ltr',
+    textAlign: 'left',
+    fillStyle: '#000',
+    strokeStyle: '#000',
+    lineWidth: 1,
+    createLinearGradient: () => grad,
+    fillRect: noop,
+    strokeRect: noop,
+    beginPath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    closePath: noop,
+    arc: noop,
+    fill: noop,
+    stroke: noop,
+    save: noop,
+    restore: noop,
+    scale: noop,
+    fillText: noop,
+    measureText: (str: string) => ({
+      width: str.length * parseFontSizePx(currentFont) * 0.52,
+    }),
+  };
+  return ctx as unknown as CanvasRenderingContext2D;
+}
+
 export class SamplePageSource implements PageSource {
   readonly pageCount: number;
   readonly aspect: number;
@@ -323,6 +442,7 @@ export class SamplePageSource implements PageSource {
   private readonly book: Book;
   private readonly theme: (typeof CHAPTER_THEMES)['default'];
   private readonly cache: LruPageCache<HTMLCanvasElement>;
+  private readonly wordsCache = new Map<number, WordBox[]>();
   private disposed = false;
 
   constructor(book: Book, maxCacheEntries = 12) {
@@ -366,14 +486,75 @@ export class SamplePageSource implements PageSource {
 
     const ctx = canvas.getContext('2d');
     if (ctx) {
+      const collector: WordBox[] | null = this.wordsCache.has(clampedPage) ? null : [];
       ctx.save();
       ctx.scale(width / baseWidth, height / baseHeight);
-      this.drawPage(ctx, clampedPage, baseWidth, baseHeight);
+      this.drawPageWithTracking(ctx, clampedPage, baseWidth, baseHeight, collector);
       ctx.restore();
+      if (collector) {
+        this.wordsCache.set(clampedPage, collector);
+      }
     }
 
     this.cache.set(cacheKey, canvas);
     return canvas;
+  }
+
+  private drawPageWithTracking(
+    ctx: CanvasRenderingContext2D,
+    pageNum: number,
+    w: number,
+    h: number,
+    collector: WordBox[] | null,
+  ): void {
+    if (!collector) {
+      this.drawPage(ctx, pageNum, w, h);
+      return;
+    }
+
+    const origFillText = ctx.fillText.bind(ctx);
+    ctx.fillText = (text: string, x: number, y: number, maxWidth?: number) => {
+      recordDrawnTextWords(collector, ctx, String(text), x, y, w, h, maxWidth);
+      if (typeof maxWidth === 'number') {
+        origFillText(text, x, y, maxWidth);
+      } else {
+        origFillText(text, x, y);
+      }
+    };
+    try {
+      this.drawPage(ctx, pageNum, w, h);
+    } finally {
+      ctx.fillText = origFillText;
+    }
+  }
+
+  getPageWordsSync(pageNum: number): WordBox[] {
+    if (this.disposed) return [];
+    const clampedPage = Math.max(1, Math.min(this.pageCount, Math.floor(pageNum)));
+    const cached = this.wordsCache.get(clampedPage);
+    if (cached) return cached;
+
+    const baseHeight = 1280;
+    const baseWidth = Math.round(baseHeight * this.aspect);
+    let ctx: CanvasRenderingContext2D | null = null;
+    if (typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas');
+      canvas.width = 4;
+      canvas.height = 4;
+      ctx = canvas.getContext('2d');
+    }
+    if (!ctx) {
+      ctx = createHeadlessMeasureContext();
+    }
+
+    const collector: WordBox[] = [];
+    this.drawPageWithTracking(ctx, clampedPage, baseWidth, baseHeight, collector);
+    this.wordsCache.set(clampedPage, collector);
+    return collector;
+  }
+
+  async getPageWords(pageNum: number): Promise<WordBox[]> {
+    return this.getPageWordsSync(pageNum);
   }
 
   prefetchAround(pageNum: number): void {
@@ -444,6 +625,7 @@ export class SamplePageSource implements PageSource {
   dispose(): void {
     this.disposed = true;
     this.cache.clear();
+    this.wordsCache.clear();
   }
 
   private drawPaperBackground(
@@ -1077,5 +1259,17 @@ export class SamplePageSource implements PageSource {
     ctx.textAlign = 'center';
     ctx.fillText(String(pageNum), (leftX + rightX) / 2, h - 68);
     ctx.textAlign = 'left';
+  }
+}
+
+/**
+ * Computes normalized [0..1] WordBox layout for a given sample book and 1-indexed page number.
+ */
+export function getSamplePageWords(book: Book, pageNum: number): WordBox[] {
+  const source = new SamplePageSource(book, 1);
+  try {
+    return source.getPageWordsSync(pageNum);
+  } finally {
+    source.dispose();
   }
 }

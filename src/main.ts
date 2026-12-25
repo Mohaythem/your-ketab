@@ -606,6 +606,48 @@ async function bootstrap(): Promise<void> {
       sourceWithStyle.setStyle(style);
       void stage.refreshSpread();
     },
+    onCopySelection: (text: string) => {
+      const copyFallback = (value: string): boolean => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = value;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          const ok = document.execCommand('copy');
+          ta.remove();
+          return ok;
+        } catch {
+          return false;
+        }
+      };
+
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        void navigator.clipboard
+          .writeText(text)
+          .then(() => {
+            ui.showToast('Copied');
+          })
+          .catch(() => {
+            if (copyFallback(text)) {
+              ui.showToast('Copied');
+            } else {
+              ui.showToast('Could not copy', 'error');
+            }
+          });
+      } else if (copyFallback(text)) {
+        ui.showToast('Copied');
+      } else {
+        ui.showToast('Could not copy', 'error');
+      }
+    },
+    onHighlightSelection: (tool: 'yellow' | 'pink') => {
+      stage.highlightTextSelection(tool);
+    },
+    onClearSelection: () => {
+      stage.clearTextSelection();
+    },
   });
 
   const atmosphereUI = new AtmosphereUI({
@@ -739,6 +781,10 @@ async function bootstrap(): Promise<void> {
 
   stage.onInkHistoryChange((state) => {
     readerUI.setInkHistory(state);
+  });
+
+  stage.onTextSelectionChange((selection) => {
+    readerUI.showPicked(selection);
   });
 
   stage.onCandleTick((state) => {

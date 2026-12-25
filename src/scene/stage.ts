@@ -15,6 +15,16 @@ import {
   prevSpreadPage,
   type PageSource,
 } from '../reader/pdf-engine';
+import {
+  findWordAt,
+  joinSelectedWords,
+  mergeLineRects,
+  rectsToHighlighterStrokes,
+  selectWordRange,
+  type SelectionRect,
+  type TextSelectionSnapshot,
+  type WordBox,
+} from '../reader/text-select';
 import { LightingManager, type CandleState } from './lighting';
 import { OpenBook3D } from './openbook';
 import {
@@ -44,6 +54,7 @@ type PageChangeCallback = (info: PageChangeInfo) => void;
 type ZoomChangeCallback = (zoom: number) => void;
 type MarksChangeCallback = (bookId: string, page: number, strokes: InkStroke[]) => void;
 type InkHistoryCallback = (state: InkHistoryState) => void;
+type TextSelectionCallback = (selection: TextSelectionSnapshot | null) => void;
 
 const MIN_ZOOM = 1.0;
 const MAX_ZOOM = 2.5;
@@ -74,6 +85,24 @@ interface ActiveInkDraw {
   stroke: InkStroke;
 }
 
+interface PendingTextSelect {
+  side: 'left' | 'right';
+  pageNum: number;
+  words: WordBox[];
+  startIdx: number;
+  endIdx: number;
+  startX: number;
+  startY: number;
+  dragged: boolean;
+}
+
+interface ActiveTextSelection {
+  side: 'left' | 'right';
+  pageNum: number;
+  text: string;
+  rects: SelectionRect[];
+}
+
 /**
  * Core 3D stage for Your Ketab.
  * Wave 1: Warm reading-room 3D bookshelf, soft shadows, raycasting.
@@ -99,6 +128,7 @@ export class Stage {
   private readonly zoomChangeListeners = new Set<ZoomChangeCallback>();
   private readonly marksChangeListeners = new Set<MarksChangeCallback>();
   private readonly inkHistoryListeners = new Set<InkHistoryCallback>();
+  private readonly textSelectionListeners = new Set<TextSelectionCallback>();
 
   private wallMesh!: THREE.Mesh;
   private wallGeo!: THREE.PlaneGeometry;
@@ -137,6 +167,11 @@ export class Stage {
   private lastEditedPage: number | null = null;
   private activeInkDraw: ActiveInkDraw | null = null;
   private isErasing = false;
+
+  // Text selection state
+  private readonly pageWordsCache = new Map<number, WordBox[]>();
+  private pendingTextSelect: PendingTextSelect | null = null;
+  private activeTextSelection: ActiveTextSelection | null = null;
 
   // Reader zoom & pan state (target + smoothly damped current values)
   private zoom = 1.0;
@@ -318,6 +353,9 @@ export class Stage {
 
   setInkTool(tool: InkTool): void {
     if (this.disposed) return;
+    if (tool !== 'none') {
+      this.clearTextSelection();
+    }
     this.inkTool = tool;
     this.activeInkDraw = null;
     this.isErasing = false;
@@ -388,6 +426,51 @@ export class Stage {
 
   onInkHistoryChange(cb: InkHistoryCallback): void {
     this.inkHistoryListeners.add(cb);
+  }
+
+  onTextSelectionChange(cb: TextSelectionCallback): void {
+    this.textSelectionListeners.add(cb);
+  }
+
+  clearTextSelection(): void {
+    this.pendingTextSelect = null;
+    if (!this.activeTextSelection) {
+      this.openBook3D?.setSelectionOverlay(null, []);
+      return;
+    }
+    this.activeTextSelection = null;
+    this.openBook3D?.setSelectionOverlay(null, []);
+    this.emitTextSelection(null);
+  }
+
+  highlightTextSelection(tool: 'yellow' | 'pink'): boolean {
+    if (this.disposed || this.mode !== 'reader' || !this.activeBookId || !this.activeTextSelection) {
+      return false;
+    }
+    const { side, pageNum, rects } = this.activeTextSelection;
+    if (rects.length === 0) {
+      this.clearTextSelection();
+      return false;
+    }
+
+    const aspect = this.activeSource?.aspect ?? 0.707;
+    const newStrokes = rectsToHighlighterStrokes(rects, tool, aspect);
+    if (newStrokes.length === 0) {
+      this.clearTextSelection();
+      return false;
+    }
+
+    const prevStrokes = cloneStrokes(this.marksByPage.get(pageNum) ?? []);
+    this.inkHistory.push(pageNum, prevStrokes);
+    const nextStrokes = [...prevStrokes, ...newStrokes];
+    this.marksByPage.set(pageNum, nextStrokes);
+    this.lastEditedPage = pageNum;
+
+    this.updateSideCanvasWithStrokes(side, pageNum, nextStrokes);
+    this.emitMarksChange(this.activeBookId, pageNum, cloneStrokes(nextStrokes));
+    this.emitInkHistoryChange();
+    this.clearTextSelection();
+    return true;
   }
 
   async getActivePageCanvases(): Promise<{
@@ -480,6 +563,7 @@ export class Stage {
 
   async goToPage(page: number): Promise<void> {
     if (this.disposed || this.mode !== 'reader' || !this.activeSource) return;
+    this.clearTextSelection();
     this.pageTurner?.cancel();
     this.pendingDrag = null;
     this.activeInkDraw = null;
@@ -529,6 +613,7 @@ export class Stage {
     const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(level) || 1.0));
     const rounded = Math.round(clamped * 100) / 100;
     if (Math.abs(rounded - this.zoom) < 0.001) return;
+    this.clearTextSelection();
     this.zoom = rounded;
     this.clampPan();
     this.emitZoomChange(this.zoom);
@@ -547,6 +632,8 @@ export class Stage {
   // ---------------------------------------------------------------------------
 
   private teardownReader(disposeSource: boolean): void {
+    this.clearTextSelection();
+    this.pageWordsCache.clear();
     this.pendingDrag = null;
     this.isPanning = false;
     this.turnInFlight = false;
@@ -832,6 +919,7 @@ export class Stage {
     this.openBook3D.setPageNumbers(physLeftPage ?? firstPage, physRightPage);
     this.openBook3D.setSpread(leftCanvas, rightCanvas, progress);
     this.loadShineThroughBacks(physLeftPage, physRightPage, firstPage, session);
+    this.prefetchSpreadWords(physLeftPage, physRightPage, session);
     source.prefetchAround(firstPage);
     this.lighting.recordPageTurn(firstPage);
 
@@ -850,6 +938,7 @@ export class Stage {
     if (!source || !openBook || !turner) return;
 
     const session = this.readerSessionId;
+    this.clearTextSelection();
     this.turnInFlight = true;
     this.loupe.hide();
 
@@ -902,6 +991,7 @@ export class Stage {
         this.openBook3D.setPageNumbers(physLeftPage ?? firstPage, physRightPage);
         this.openBook3D.setSpread(leftCanvas, rightCanvas, progress);
         this.loadShineThroughBacks(physLeftPage, physRightPage, firstPage, session);
+        this.prefetchSpreadWords(physLeftPage, physRightPage, session);
         source.prefetchAround(firstPage);
         this.lighting.recordPageTurn(firstPage);
 
@@ -1006,6 +1096,7 @@ export class Stage {
           drag.targetFirstPage,
           session,
         );
+        this.prefetchSpreadWords(drag.targetPhysLeftPage, drag.targetPhysRightPage, session);
         source.prefetchAround(drag.targetFirstPage);
         this.lighting.recordPageTurn(drag.targetFirstPage);
         this.emitInkHistoryChange();
@@ -1025,6 +1116,33 @@ export class Stage {
       if (session === this.readerSessionId) {
         this.turnInFlight = false;
       }
+    }
+  }
+
+  private prefetchSpreadWords(
+    physLeftPage: number | null,
+    physRightPage: number | null,
+    session: number,
+  ): void {
+    const source = this.activeSource;
+    if (!source?.getPageWords) return;
+    const pages = [physLeftPage, physRightPage].filter(
+      (p): p is number => typeof p === 'number' && p >= 1 && !this.pageWordsCache.has(p),
+    );
+    for (const p of pages) {
+      void source
+        .getPageWords(p)
+        .then((words) => {
+          if (this.disposed || session !== this.readerSessionId) return;
+          this.pageWordsCache.set(p, words);
+        })
+        .catch(() => {});
+    }
+  }
+
+  private emitTextSelection(selection: TextSelectionSnapshot | null): void {
+    for (const cb of this.textSelectionListeners) {
+      cb(selection);
     }
   }
 
@@ -1173,15 +1291,23 @@ export class Stage {
       }
     }
 
-    if (!this.isPanning && !this.pendingDrag && !this.activeInkDraw) {
+    if (!this.isPanning && !this.pendingDrag && !this.activeInkDraw && !this.pendingTextSelect) {
       if (this.inkTool !== 'none') {
         const overPage = this.getPageHitWithNumber(e.clientX, e.clientY) !== null;
         this.canvas.style.cursor = overPage ? 'crosshair' : 'default';
       } else if (this.zoom > PAN_ZOOM_THRESHOLD) {
         this.canvas.style.cursor = 'grab';
       } else {
-        const marginSide = this.hitTestReaderMargin(e.clientX, e.clientY);
-        this.canvas.style.cursor = marginSide ? 'pointer' : 'default';
+        const hit = this.getPageHitWithNumber(e.clientX, e.clientY);
+        const words = hit ? this.pageWordsCache.get(hit.pageNum) : undefined;
+        const overWord =
+          hit && words && words.length > 0 && findWordAt(words, hit.u, hit.v, 0.025) >= 0;
+        if (overWord) {
+          this.canvas.style.cursor = 'text';
+        } else {
+          const marginSide = this.hitTestReaderMargin(e.clientX, e.clientY);
+          this.canvas.style.cursor = marginSide ? 'pointer' : 'default';
+        }
       }
     }
   };
@@ -1230,6 +1356,7 @@ export class Stage {
     }
 
     if (this.zoom > PAN_ZOOM_THRESHOLD) {
+      this.clearTextSelection();
       this.isPanning = true;
       this.panLastX = e.clientX;
       this.panLastY = e.clientY;
@@ -1238,6 +1365,35 @@ export class Stage {
     }
 
     if (this.turnInFlight || !this.activeSource) return;
+
+    // Clear any existing selection when starting a new canvas interaction
+    if (this.activeTextSelection) {
+      this.clearTextSelection();
+    }
+
+    // Direct 3D page text selection (no ink tool active, not zoomed-panning)
+    const pageHit = this.getPageHitWithNumber(e.clientX, e.clientY);
+    if (pageHit) {
+      const words = this.pageWordsCache.get(pageHit.pageNum);
+      if (words && words.length > 0) {
+        const startIdx = findWordAt(words, pageHit.u, pageHit.v, 0.045);
+        const marginSide = this.hitTestReaderMargin(e.clientX, e.clientY);
+        if (startIdx >= 0 || !marginSide) {
+          this.pendingTextSelect = {
+            side: pageHit.side,
+            pageNum: pageHit.pageNum,
+            words,
+            startIdx,
+            endIdx: startIdx,
+            startX: e.clientX,
+            startY: e.clientY,
+            dragged: false,
+          };
+          return;
+        }
+      }
+    }
+
     const marginSide = this.hitTestReaderMargin(e.clientX, e.clientY);
     if (!marginSide) return;
 
@@ -1311,6 +1467,28 @@ export class Stage {
       return;
     }
 
+    // Active drag-to-select words on the 3D page
+    const sel = this.pendingTextSelect;
+    if (sel) {
+      const dist = Math.hypot(e.clientX - sel.startX, e.clientY - sel.startY);
+      if (!sel.dragged && dist < 5) return;
+
+      const hit = this.getPageHitWithNumber(e.clientX, e.clientY);
+      if (hit && hit.side === sel.side && hit.pageNum === sel.pageNum) {
+        const idx = findWordAt(sel.words, hit.u, hit.v, 0.25);
+        if (idx >= 0) {
+          if (sel.startIdx < 0) sel.startIdx = idx;
+          sel.endIdx = idx;
+          sel.dragged = true;
+          const selectedWords = selectWordRange(sel.words, sel.startIdx, sel.endIdx);
+          const rects = mergeLineRects(selectedWords);
+          this.openBook3D?.setSelectionOverlay(sel.side, rects);
+          this.canvas.style.cursor = 'text';
+        }
+      }
+      return;
+    }
+
     const drag = this.pendingDrag;
     if (!drag) return;
 
@@ -1366,6 +1544,67 @@ export class Stage {
     if (this.isPanning) {
       this.isPanning = false;
       this.canvas.style.cursor = this.zoom > PAN_ZOOM_THRESHOLD ? 'grab' : 'default';
+      return;
+    }
+
+    if (this.pendingTextSelect) {
+      const sel = this.pendingTextSelect;
+      this.pendingTextSelect = null;
+      this.canvas.style.cursor = 'default';
+
+      if (sel.dragged && sel.startIdx >= 0 && sel.endIdx >= 0 && this.openBook3D) {
+        const selectedWords = selectWordRange(sel.words, sel.startIdx, sel.endIdx);
+        const text = joinSelectedWords(selectedWords);
+        const rects = mergeLineRects(selectedWords);
+        if (text && rects.length > 0) {
+          const rect = this.canvas.getBoundingClientRect();
+          const box = this.openBook3D.projectSelectionBounds(
+            sel.side,
+            rects,
+            this.camera,
+            Math.max(rect.width, 1),
+            Math.max(rect.height, 1),
+          );
+          if (box) {
+            this.activeTextSelection = {
+              side: sel.side,
+              pageNum: sel.pageNum,
+              text,
+              rects,
+            };
+            this.openBook3D.setSelectionOverlay(sel.side, rects);
+            this.emitTextSelection({
+              side: sel.side,
+              pageNum: sel.pageNum,
+              text,
+              rects,
+              box: {
+                left: box.left + rect.left,
+                right: box.right + rect.left,
+                top: box.top + rect.top,
+                bottom: box.bottom + rect.top,
+              },
+            });
+            return;
+          }
+        }
+      }
+
+      // Click without dragging: clear overlay; if in outer margin, allow tap-to-turn
+      this.openBook3D?.setSelectionOverlay(null, []);
+      const dx = e.clientX - sel.startX;
+      const dy = e.clientY - sel.startY;
+      if (dx * dx + dy * dy <= 64) {
+        const marginSide = this.hitTestReaderMargin(e.clientX, e.clientY);
+        if (marginSide) {
+          const isAdvancing = this.isBookRtl ? marginSide === 'left' : marginSide === 'right';
+          if (isAdvancing) {
+            void this.nextSpread();
+          } else {
+            void this.prevSpread();
+          }
+        }
+      }
       return;
     }
 
@@ -1512,6 +1751,7 @@ export class Stage {
     this.zoomChangeListeners.clear();
     this.marksChangeListeners.clear();
     this.inkHistoryListeners.clear();
+    this.textSelectionListeners.clear();
 
     this.teardownReader(true);
     this.loupe.dispose();

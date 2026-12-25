@@ -5,6 +5,7 @@ import {
   normalizeSpread,
   type PageSource,
 } from '../reader/pdf-engine';
+import type { WordBox } from '../reader/text-select';
 import type { ParsedDocument } from './parsers';
 import {
   ARABIC_FONT_STACK,
@@ -89,6 +90,7 @@ export class TypesetPageSource implements PageSource {
   private readonly doc: ParsedDocument;
   private readonly spineColor: string;
   private readonly cache: LruPageCache<HTMLCanvasElement>;
+  private readonly wordsCache = new Map<string, WordBox[]>();
   private styleId: TypesetStyleId;
   private pages: VirtualPage[] = [];
   private disposed = false;
@@ -124,6 +126,7 @@ export class TypesetPageSource implements PageSource {
     if (!TYPESET_STYLES[styleId] || styleId === this.styleId) return;
     this.styleId = styleId;
     this.cache.clear();
+    this.wordsCache.clear();
     this.paginate();
   }
 
@@ -240,14 +243,116 @@ export class TypesetPageSource implements PageSource {
 
     const ctx = canvas.getContext('2d');
     if (ctx) {
+      const wordsKey = `${this.styleId}:${clampedPage}`;
+      const collector: WordBox[] | null = this.wordsCache.has(wordsKey) ? null : [];
       ctx.save();
       ctx.scale(width / baseWidth, height / baseHeight);
-      this.drawPage(ctx, clampedPage, baseWidth, baseHeight);
+      this.drawPageWithTracking(ctx, clampedPage, baseWidth, baseHeight, collector);
       ctx.restore();
+      if (collector) {
+        this.wordsCache.set(wordsKey, collector);
+      }
     }
 
     this.cache.set(cacheKey, canvas);
     return canvas;
+  }
+
+  private drawPageWithTracking(
+    ctx: CanvasRenderingContext2D,
+    pageNum: number,
+    w: number,
+    h: number,
+    collector: WordBox[] | null,
+  ): void {
+    if (!collector) {
+      this.drawPage(ctx, pageNum, w, h);
+      return;
+    }
+
+    const origFillText = ctx.fillText.bind(ctx);
+    ctx.fillText = (text: string, x: number, y: number, maxWidth?: number) => {
+      const trimmed = String(text).trim();
+      if (trimmed) {
+        const words = trimmed.split(/\s+/).filter(Boolean);
+        const m = /(\d+(?:\.\d+)?)px/.exec(ctx.font || '22px serif');
+        const fontSize = m ? Number.parseFloat(m[1]) : 22;
+        const rawTotalW = Math.max(1, ctx.measureText(trimmed).width);
+        const scaleX =
+          typeof maxWidth === 'number' && maxWidth > 0 && rawTotalW > maxWidth
+            ? maxWidth / rawTotalW
+            : 1;
+        const totalW = rawTotalW * scaleX;
+        const spaceW = Math.max(2, ctx.measureText(' ').width * scaleX);
+        const isRtl = ctx.direction === 'rtl';
+        const align = ctx.textAlign || (isRtl ? 'right' : 'left');
+        const y0 = Math.max(0, Math.min(1, (y - fontSize * 0.82) / h));
+        const y1 = Math.max(y0, Math.min(1, (y + fontSize * 0.22) / h));
+
+        if (isRtl) {
+          let cursor = align === 'center' ? x + totalW * 0.5 : align === 'left' ? x + totalW : x;
+          for (const word of words) {
+            const wordW = Math.max(4, ctx.measureText(word).width * scaleX);
+            collector.push({
+              text: word,
+              x0: Math.max(0, Math.min(1, (cursor - wordW) / w)),
+              y0,
+              x1: Math.max(0, Math.min(1, cursor / w)),
+              y1,
+            });
+            cursor -= wordW + spaceW;
+          }
+        } else {
+          let cursor = align === 'center' ? x - totalW * 0.5 : align === 'right' ? x - totalW : x;
+          for (const word of words) {
+            const wordW = Math.max(4, ctx.measureText(word).width * scaleX);
+            collector.push({
+              text: word,
+              x0: Math.max(0, Math.min(1, cursor / w)),
+              y0,
+              x1: Math.max(0, Math.min(1, (cursor + wordW) / w)),
+              y1,
+            });
+            cursor += wordW + spaceW;
+          }
+        }
+      }
+
+      if (typeof maxWidth === 'number') {
+        origFillText(text, x, y, maxWidth);
+      } else {
+        origFillText(text, x, y);
+      }
+    };
+    try {
+      this.drawPage(ctx, pageNum, w, h);
+    } finally {
+      ctx.fillText = origFillText;
+    }
+  }
+
+  async getPageWords(pageNum: number): Promise<WordBox[]> {
+    if (this.disposed) return [];
+    const clampedPage = Math.max(1, Math.min(this.pageCount, Math.floor(pageNum)));
+    const wordsKey = `${this.styleId}:${clampedPage}`;
+    const cached = this.wordsCache.get(wordsKey);
+    if (cached) return cached;
+
+    if (typeof document !== 'undefined') {
+      const baseHeight = 1280;
+      const baseWidth = Math.round(baseHeight * this.aspect);
+      const canvas = document.createElement('canvas');
+      canvas.width = 4;
+      canvas.height = 4;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        const collector: WordBox[] = [];
+        this.drawPageWithTracking(ctx, clampedPage, baseWidth, baseHeight, collector);
+        this.wordsCache.set(wordsKey, collector);
+        return collector;
+      }
+    }
+    return [];
   }
 
   prefetchAround(pageNum: number): void {
@@ -294,6 +399,7 @@ export class TypesetPageSource implements PageSource {
   dispose(): void {
     this.disposed = true;
     this.cache.clear();
+    this.wordsCache.clear();
   }
 
   private drawPaperBackground(

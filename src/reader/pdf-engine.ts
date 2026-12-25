@@ -6,6 +6,7 @@ import { TypesetPageSource } from '../typeset/engine';
 import { parseEpub, parseMarkdown, parsePlainText } from '../typeset/parsers';
 import type { TypesetStyleId } from '../typeset/styles';
 import { SamplePageSource } from './sample-pages';
+import type { WordBox } from './text-select';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -21,6 +22,7 @@ export interface PageSource {
   renderPage(pageNum: number, scale?: number): Promise<HTMLCanvasElement>;
   prefetchAround(pageNum: number): void;
   searchText(query: string): Promise<SearchHit[]>;
+  getPageWords?(pageNum: number): Promise<WordBox[]>;
   getOutline?(): Promise<OutlineItem[]>;
   renderThumbnail?(pageNum: number, maxWidth?: number): Promise<HTMLCanvasElement | null>;
   setStyle?(styleId: TypesetStyleId): void;
@@ -216,6 +218,7 @@ export class PdfPageSource implements PageSource {
   private readonly inFlight = new Map<string, Promise<HTMLCanvasElement>>();
   private readonly thumbInFlight = new Map<string, Promise<HTMLCanvasElement | null>>();
   private readonly textCache = new Map<number, string>();
+  private readonly wordsCache = new Map<number, WordBox[]>();
   private outlineCache: OutlineItem[] | null = null;
   private disposed = false;
 
@@ -398,6 +401,76 @@ export class PdfPageSource implements PageSource {
     return hits;
   }
 
+  async getPageWords(pageNum: number): Promise<WordBox[]> {
+    if (this.disposed) return [];
+    const clampedPage = Math.max(1, Math.min(this.pageCount, Math.floor(pageNum)));
+    const cached = this.wordsCache.get(clampedPage);
+    if (cached) return cached;
+
+    const words: WordBox[] = [];
+    try {
+      const page = await this.pdf.getPage(clampedPage);
+      try {
+        const viewport = page.getViewport({ scale: 1 });
+        const vpW = Math.max(1, viewport.width);
+        const vpH = Math.max(1, viewport.height);
+        const content = await page.getTextContent();
+        const vpScale = Math.hypot(viewport.transform[0], viewport.transform[1]) || 1;
+
+        for (const rawItem of content.items) {
+          if (
+            !('str' in rawItem) ||
+            typeof rawItem.str !== 'string' ||
+            rawItem.str.trim().length === 0 ||
+            !('transform' in rawItem) ||
+            !Array.isArray(rawItem.transform)
+          ) {
+            continue;
+          }
+
+          const str = rawItem.str;
+          const tx = pdfjsLib.Util.transform(viewport.transform, rawItem.transform);
+          const fontH =
+            Math.hypot(tx[2], tx[3]) ||
+            Math.hypot(tx[0], tx[1]) ||
+            (typeof rawItem.height === 'number' && rawItem.height > 0 ? rawItem.height * vpScale : 12);
+          const rawWidth =
+            typeof rawItem.width === 'number' && rawItem.width > 0
+              ? rawItem.width * vpScale
+              : fontH * 0.55 * str.length;
+
+          const xStart = tx[4];
+          const yTop = tx[5] - fontH * 0.85;
+          const yBot = tx[5] + fontH * 0.2;
+
+          const y0 = Math.max(0, Math.min(1, yTop / vpH));
+          const y1 = Math.max(y0, Math.min(1, yBot / vpH));
+
+          const wordRe = /\S+/g;
+          let match: RegExpExecArray | null;
+          while ((match = wordRe.exec(str)) !== null) {
+            const wordText = match[0];
+            const startRatio = match.index / str.length;
+            const endRatio = (match.index + wordText.length) / str.length;
+            const wx0 = xStart + startRatio * rawWidth;
+            const wx1 = xStart + endRatio * rawWidth;
+            const x0 = Math.max(0, Math.min(1, Math.min(wx0, wx1) / vpW));
+            const x1 = Math.max(x0, Math.min(1, Math.max(wx0, wx1) / vpW));
+            words.push({ text: wordText, x0, y0, x1, y1 });
+          }
+        }
+      } finally {
+        page.cleanup();
+      }
+    } catch {
+      return [];
+    }
+
+    if (this.disposed) return [];
+    this.wordsCache.set(clampedPage, words);
+    return words;
+  }
+
   async getOutline(): Promise<OutlineItem[]> {
     if (this.disposed) return [];
     if (this.outlineCache) {
@@ -492,6 +565,7 @@ export class PdfPageSource implements PageSource {
     this.inFlight.clear();
     this.thumbInFlight.clear();
     this.textCache.clear();
+    this.wordsCache.clear();
     this.outlineCache = null;
     this.cache.clear();
     this.thumbCache.clear();

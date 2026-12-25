@@ -4,6 +4,7 @@ import {
   getPaperFallbackTexture,
   type PaperShaderMaterial,
 } from '../shaders/paper.glsl';
+import type { SelectionRect, ScreenSelectionBox } from '../reader/text-select';
 import type { PaperLightUniformValues } from './lighting';
 import {
   DEFAULT_ATMOSPHERE,
@@ -90,6 +91,13 @@ export class OpenBook3D {
 
   readonly leftPageMesh: THREE.Mesh;
   readonly rightPageMesh: THREE.Mesh;
+
+  private readonly leftOverlayMesh: THREE.Mesh;
+  private readonly rightOverlayMesh: THREE.Mesh;
+  private readonly leftOverlayCanvas: HTMLCanvasElement;
+  private readonly rightOverlayCanvas: HTMLCanvasElement;
+  private readonly leftOverlayTexture: THREE.CanvasTexture;
+  private readonly rightOverlayTexture: THREE.CanvasTexture;
 
   private readonly leftStackMesh: THREE.Mesh;
   private readonly rightStackMesh: THREE.Mesh;
@@ -270,6 +278,52 @@ export class OpenBook3D {
     this.rightPageMesh.userData.pageSide = 'right';
     this.bookGroup.add(this.rightPageMesh);
 
+    // Translucent curved selection highlight overlays (independent of saved ink marks)
+    this.leftOverlayCanvas = document.createElement('canvas');
+    this.leftOverlayCanvas.width = 512;
+    this.leftOverlayCanvas.height = 720;
+    this.rightOverlayCanvas = document.createElement('canvas');
+    this.rightOverlayCanvas.width = 512;
+    this.rightOverlayCanvas.height = 720;
+
+    this.leftOverlayTexture = new THREE.CanvasTexture(this.leftOverlayCanvas);
+    this.leftOverlayTexture.minFilter = THREE.LinearFilter;
+    this.leftOverlayTexture.magFilter = THREE.LinearFilter;
+    this.rightOverlayTexture = new THREE.CanvasTexture(this.rightOverlayCanvas);
+    this.rightOverlayTexture.minFilter = THREE.LinearFilter;
+    this.rightOverlayTexture.magFilter = THREE.LinearFilter;
+    this.ownedTextures.push(this.leftOverlayTexture, this.rightOverlayTexture);
+
+    const leftOverlayMat = new THREE.MeshBasicMaterial({
+      map: this.leftOverlayTexture,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const rightOverlayMat = new THREE.MeshBasicMaterial({
+      map: this.rightOverlayTexture,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    this.materials.push(leftOverlayMat, rightOverlayMat);
+
+    this.leftOverlayMesh = new THREE.Mesh(leftPageGeo, leftOverlayMat);
+    this.leftOverlayMesh.position.set(-pageWidth / 2, 0, 0);
+    this.leftOverlayMesh.visible = false;
+    this.leftOverlayMesh.renderOrder = 2;
+    this.bookGroup.add(this.leftOverlayMesh);
+
+    this.rightOverlayMesh = new THREE.Mesh(rightPageGeo, rightOverlayMat);
+    this.rightOverlayMesh.position.set(pageWidth / 2, 0, 0);
+    this.rightOverlayMesh.visible = false;
+    this.rightOverlayMesh.renderOrder = 2;
+    this.bookGroup.add(this.rightOverlayMesh);
+
     this.applyAtmosphere(DEFAULT_ATMOSPHERE);
     this.updateStacks(0);
   }
@@ -335,6 +389,8 @@ export class OpenBook3D {
 
     this.leftPageMesh.position.z = leftT + 0.001;
     this.rightPageMesh.position.z = rightT + 0.001;
+    this.leftOverlayMesh.position.z = leftT + 0.0028;
+    this.rightOverlayMesh.position.z = rightT + 0.0028;
   }
 
   getSpineTopZ(): number {
@@ -370,6 +426,165 @@ export class OpenBook3D {
     this.rightPageMat.uniforms.uFrontMap.value = this.rightTexture;
     this.rightPageMat.uniforms.uHasFront.value = 1;
     prev?.dispose();
+  }
+
+  /**
+   * Renders a live translucent selection highlight overlay on the left or right 3D page
+   * without mutating the page's saved ink marks.
+   */
+  setSelectionOverlay(
+    side: 'left' | 'right' | null,
+    rects: readonly SelectionRect[] = [],
+  ): void {
+    const drawOverlay = (
+      canvas: HTMLCanvasElement,
+      tex: THREE.CanvasTexture,
+      mesh: THREE.Mesh,
+      items: readonly SelectionRect[],
+    ) => {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (items.length === 0) {
+        mesh.visible = false;
+        tex.needsUpdate = true;
+        return;
+      }
+
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.28)';
+      const padX = 2.5;
+      const padY = 1.5;
+
+      for (const r of items) {
+        const rx = Math.max(0, r.x0 * w - padX);
+        const ry = Math.max(0, r.y0 * h - padY);
+        const rw = Math.min(w - rx, (r.x1 - r.x0) * w + padX * 2);
+        const rh = Math.min(h - ry, (r.y1 - r.y0) * h + padY * 2);
+        const radius = Math.min(4, rw * 0.25, rh * 0.35);
+
+        ctx.beginPath();
+        ctx.roundRect(rx, ry, rw, rh, radius);
+        ctx.fill();
+      }
+
+      // Subtle vertical selection end bars (Sparrr style)
+      const first = items[0];
+      const last = items[items.length - 1];
+      ctx.fillStyle = 'rgba(37, 99, 235, 0.72)';
+      ctx.fillRect(
+        Math.max(0, first.x0 * w - 1.5),
+        Math.max(0, first.y0 * h - padY),
+        2.5,
+        Math.max(4, (first.y1 - first.y0) * h + padY * 2),
+      );
+      ctx.fillRect(
+        Math.min(w - 2.5, last.x1 * w - 1),
+        Math.max(0, last.y0 * h - padY),
+        2.5,
+        Math.max(4, (last.y1 - last.y0) * h + padY * 2),
+      );
+
+      mesh.visible = true;
+      tex.needsUpdate = true;
+    };
+
+    if (side === 'left') {
+      drawOverlay(this.leftOverlayCanvas, this.leftOverlayTexture, this.leftOverlayMesh, rects);
+      if (this.rightOverlayMesh.visible) {
+        drawOverlay(this.rightOverlayCanvas, this.rightOverlayTexture, this.rightOverlayMesh, []);
+      }
+    } else if (side === 'right') {
+      drawOverlay(this.rightOverlayCanvas, this.rightOverlayTexture, this.rightOverlayMesh, rects);
+      if (this.leftOverlayMesh.visible) {
+        drawOverlay(this.leftOverlayCanvas, this.leftOverlayTexture, this.leftOverlayMesh, []);
+      }
+    } else {
+      if (this.leftOverlayMesh.visible) {
+        drawOverlay(this.leftOverlayCanvas, this.leftOverlayTexture, this.leftOverlayMesh, []);
+      }
+      if (this.rightOverlayMesh.visible) {
+        drawOverlay(this.rightOverlayCanvas, this.rightOverlayTexture, this.rightOverlayMesh, []);
+      }
+    }
+  }
+
+  /**
+   * Projects a normalized top-left page UV point `(u, v)` on the curved 3D page mesh
+   * back to screen pixel coordinates `(x, y)` relative to the viewport.
+   */
+  projectPageUvToScreen(
+    side: 'left' | 'right',
+    u: number,
+    v: number,
+    camera: THREE.Camera,
+    viewportWidth: number,
+    viewportHeight: number,
+  ): { x: number; y: number } {
+    const mesh = side === 'left' ? this.leftPageMesh : this.rightPageMesh;
+    const cu = Math.max(0, Math.min(1, u));
+    const cv = Math.max(0, Math.min(1, v));
+    const { pageWidth, pageHeight } = this.dimensions;
+
+    const localX = (cu - 0.5) * pageWidth;
+    const localY = (0.5 - cv) * pageHeight;
+    const archU = side === 'right' ? cu : 1 - cu;
+    const localZ = computeGutterArch(archU) + 0.002;
+
+    mesh.updateWorldMatrix(true, false);
+    camera.updateMatrixWorld();
+
+    const pt = new THREE.Vector3(localX, localY, localZ);
+    pt.applyMatrix4(mesh.matrixWorld).project(camera);
+
+    return {
+      x: ((pt.x + 1) * 0.5) * viewportWidth,
+      y: ((1 - pt.y) * 0.5) * viewportHeight,
+    };
+  }
+
+  /**
+   * Projects a set of normalized page selection rectangles into a screen-space bounding box.
+   */
+  projectSelectionBounds(
+    side: 'left' | 'right',
+    rects: readonly SelectionRect[],
+    camera: THREE.Camera,
+    viewportWidth: number,
+    viewportHeight: number,
+  ): ScreenSelectionBox | null {
+    if (rects.length === 0) return null;
+    let left = Infinity;
+    let right = -Infinity;
+    let top = Infinity;
+    let bottom = -Infinity;
+
+    for (const r of rects) {
+      const corners: [number, number][] = [
+        [r.x0, r.y0],
+        [r.x1, r.y0],
+        [r.x0, r.y1],
+        [r.x1, r.y1],
+      ];
+      for (const [u, v] of corners) {
+        const pt = this.projectPageUvToScreen(
+          side,
+          u,
+          v,
+          camera,
+          viewportWidth,
+          viewportHeight,
+        );
+        if (pt.x < left) left = pt.x;
+        if (pt.x > right) right = pt.x;
+        if (pt.y < top) top = pt.y;
+        if (pt.y > bottom) bottom = pt.y;
+      }
+    }
+
+    if (!Number.isFinite(left) || !Number.isFinite(top)) return null;
+    return { left, right, top, bottom };
   }
 
   /**

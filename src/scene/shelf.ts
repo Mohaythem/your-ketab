@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Book } from '../bridge';
 import { Book3D, type BookSharedResources } from './book3d';
 import type { BoardStyleId } from './paper-presets';
+import { onBookLookChange } from './stamping';
 import {
   createClothBumpTexture,
   createOakTextures,
@@ -171,6 +172,7 @@ export class Shelf3D {
   private readonly bookendBaseGeo: THREE.BoxGeometry;
   private readonly bookendWallGeo: THREE.BoxGeometry;
   private readonly sharedBookResources: BookSharedResources;
+  private readonly unsubscribeBookLook: () => void;
 
   private readonly bookMap = new Map<string, Book3D>();
   private orderedBooks: Book3D[] = [];
@@ -280,6 +282,14 @@ export class Shelf3D {
       clothBumpMap: createClothBumpTexture(),
       pageEdgesMap: createPageEdgesTexture(),
     };
+
+    this.unsubscribeBookLook = onBookLookChange((bookId) => {
+      if (this.disposed) return;
+      const book3d = this.bookMap.get(bookId);
+      if (book3d) {
+        book3d.rebuildLook(this.sharedBookResources);
+      }
+    });
 
     this.ensurePlankRows(MIN_SHELF_ROWS);
   }
@@ -698,6 +708,7 @@ export class Shelf3D {
 
   dispose(): void {
     this.disposed = true;
+    this.unsubscribeBookLook();
     for (const book3d of this.bookMap.values()) {
       book3d.dispose();
     }

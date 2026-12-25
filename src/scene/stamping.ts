@@ -211,6 +211,140 @@ export const BINDINGS: Record<BindingKind, BindingSpec> = {
   leather: { label: 'Leather', tile: 6, height: 0.01647, relief: 1.05, tone: 1.05, rough: 0.37, gloss: 1, fuzz: 0, wear: 0.4 },
 };
 
+export const BINDING_KINDS: ReadonlyArray<{ key: BindingKind; label: string }> = [
+  { key: 'cloth', label: BINDINGS.cloth.label },
+  { key: 'leather', label: BINDINGS.leather.label },
+];
+
+export interface BookLookOverride {
+  cloth?: string;
+  binding?: BindingKind;
+  spine?: SpineStyle;
+  foil?: string;
+}
+
+export type BookLookChangeListener = (bookId: string, override: BookLookOverride | null) => void;
+
+export const BOOK_LOOKS_STORAGE_KEY = 'yourketab.bookLooks.v1';
+
+const HEX_COLOR_RE = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i;
+const bookLookListeners = new Set<BookLookChangeListener>();
+let memoryBookLooks: Record<string, BookLookOverride> = {};
+
+function normalizeHex(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!HEX_COLOR_RE.test(trimmed)) return undefined;
+  return trimmed.startsWith('#') ? trimmed.toLowerCase() : `#${trimmed.toLowerCase()}`;
+}
+
+function normalizeBinding(raw: unknown): BindingKind | undefined {
+  return raw === 'cloth' || raw === 'leather' ? raw : undefined;
+}
+
+function normalizeSpine(raw: unknown): SpineStyle | undefined {
+  return raw === 'serif' || raw === 'mono' || raw === 'sans' ? raw : undefined;
+}
+
+function sanitizeBookLookOverride(raw: unknown): BookLookOverride | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const src = raw as Record<string, unknown>;
+  const out: BookLookOverride = {};
+  const cloth = normalizeHex(src.cloth);
+  if (cloth) out.cloth = cloth;
+  const binding = normalizeBinding(src.binding);
+  if (binding) out.binding = binding;
+  const spine = normalizeSpine(src.spine);
+  if (spine) out.spine = spine;
+  const foil = normalizeHex(src.foil);
+  if (foil) out.foil = foil;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function readAllBookLookOverrides(): Record<string, BookLookOverride> {
+  try {
+    if (typeof localStorage === 'undefined') return { ...memoryBookLooks };
+    const raw = localStorage.getItem(BOOK_LOOKS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, BookLookOverride> = {};
+    for (const [id, val] of Object.entries(parsed as Record<string, unknown>)) {
+      const clean = sanitizeBookLookOverride(val);
+      if (id && clean) out[id] = clean;
+    }
+    return out;
+  } catch {
+    return { ...memoryBookLooks };
+  }
+}
+
+function writeAllBookLookOverrides(map: Record<string, BookLookOverride>): void {
+  memoryBookLooks = { ...map };
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (Object.keys(map).length === 0) {
+        localStorage.removeItem(BOOK_LOOKS_STORAGE_KEY);
+      } else {
+        localStorage.setItem(BOOK_LOOKS_STORAGE_KEY, JSON.stringify(map));
+      }
+    }
+  } catch {
+    /* localStorage unavailable or quota exceeded */
+  }
+}
+
+function notifyBookLookListeners(bookId: string, override: BookLookOverride | null): void {
+  for (const cb of Array.from(bookLookListeners)) {
+    try {
+      cb(bookId, override);
+    } catch {
+      /* isolate listener errors */
+    }
+  }
+}
+
+export function getBookLookOverride(bookId: string): BookLookOverride | null {
+  if (!bookId) return null;
+  const all = readAllBookLookOverrides();
+  return all[bookId] ? { ...all[bookId] } : null;
+}
+
+export function hasBookLookOverride(bookId: string): boolean {
+  return getBookLookOverride(bookId) !== null;
+}
+
+export function setBookLookOverride(bookId: string, patch: BookLookOverride): BookLookOverride {
+  const all = readAllBookLookOverrides();
+  const prev = all[bookId] ?? {};
+  const cleanPatch = sanitizeBookLookOverride(patch) ?? {};
+  const merged: BookLookOverride = { ...prev, ...cleanPatch };
+  if (Object.keys(merged).length > 0) {
+    all[bookId] = merged;
+  } else {
+    delete all[bookId];
+  }
+  writeAllBookLookOverrides(all);
+  notifyBookLookListeners(bookId, all[bookId] ? { ...all[bookId] } : null);
+  return { ...merged };
+}
+
+export function resetBookLookOverride(bookId: string): void {
+  if (!bookId) return;
+  const all = readAllBookLookOverrides();
+  if (!(bookId in all)) return;
+  delete all[bookId];
+  writeAllBookLookOverrides(all);
+  notifyBookLookListeners(bookId, null);
+}
+
+export function onBookLookChange(cb: BookLookChangeListener): () => void {
+  bookLookListeners.add(cb);
+  return () => {
+    bookLookListeners.delete(cb);
+  };
+}
+
 export interface BookLook {
   cloth: string;
   ink: string;
@@ -305,7 +439,7 @@ export function clothify(hex: string): string {
   return hslToHex(h, clamp(s * 0.85, 0.04, 0.62), clamp(l, 0.16, 0.74));
 }
 
-/** Choose the deterministic binding look for a book (matching Sparrr's chooseLook). */
+/** Choose the deterministic binding look for a book (matching Sparrr's chooseLook), applying any persisted per-book override. */
 export function chooseLook(
   id: string,
   title: string,
@@ -316,12 +450,16 @@ export function chooseLook(
     dominant?: string;
     material?: BindingKind;
     spineStyle?: SpineStyle;
+    ignoreOverride?: boolean;
   },
 ): BookLook {
+  const override = !options?.ignoreOverride && id ? getBookLookOverride(id) : null;
   const r = rng(hash01((id || '') + (title || '')));
   let cloth: string;
   const rawColor = (options?.spineColor ?? '').trim();
-  if (/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.test(rawColor)) {
+  if (override?.cloth) {
+    cloth = override.cloth;
+  } else if (/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.test(rawColor)) {
     cloth = rawColor.startsWith('#') ? rawColor : `#${rawColor}`;
   } else if (options?.designed && (options.edge || options.dominant)) {
     cloth = clothify((options.edge || options.dominant)!);
@@ -332,22 +470,34 @@ export function chooseLook(
   const dark = luminance(cloth) < 0.3;
   // stamped foils: gold, pale gold or ivory on dark cloth (the same family on every book), ink colours on light
   const foils = dark ? ['#d9ab5f', '#e2c48a', '#f0ece2'] : ['#1d1b19', '#7a1f2b', '#1f3b7a', '#1d1b19'];
-  const accent = foils[Math.floor(r() * foils.length)];
-  const ink = dark ? '#efebe2' : '#1f1d1a';
+  const accent = override?.foil ?? foils[Math.floor(r() * foils.length)];
+  const ink = override?.foil ?? (dark ? '#efebe2' : '#1f1d1a');
   const motifs: MotifKind[] = ['rings', 'grid', 'waves', 'stack', 'orbit'];
   const motif = motifs[Math.floor(r() * motifs.length)];
-  const material: BindingKind = options?.material ?? (hash01(id + title, 19) < 0.25 ? 'leather' : defaultBinding());
+  const material: BindingKind =
+    override?.binding ?? options?.material ?? (hash01(id + title, 19) < 0.25 ? 'leather' : defaultBinding());
 
   return {
     cloth,
     ink,
     accent,
-    spineStyle: options?.spineStyle ?? 'serif',
+    spineStyle: override?.spine ?? options?.spineStyle ?? 'serif',
     type: 2,
     motif,
     coverMode: options?.designed ? 'image' : 'cloth',
     material,
   };
+}
+
+/** Resolve the full BookLook for a book, including any persisted per-book customization override. */
+export function getBookLook(book: {
+  id: string;
+  title?: string;
+  spineColor?: string | null;
+}): BookLook {
+  return chooseLook(book.id, book.title || '', {
+    spineColor: book.spineColor,
+  });
 }
 
 // ------------------------------------------------------------------ the picture
@@ -1062,6 +1212,8 @@ export const SPINES: Array<{ key: SpineStyle; label: string }> = [
   { key: 'mono', label: 'Label' },
   { key: 'sans', label: 'Compartments' },
 ];
+
+export const SPINE_STYLES: ReadonlyArray<{ key: SpineStyle; label: string }> = SPINES;
 
 interface SpineRow {
   text: string;

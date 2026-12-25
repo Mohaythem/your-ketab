@@ -1,5 +1,6 @@
 import type { Book, Bookmark, InkStroke, InkTool, SearchHit } from '../bridge';
 import type { OutlineItem } from '../reader/pdf-engine';
+import type { TextSelectionSnapshot } from '../reader/text-select';
 import {
   MARKER_COLORS,
   PEN_COLORS,
@@ -48,6 +49,9 @@ export interface ReaderUIHandlers {
   onDeleteBookmark: (id: string) => Promise<void>;
   onExportPdf: () => Promise<void>;
   onTypesetStyleChange: (style: TypesetStyleId) => void;
+  onCopySelection?: (text: string) => void;
+  onHighlightSelection?: (tool: 'yellow' | 'pink') => void;
+  onClearSelection?: () => void;
 }
 
 type BookTab = 'contents' | 'pages' | 'notes';
@@ -125,6 +129,7 @@ export class ReaderUI {
   private readonly gotoOf: HTMLElement;
 
   private readonly inkPop: HTMLElement;
+  private readonly pickedPop: HTMLElement;
 
   private readonly finder: HTMLElement;
   private readonly findPrev: HTMLButtonElement;
@@ -144,6 +149,7 @@ export class ReaderUI {
 
   private activeInkTool: InkTool = 'none';
   private inkPopTool: ConfigurableInkTool | null = null;
+  private currentSelection: TextSelectionSnapshot | null = null;
   private loupeEnabled = false;
   private bookmarks: Bookmark[] = [];
   private annotatedPages: number[] = [];
@@ -187,6 +193,7 @@ export class ReaderUI {
     this.gotoOf = $<HTMLElement>('goto-of');
 
     this.inkPop = $<HTMLElement>('ink-pop');
+    this.pickedPop = $<HTMLElement>('picked');
 
     this.finder = $<HTMLElement>('finder');
     this.findPrev = $<HTMLButtonElement>('find-prev');
@@ -196,6 +203,12 @@ export class ReaderUI {
 
     registerPopover('goto', () => this.setGotoOpen(false));
     registerPopover('ink-pop', () => this.setInkPopOpen(null));
+    registerPopover('picked', () => {
+      if (!this.pickedPop.hidden) {
+        this.hidePicked();
+        this.handlers.onClearSelection?.();
+      }
+    });
 
     this.initToolCanvases();
     this.bindEvents();
@@ -397,6 +410,38 @@ export class ReaderUI {
     this.findWhat.addEventListener('click', () => this.openBookPanel(true));
     this.findEnd.addEventListener('click', () => this.clearSearch());
 
+    // Floating #picked popup actions (Copy, Yellow Highlight, Pink Highlight, Find in this book)
+    this.pickedPop.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.pickedPop.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+      const sel = this.currentSelection;
+      if (!btn || !sel) return;
+
+      const mark = btn.dataset.mark;
+      if (mark === 'yellow' || mark === 'pink') {
+        this.hidePicked();
+        this.handlers.onHighlightSelection?.(mark);
+        return;
+      }
+
+      const act = btn.dataset.act;
+      if (act === 'find') {
+        const query = sel.text;
+        this.hidePicked();
+        this.handlers.onClearSelection?.();
+        this.openSearchWithQuery(query);
+        return;
+      }
+
+      if (act === 'copy') {
+        const text = sel.text;
+        this.hidePicked();
+        this.handlers.onClearSelection?.();
+        this.handlers.onCopySelection?.(text);
+      }
+    });
+
     // Keep bars awake while pointer is on #bar or #tray
     for (const el of [$('bar'), this.tray]) {
       el.addEventListener('pointerdown', () => this.visible && this.pokeChrome());
@@ -425,6 +470,14 @@ export class ReaderUI {
       ) {
         this.setInkPopOpen(null);
       }
+      if (
+        !this.pickedPop.hidden &&
+        !this.pickedPop.contains(target) &&
+        target !== document.getElementById('stage')
+      ) {
+        this.hidePicked();
+        this.handlers.onClearSelection?.();
+      }
     });
 
     window.addEventListener('resize', () => {
@@ -433,6 +486,7 @@ export class ReaderUI {
         const anchor = this.toolButtons.find((b) => b.dataset.tool === this.inkPopTool) ?? null;
         placePop(this.inkPop, anchor);
       }
+      if (!this.pickedPop.hidden) this.placePicked();
     });
 
     window.addEventListener('keydown', (e) => {
@@ -452,6 +506,11 @@ export class ReaderUI {
 
       if (e.key === 'Escape') {
         e.preventDefault();
+        if (!this.pickedPop.hidden) {
+          this.hidePicked();
+          this.handlers.onClearSelection?.();
+          return;
+        }
         if (closeAllPopovers()) return;
         if (closeSlidePanel()) return;
         if (isTextInput && target instanceof HTMLElement) {
@@ -714,6 +773,64 @@ export class ReaderUI {
     } else {
       this.renderActiveBookTab(body);
     }
+  }
+
+  openSearchWithQuery(query: string): void {
+    const trimmed = query.trim();
+    if (!this.currentBook || !trimmed) return;
+    this.searchQuery = trimmed;
+    this.searchHits = [];
+    this.searchIndex = 0;
+    this.openBookPanel(true);
+    const body = $<HTMLElement>('panel-body');
+    const findInput = document.getElementById('f-inbook') as HTMLInputElement | null;
+    if (findInput) {
+      findInput.value = trimmed;
+    }
+    void this.runSearch(trimmed, body);
+  }
+
+  showPicked(selection: TextSelectionSnapshot | null): void {
+    if (!selection || !this.visible) {
+      this.hidePicked();
+      return;
+    }
+    this.currentSelection = selection;
+    for (const btn of this.pickedPop.querySelectorAll<HTMLButtonElement>('[data-mark]')) {
+      const mark = btn.dataset.mark as 'yellow' | 'pink' | undefined;
+      if (!mark) continue;
+      const cfg = getToolConfig(mark);
+      const dot = btn.querySelector<HTMLElement>('.dot');
+      if (dot) dot.style.background = cfg.color;
+    }
+    closeOtherPopovers('picked');
+    this.pickedPop.hidden = false;
+    this.placePicked();
+  }
+
+  hidePicked(): void {
+    this.currentSelection = null;
+    this.pickedPop.hidden = true;
+  }
+
+  private placePicked(): void {
+    if (this.pickedPop.hidden || !this.currentSelection) return;
+    const { box } = this.currentSelection;
+    const w = this.pickedPop.offsetWidth || 196;
+    const h = this.pickedPop.offsetHeight || 46;
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const over = box.top - h - 18;
+    const under = box.bottom + 18;
+    const left = Math.max(8, Math.min(W - w - 8, (box.left + box.right) * 0.5 - w * 0.5));
+    const top =
+      over > 8
+        ? over
+        : under + h < H - 8
+          ? under
+          : Math.max(8, Math.min(H - h - 8, over));
+    this.pickedPop.style.left = `${Math.round(left)}px`;
+    this.pickedPop.style.top = `${Math.round(top)}px`;
   }
 
   private renderActiveBookTab(body: HTMLElement): void {
@@ -1160,6 +1277,7 @@ export class ReaderUI {
     this.tray.hidden = true;
     this.typeBtn.hidden = true;
     this.finder.hidden = true;
+    this.hidePicked();
     closeAllPopovers();
     closeSlidePanel();
   }

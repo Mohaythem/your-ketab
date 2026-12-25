@@ -4,6 +4,7 @@ import {
   BINDINGS,
   bindingKind,
   clamp,
+  getBookLook,
   type BookLook,
 } from './stamping';
 import {
@@ -12,7 +13,6 @@ import {
   getLeatherBumpTexture,
   hashString,
   mulberry32,
-  resolveBookLook,
   type BookLike,
 } from './textures';
 
@@ -240,7 +240,7 @@ function createRoundedSpineGeometry(
 export class Book3D {
   readonly group: THREE.Group;
   readonly dimensions: BookDimensions;
-  readonly look: BookLook;
+  look: BookLook;
   book: BookLike;
 
   readonly restPosition = new THREE.Vector3();
@@ -268,10 +268,29 @@ export class Book3D {
   constructor(book: BookLike, shared: BookSharedResources) {
     this.book = book;
     this.dimensions = computeBookDimensions(book);
-    this.look = resolveBookLook(book);
+    this.look = getBookLook(book);
     this.group = new THREE.Group();
     this.group.name = `book-${book.id}`;
 
+    this.buildGeometry(shared);
+  }
+
+  /**
+   * Rebuilds stamped cover/spine textures and cloth/leather materials live in place
+   * while preserving this book's position, rotation, and selection/hover state.
+   */
+  rebuildLook(shared: BookSharedResources): void {
+    this.look = getBookLook(this.book);
+    while (this.group.children.length > 0) {
+      this.group.remove(this.group.children[0]);
+    }
+    for (const g of this.geometries) g.dispose();
+    for (const m of this.materials) m.dispose();
+    for (const t of this.ownedTextures) t.dispose();
+    this.geometries.length = 0;
+    this.materials.length = 0;
+    this.ownedTextures.length = 0;
+    this.highlightMaterials.length = 0;
     this.buildGeometry(shared);
   }
 
@@ -524,6 +543,7 @@ export class Book3D {
    * Checks whether visual properties that require rebuilding textures/geometry changed.
    */
   needsRebuild(next: BookLike): boolean {
+    const nextLook = getBookLook(next);
     return (
       this.book.title !== next.title ||
       this.book.author !== next.author ||
@@ -532,7 +552,12 @@ export class Book3D {
       this.book.coverData !== next.coverData ||
       this.book.aspect !== next.aspect ||
       this.book.rtl !== next.rtl ||
-      this.book.format !== next.format
+      this.book.format !== next.format ||
+      this.look.cloth !== nextLook.cloth ||
+      this.look.material !== nextLook.material ||
+      this.look.spineStyle !== nextLook.spineStyle ||
+      this.look.accent !== nextLook.accent ||
+      this.look.ink !== nextLook.ink
     );
   }
 

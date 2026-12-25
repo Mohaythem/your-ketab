@@ -6,6 +6,19 @@ import {
   type AtmosphereSettings,
   type PaperPresetId,
 } from '../scene/paper-presets';
+import {
+  BINDING_KINDS,
+  CLOTH_NAMES,
+  CLOTHS,
+  SPINE_STYLES,
+  bindingKind,
+  getBookLook,
+  hasBookLookOverride,
+  resetBookLookOverride,
+  setBookLookOverride,
+  type BindingKind,
+  type SpineStyle,
+} from '../scene/stamping';
 import { ICON, nameIt } from './icons';
 import { PAPER_TILES, spineSize, tile } from './ui-pictures';
 import {
@@ -373,12 +386,14 @@ export class LibraryUI {
            <ul class="rows books">${this.books
              .map((b) => {
                const s = spineSize(b.pageCount, b.aspect);
+               const look = getBookLook(b);
+               const kind = bindingKind(look);
                const pct =
                  b.pageCount > 0
                    ? Math.min(100, Math.round((b.currentPage / b.pageCount) * 100))
                    : 0;
                const isHere = this.currentBook?.id === b.id;
-               return `<li><button type="button" data-id="${esc(b.id)}" class="${isHere ? 'here' : ''}"><span class="tick" aria-hidden="true">${ICON.check}</span><span class="sp" aria-hidden="true"><i class="cloth" style="--w:${s.w};--h:${s.h};--c:${esc(b.spineColor)}"></i></span><span class="w"><b>${esc(b.title)}</b>${b.author ? `<small>${esc(b.author)}</small>` : ''}</span>${pct > 0 ? `<span class="ring" style="--p:${pct}" role="img" aria-label="${pct} percent read"></span>` : ''}</button></li>`;
+               return `<li><button type="button" data-id="${esc(b.id)}" class="${isHere ? 'here' : ''}"><span class="tick" aria-hidden="true">${ICON.check}</span><span class="sp" aria-hidden="true"><i class="cloth" data-kind="${kind}" style="--w:${s.w};--h:${s.h};--c:${esc(look.cloth)}"></i></span><span class="w"><b>${esc(b.title)}</b>${b.author ? `<small>${esc(b.author)}</small>` : ''}</span>${pct > 0 ? `<span class="ring" style="--p:${pct}" role="img" aria-label="${pct} percent read"></span>` : ''}</button></li>`;
              })
              .join('')}</ul>`;
 
@@ -500,11 +515,18 @@ export class LibraryUI {
   }
 
   openBookDetailsPanel(book: Book, inReader: boolean): void {
+    const look = getBookLook(book);
+    const currentKind = bindingKind(look);
+    const customized = hasBookLookOverride(book.id);
+    const cloths = CLOTHS.some((c) => c.toLowerCase() === look.cloth.toLowerCase())
+      ? CLOTHS
+      : [look.cloth, ...CLOTHS];
+
     const pct =
       book.pageCount > 0 ? Math.min(100, Math.round((book.currentPage / book.pageCount) * 100)) : 0;
     const coverHtml = book.coverData
       ? `<div class="cover-thumb has-img"><img src="${esc(book.coverData)}" alt="${esc(book.title)}"></div>`
-      : `<div class="cover-thumb" style="background:linear-gradient(155deg,${esc(book.spineColor)},#1e1915)"${book.rtl ? ' dir="rtl"' : ''}><b>${esc(book.title)}</b><small>${esc(book.author || book.format.toUpperCase())}</small></div>`;
+      : `<div class="cover-thumb" id="pd-cover-thumb" style="background:linear-gradient(155deg,${esc(look.cloth)},#1e1915)"${book.rtl ? ' dir="rtl"' : ''}><b>${esc(book.title)}</b><small>${esc(book.author || book.format.toUpperCase())}</small></div>`;
 
     const shelfOptions = [
       `<option value="">Unassigned</option>`,
@@ -513,6 +535,23 @@ export class LibraryUI {
           `<option value="${esc(s.id)}"${book.shelfId === s.id ? ' selected' : ''}>${esc(s.name)}</option>`,
       ),
     ].join('');
+
+    const bindingTilesHtml = BINDING_KINDS.map(
+      (b) =>
+        `<div style="text-align:center"><button type="button" role="radio" class="pic cloth" data-binding="${b.key}" data-kind="${b.key}" style="--c:${esc(look.cloth)}" aria-checked="${b.key === currentKind}" aria-label="${esc(b.label)}" title="${esc(b.label)}"></button><small>${esc(b.label)}</small></div>`,
+    ).join('');
+
+    const clothSwatchesHtml = cloths
+      .map((c) => {
+        const label = CLOTH_NAMES[c] || 'Custom colour';
+        return `<button type="button" role="radio" class="pic cloth" data-cloth="${esc(c)}" data-kind="${currentKind}" style="--c:${esc(c)}" aria-checked="${c.toLowerCase() === look.cloth.toLowerCase()}" aria-label="${esc(label)}" title="${esc(label)}"></button>`;
+      })
+      .join('');
+
+    const spineStylesHtml = SPINE_STYLES.map(
+      (s) =>
+        `<button type="button" role="radio" data-spine="${s.key}" aria-checked="${s.key === look.spineStyle}" style="font-size:13px">${esc(s.label)}</button>`,
+    ).join('');
 
     const paperTilesHtml = PAPER_PRESET_ORDER.map((id) => {
       const preset = PAPER_PRESETS[id];
@@ -548,6 +587,16 @@ export class LibraryUI {
         <div class="card">
           <select id="pd-shelf" aria-label="Shelf">${shelfOptions}</select>
         </div>
+      </section>
+
+      <section id="pd-binding-section">
+        <div class="line" style="min-height:28px;margin-bottom:10px">
+          <h3 style="margin:0">Binding &amp; Look</h3>
+          <button type="button" class="ib" id="pd-look-reset" aria-label="Reset binding to default" title="Reset binding to default" style="min-width:34px;height:34px"${customized ? '' : ' hidden'}>${ICON.reset}</button>
+        </div>
+        <div class="kinds" id="pd-binding" role="radiogroup" aria-label="Binding material">${bindingTilesHtml}</div>
+        <div class="cloths" id="pd-cloths" role="radiogroup" aria-label="Binding colour" style="margin-top:14px">${clothSwatchesHtml}</div>
+        <div class="seg" id="pd-spine-style" role="radiogroup" aria-label="Spine style" style="margin-top:14px">${spineStylesHtml}</div>
       </section>
 
       <section>
@@ -607,6 +656,67 @@ export class LibraryUI {
     body.querySelector<HTMLSelectElement>('#pd-shelf')?.addEventListener('change', (e) => {
       const val = (e.target as HTMLSelectElement).value;
       void this.handlers.onMoveBookToShelf(book.id, val === '' ? null : val);
+    });
+
+    const bindingBox = body.querySelector<HTMLElement>('#pd-binding');
+    const clothsBox = body.querySelector<HTMLElement>('#pd-cloths');
+    const spineBox = body.querySelector<HTMLElement>('#pd-spine-style');
+    const lookResetBtn = body.querySelector<HTMLButtonElement>('#pd-look-reset');
+    const coverThumb = body.querySelector<HTMLElement>('#pd-cover-thumb');
+
+    const syncLookControls = () => {
+      const latest = getBookLook(book);
+      const latestKind = bindingKind(latest);
+      if (bindingBox) {
+        choose(bindingBox, 'binding', latestKind);
+        bindingBox.querySelectorAll<HTMLElement>('.pic').forEach((el) => {
+          el.style.setProperty('--c', latest.cloth);
+        });
+      }
+      if (clothsBox) {
+        clothsBox.querySelectorAll<HTMLElement>('[data-cloth]').forEach((el) => {
+          el.dataset.kind = latestKind;
+          el.setAttribute(
+            'aria-checked',
+            String((el.dataset.cloth ?? '').toLowerCase() === latest.cloth.toLowerCase()),
+          );
+        });
+      }
+      if (spineBox) {
+        choose(spineBox, 'spine', latest.spineStyle);
+      }
+      if (coverThumb) {
+        coverThumb.style.background = `linear-gradient(155deg,${latest.cloth},#1e1915)`;
+      }
+      if (lookResetBtn) {
+        lookResetBtn.hidden = !hasBookLookOverride(book.id);
+      }
+    };
+
+    bindingBox?.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-binding]');
+      if (!btn || !btn.dataset.binding) return;
+      setBookLookOverride(book.id, { binding: btn.dataset.binding as BindingKind });
+      syncLookControls();
+    });
+
+    clothsBox?.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-cloth]');
+      if (!btn || !btn.dataset.cloth) return;
+      setBookLookOverride(book.id, { cloth: btn.dataset.cloth });
+      syncLookControls();
+    });
+
+    spineBox?.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-spine]');
+      if (!btn || !btn.dataset.spine) return;
+      setBookLookOverride(book.id, { spine: btn.dataset.spine as SpineStyle });
+      syncLookControls();
+    });
+
+    lookResetBtn?.addEventListener('click', () => {
+      resetBookLookOverride(book.id);
+      syncLookControls();
     });
 
     const papersBox = body.querySelector<HTMLElement>('#pd-papers');
