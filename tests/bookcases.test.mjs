@@ -279,29 +279,97 @@ test("arrange.layout merges cleanly with mode:'case' and outputs unified layout.
   assert.equal(L.mode, 'case');
   assert.equal(L.bookcases.length, 3);
 
-  // Bookcase order respected: Study (2 rows), Spare (0 rows - empty!), Bedroom (1 row)
+  // Bookcase order respected: Study (2 shelves + Unshelved row), Spare (0 rows - empty!), Bedroom (1 row)
   assert.deepEqual(
     L.bookcases.map((bc) => ({ id: bc.id, name: bc.name, frame: bc.frame, rowCount: bc.rows.length })),
     [
-      { id: 'bc-oak', name: 'Study', frame: 'oak', rowCount: 2 },
+      { id: 'bc-oak', name: 'Study', frame: 'oak', rowCount: 3 },
       { id: 'bc-empty', name: 'Spare', frame: 'glass', rowCount: 0 },
       { id: 'bc-paint', name: 'Bedroom', frame: 'painted', rowCount: 1 },
     ],
   );
 
-  // Rows are ordered by bookcase order, then shelf order within each bookcase, plus loose row
+  // Rows are ordered by bookcase order, with Unshelved inside the first bookcase
   assert.deepEqual(
-    L.rows.map((r) => ({ shelfId: r.shelfId, bookcaseId: r.bookcaseId, bookcaseName: r.bookcaseName, bookcaseFrame: r.bookcaseFrame })),
+    L.rows.map((r) => ({
+      key: r.key,
+      label: r.label,
+      shelfId: r.shelfId,
+      unshelved: !!r.unshelved,
+      bookcaseId: r.bookcaseId,
+      bookcaseName: r.bookcaseName,
+      bookcaseFrame: r.bookcaseFrame,
+    })),
     [
-      { shelfId: 's-1', bookcaseId: 'bc-oak', bookcaseName: 'Study', bookcaseFrame: 'oak' },
-      { shelfId: 's-2', bookcaseId: 'bc-oak', bookcaseName: 'Study', bookcaseFrame: 'oak' },
-      { shelfId: 's-b', bookcaseId: 'bc-paint', bookcaseName: 'Bedroom', bookcaseFrame: 'painted' },
-      { shelfId: null, bookcaseId: null, bookcaseName: null, bookcaseFrame: null },
+      { key: 'shelf:s-1', label: 'History', shelfId: 's-1', unshelved: false, bookcaseId: 'bc-oak', bookcaseName: 'Study', bookcaseFrame: 'oak' },
+      { key: 'shelf:s-2', label: 'Science', shelfId: 's-2', unshelved: false, bookcaseId: 'bc-oak', bookcaseName: 'Study', bookcaseFrame: 'oak' },
+      { key: 'unshelved', label: 'Unshelved', shelfId: null, unshelved: true, bookcaseId: 'bc-oak', bookcaseName: 'Study', bookcaseFrame: 'oak' },
+      { key: 'shelf:s-b', label: 'Bedside', shelfId: 's-b', unshelved: false, bookcaseId: 'bc-paint', bookcaseName: 'Bedroom', bookcaseFrame: 'painted' },
     ],
   );
   assert.deepEqual(
-    L.rows[3].metas.map((m) => m.id),
+    L.rows[2].metas.map((m) => m.id),
     ['b-4'],
+  );
+});
+
+test('unshelved books appear in layout.bookcases[0].rows and vanish automatically once all books are shelved', () => {
+  const storage = makeMemoryStorage();
+  const bookcases = [
+    { id: 'bc-first', name: 'Main Study', frame: 'oak' },
+    { id: 'bc-second', name: 'Gallery', frame: 'glass' },
+  ];
+  const shelves = [
+    { id: 's-1', name: 'History', bookcaseId: 'bc-first' },
+    { id: 's-2', name: 'Art', bookcaseId: 'bc-second' },
+  ];
+  saveBookcases(bookcases, storage);
+  saveShelves(shelves, storage);
+
+  // 1) Mix of shelved, unshelved, and orphaned-shelf books
+  const metas = [
+    makeBook('b-1', 'Sapiens', { shelf: 's-1', shelfName: 'History', addedAt: 1 }),
+    makeBook('b-2', 'Loose One', { addedAt: 2 }),
+    makeBook('b-3', 'Orphan Shelf Book', { shelf: 's-deleted', shelfName: 'Gone', addedAt: 3 }),
+  ];
+
+  const withUnshelved = layout(metas, { group: 'shelves', order: 'added', shelves, bookcases });
+  assert.equal(withUnshelved.bookcases[0].rows.length, 2);
+  const uRow = withUnshelved.bookcases[0].rows[1];
+  assert.equal(uRow.key, 'unshelved');
+  assert.equal(uRow.label, 'Unshelved');
+  assert.equal(uRow.shelfId, null);
+  assert.equal(uRow.unshelved, true);
+  assert.equal(uRow.bookcaseId, 'bc-first');
+  assert.equal(uRow.bookcaseName, 'Main Study');
+  assert.equal(uRow.bookcaseFrame, 'oak');
+  assert.deepEqual(
+    uRow.metas.map((m) => m.id),
+    ['b-2', 'b-3'],
+  );
+  // Second bookcase never gets an Unshelved row
+  assert.equal(withUnshelved.bookcases[1].rows.length, 1);
+  // Persisted shelves in storage remain completely untouched (no fake Unshelved shelf)
+  assert.deepEqual(loadShelves(storage), shelves);
+
+  // 2) Assign all unshelved books to real shelves -> Unshelved row vanishes automatically
+  metas[1].shelf = 's-1';
+  metas[1].shelfName = 'History';
+  metas[2].shelf = 's-2';
+  metas[2].shelfName = 'Art';
+  const allShelved = layout(metas, { group: 'shelves', order: 'added', shelves, bookcases });
+  assert.equal(allShelved.bookcases[0].rows.length, 1);
+  assert.equal(allShelved.bookcases[0].rows[0].shelfId, 's-1');
+  assert.equal(allShelved.rows.some((r) => r.key === 'unshelved' || r.unshelved), false);
+
+  // 3) Zero shelves, only unshelved books -> books still appear in layout.bookcases[0].rows as Unshelved
+  const noShelves = layout([makeBook('b-9', 'Solo', { addedAt: 9 })], { group: 'shelves', order: 'added', shelves: [], bookcases });
+  assert.equal(noShelves.bookcases[0].rows.length, 1);
+  assert.equal(noShelves.bookcases[0].rows[0].key, 'unshelved');
+  assert.equal(noShelves.bookcases[0].rows[0].unshelved, true);
+  assert.deepEqual(
+    noShelves.bookcases[0].rows[0].metas.map((m) => m.id),
+    ['b-9'],
   );
 });
 

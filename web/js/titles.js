@@ -248,12 +248,12 @@ export class Titles {
   /** Follow the shelf (p: where it stands, in books). True while there is something to draw. */
   update(dt, p) {
     const { app, list, look } = this;
-    const reading = app.reader.isOpen && app.reader.phase !== 'closing';
+    const hide = (app.reader.isOpen && app.reader.phase !== 'closing') || (app.shelf && app.shelf.viewLevel !== 'shelf');
     let busy = false;
     const was = this.away;
-    if (this.away !== (reading ? 1 : 0)) {
-      this.away = dt > 0 ? smoothDamp(this.away, reading ? 1 : 0, this.awayV, reading ? 0.2 : 0.26, dt) : reading ? 1 : 0;
-      if (Math.abs(this.away - (reading ? 1 : 0)) < 0.002) this.away = reading ? 1 : 0;
+    if (this.away !== (hide ? 1 : 0)) {
+      this.away = dt > 0 ? smoothDamp(this.away, hide ? 1 : 0, this.awayV, hide ? 0.2 : 0.26, dt) : hide ? 1 : 0;
+      if (Math.abs(this.away - (hide ? 1 : 0)) < 0.002) this.away = hide ? 1 : 0;
     }
     if (this.fresh > 0) {
       this.fresh = Math.max(0, this.fresh - dt * 4.5);

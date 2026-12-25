@@ -239,7 +239,10 @@ export function layout(metas, { group = 'none', order = 'added', reverse = false
     const migrated = migrateBookcasesAndShelves(bookcases, shelves);
     const rows = [];
     const layoutBookcases = [];
-    for (const bc of migrated.bookcases) {
+    const validShelfIds = new Set(migrated.shelves.map((s) => s.id));
+    const unshelved = metas.filter((m) => !m.shelf || !validShelfIds.has(m.shelf));
+    for (let bi = 0; bi < migrated.bookcases.length; bi++) {
+      const bc = migrated.bookcases[bi];
       const bcShelves = migrated.shelves.filter((s) => s.bookcaseId === bc.id);
       const bcRows = bcShelves.map((s) => {
         const r = shelfRow(s, metas.filter((m) => m.shelf === s.id), sort);
@@ -248,24 +251,25 @@ export function layout(metas, { group = 'none', order = 'added', reverse = false
         r.bookcaseFrame = bc.frame;
         return r;
       });
+      if (bi === 0 && unshelved.length > 0) {
+        bcRows.push({
+          key: 'unshelved',
+          label: 'Unshelved',
+          shelfId: null,
+          unshelved: true,
+          bookcaseId: bc.id,
+          bookcaseName: bc.name,
+          bookcaseFrame: bc.frame,
+          metas: sort(unshelved),
+          sections: null,
+        });
+      }
       rows.push(...bcRows);
       layoutBookcases.push({
         id: bc.id,
         name: bc.name,
         frame: bc.frame,
         rows: bcRows,
-      });
-    }
-    const loose = metas.filter((m) => !m.shelf || !migrated.shelves.some((s) => s.id === m.shelf));
-    if (loose.length || !rows.length) {
-      rows.push({
-        key: 'shelf:none',
-        shelfId: null,
-        bookcaseId: null,
-        bookcaseName: null,
-        bookcaseFrame: null,
-        label: migrated.shelves.length ? 'Not on a shelf' : 'All books',
-        metas: sort(loose),
       });
     }
     return { mode: 'case', rows, bookcases: layoutBookcases };

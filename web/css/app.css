@@ -185,6 +185,7 @@ body[data-mode='reading'] .cap,
 #settings-btn[aria-pressed='true'],
 #details-btn[aria-pressed='true'],
 #now-btn[aria-pressed='true'],
+#bookcase-btn[aria-pressed='true'],
 #rb-mag[aria-pressed='true'],
 .toggle[aria-pressed='true'] {
   background: var(--fill2);
