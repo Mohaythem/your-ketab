@@ -45,7 +45,6 @@ export class UI {
     on('rb-redo', () => r().undo(true));
     on('rb-mag', () => this.app.toggleMagnifier());
     on('rb-pages', () => this.toggleGoto());
-    on('bookcase-btn', () => this.app.shelf && this.app.shelf.cycleView());
     on('bar-name', () => {
       if (this.app.reader.isOpen) this.openBook();
       else this.openShelfPanel(this.app.shelf.rows[this.app.shelf.r]);
@@ -172,27 +171,12 @@ export class UI {
     this.syncName();
   }
 
-  syncBookcaseBtn() {
-    const btn = $('bookcase-btn');
-    if (!btn) return;
-    const app = this.app;
-    const show = !this.reading && app.group === 'shelves' && (app.shelves.length > 1 || app.bookcases.length > 1);
-    btn.hidden = !show;
-    if (!show) return;
-    const level = app.shelf ? app.shelf.viewLevel : 'shelf';
-    btn.setAttribute('aria-pressed', String(level !== 'shelf'));
-    const label = level === 'shelf' ? 'View bookcase' : level === 'bookcase' && app.bookcases.length > 1 ? 'View all bookcases' : 'Back to shelf';
-    nameIt(btn, label);
-  }
-
   syncName() {
     const m = this.reading && this.app.reader.meta;
-    const inOverview = !this.reading && this.app.shelf && this.app.shelf.viewLevel !== 'shelf';
-    const name = m ? m.title : this.reading || inOverview ? '' : this.shelfName;
+    const name = m ? m.title : this.reading ? '' : this.shelfName;
     $('bar-name').textContent = name || '';
     $('bar-name').hidden = !name;
     this.syncFinder();
-    this.syncBookcaseBtn();
     $('type-btn').hidden = !(m && m.text);
     nameIt($('now-btn'), this.reading ? 'Contents and notes' : 'All books');
     nameIt($('find-btn'), this.reading ? 'Search in this book' : 'Search your books');

@@ -164,7 +164,6 @@ class App {
     this.setTheme(null, true);
     this.ui.setSortLabel(this.arrangeLabel());
     this.shelf.onRowChange = (row) => this.onRowChange(row);
-    this.shelf.onViewChange = () => this.onViewChange();
     this.shelf.setPlank(this.plank, this.theme === 'dark');
     this.resize();
     this.bindInput();
@@ -851,11 +850,6 @@ class App {
     this.ui.setShelfName && this.ui.setShelfName(this.shelf.mode === 'case' ? row.label : null);
   }
 
-  onViewChange() {
-    this.ui.syncName();
-    this.invalidate();
-  }
-
   sortedMetas() {
     return sortBooks(this.metas, this.sort, this.reverse, this.marks);
   }
@@ -880,7 +874,6 @@ class App {
   setTheme(look, now = false) {
     this.ui.setTheme(this.theme);
     this.palette.set(this.theme, look, now);
-    if (this.shelf) this.shelf.syncCabinetTheme();
     this.invalidate();
   }
 
@@ -895,7 +888,6 @@ class App {
 
   selectBook(id) {
     if (this.reader.isOpen) return;
-    if (this.shelf.viewLevel !== 'shelf') this.shelf.setViewLevel('shelf');
     this.shelf.selectById(id);
   }
 
@@ -1556,32 +1548,19 @@ class App {
       if (beside && this.reader.gesture) this.reader.gesture.quiet = true;
       return;
     }
-    if (e.pointerType === 'touch') {
-      this.shelfTouches = this.shelfTouches || new Map();
-      this.shelfTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (this.shelfTouches.size === 2 && this.shelf.canOverview()) {
-        const [a, b] = [...this.shelfTouches.values()];
-        this.shelfPinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, acted: false };
-        this.shelfPointer = null;
-        clearTimeout(this.liftTimer);
-        return;
-      }
-    }
     const sp = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: performance.now(), moved: false, lx: e.clientX, ly: e.clientY, lt: performance.now(), vx: 0, vy: 0, type: e.pointerType, axis: null, lift: false };
     this.shelfPointer = sp;
-    // press and hold a book to lift it and carry it to a new place (shelf close-up mode only)
+    // press and hold a book to lift it and carry it to a new place
     clearTimeout(this.liftTimer);
-    if (this.shelf.viewLevel === 'shelf') {
-      this.liftTimer = setTimeout(() => {
-        if (this.shelfPointer !== sp || sp.moved || this.reader.isOpen || this.shelf.viewLevel !== 'shelf') return;
-        const hit = this.shelf.pick(this.ndc(sp.x0, sp.y0));
-        if (!hit || !hit.entry || hit.entry.row !== this.shelf.r) return;
-        if (this.shelf.liftStart(hit.entry, sp.x0)) {
-          sp.lift = true;
-          navigator.vibrate && navigator.vibrate(8);
-        }
-      }, this.liftMs || 430);
-    }
+    this.liftTimer = setTimeout(() => {
+      if (this.shelfPointer !== sp || sp.moved || this.reader.isOpen) return;
+      const hit = this.shelf.pick(this.ndc(sp.x0, sp.y0));
+      if (!hit || !hit.entry || hit.entry.row !== this.shelf.r) return;
+      if (this.shelf.liftStart(hit.entry, sp.x0)) {
+        sp.lift = true;
+        navigator.vibrate && navigator.vibrate(8);
+      }
+    }, this.liftMs || 430);
   }
 
   onPointerMove(e) {
@@ -1611,23 +1590,6 @@ class App {
       this.reader.pointerMove(e);
       return;
     }
-    if (e.pointerType === 'touch' && this.shelfTouches && this.shelfTouches.has(e.pointerId)) {
-      this.shelfTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (this.shelfPinch && this.shelfTouches.size >= 2) {
-        if (!this.shelfPinch.acted) {
-          const [a, b] = [...this.shelfTouches.values()];
-          const ratio = Math.hypot(a.x - b.x, a.y - b.y) / this.shelfPinch.d0;
-          if (ratio < 0.8) {
-            this.shelf.stepViewOut();
-            this.shelfPinch.acted = true;
-          } else if (ratio > 1.24) {
-            this.shelf.stepViewIn();
-            this.shelfPinch.acted = true;
-          }
-        }
-        return;
-      }
-    }
     const sp = this.shelfPointer;
     if (sp && sp.id === e.pointerId) {
       const dx = e.clientX - sp.x0;
@@ -1647,23 +1609,13 @@ class App {
         sp.moved = true;
         clearTimeout(this.liftTimer);
         this.clearPeek();
-        if (this.shelf.viewLevel === 'bookcase') {
-          sp.axis = 'case-y';
-          this.shelf.caseDragStart();
-        } else if (this.shelf.viewLevel === 'room') {
-          sp.axis = 'room-x';
-          this.shelf.roomDragStart();
-        } else {
-          // up and down moves between the bookcase's shelves; sideways browses
-          sp.axis = this.shelf.mode === 'case' && Math.abs(dy) > Math.abs(dx) * 1.2 ? 'y' : 'x';
-          if (sp.axis === 'y') this.shelf.rowDragStart();
-          else this.shelf.dragStart();
-        }
+        // up and down moves between the bookcase's shelves; sideways browses
+        sp.axis = this.shelf.mode === 'case' && Math.abs(dy) > Math.abs(dx) * 1.2 ? 'y' : 'x';
+        if (sp.axis === 'y') this.shelf.rowDragStart();
+        else this.shelf.dragStart();
       }
       if (sp.moved) {
-        if (sp.axis === 'case-y') this.shelf.caseDragMove(dy);
-        else if (sp.axis === 'room-x') this.shelf.roomDragMove(dx);
-        else if (sp.axis === 'y') this.shelf.rowDragMove(dy);
+        if (sp.axis === 'y') this.shelf.rowDragMove(dy);
         else this.shelf.dragMove(dx);
       }
       return;
@@ -1680,10 +1632,6 @@ class App {
       this.reader.pointerUp(e);
       return;
     }
-    if (this.shelfTouches && this.shelfTouches.has(e.pointerId)) {
-      this.shelfTouches.delete(e.pointerId);
-      if (this.shelfTouches.size < 2) this.shelfPinch = null;
-    }
     const sp = this.shelfPointer;
     if (!sp || sp.id !== e.pointerId) return;
     this.shelfPointer = null;
@@ -1694,29 +1642,11 @@ class App {
     }
     if (sp.moved) {
       const still = performance.now() - sp.lt > 80;
-      if (sp.axis === 'case-y') this.shelf.caseDragEnd(still ? 0 : sp.vy);
-      else if (sp.axis === 'room-x') this.shelf.roomDragEnd(still ? 0 : sp.vx);
-      else if (sp.axis === 'y') this.shelf.rowDragEnd(still ? 0 : sp.vy);
+      if (sp.axis === 'y') this.shelf.rowDragEnd(still ? 0 : sp.vy);
       else this.shelf.dragEnd(still ? 0 : sp.vx);
       return;
     }
     if (e.type === 'pointercancel') return;
-    if (this.shelf.viewLevel === 'room') {
-      const hit = this.shelf.pick(this.ndc(e.clientX, e.clientY));
-      if (hit && hit.bookcase) this.shelf.setViewLevel('bookcase', { bookcaseIndex: hit.bookcase.index });
-      return;
-    }
-    if (this.shelf.viewLevel === 'bookcase') {
-      const hit = this.shelf.pick(this.ndc(e.clientX, e.clientY));
-      if (hit && hit.bay) {
-        this.shelf.setViewLevel('shelf', { rowIndex: hit.bay.rowIndex });
-        if (hit.bay.entry) {
-          const idx = this.shelf.entryIndex(hit.bay.entry);
-          if (idx >= 0) this.shelf.select(idx);
-        }
-      }
-      return;
-    }
     // tap / click on the shelf: the face-out book opens; a spine is brought forward first; a section's label
     // brings that section; a shelf's name plate opens the shelf's settings
     // a flag on the face-out book: the first tap raises it, a second opens the book there
@@ -1781,28 +1711,6 @@ class App {
       this.reader.wheel(e);
       return;
     }
-    // Ctrl+Scroll / touchpad pinch steps smoothly between Shelf <-> Bookcase <-> Room
-    if (e.ctrlKey || e.metaKey) {
-      const dy = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
-      const now = performance.now();
-      if (Math.abs(dy) > 1.5 && now - (this.viewZoomT || 0) > 360) {
-        this.viewZoomT = now;
-        if (dy > 0) this.shelf.stepViewOut();
-        else this.shelf.stepViewIn();
-      }
-      return;
-    }
-    if (this.shelf.viewLevel === 'bookcase') {
-      const dy = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
-      this.shelf.scrollCase(dy);
-      return;
-    }
-    if (this.shelf.viewLevel === 'room') {
-      const raw = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-      const d = e.deltaMode === 1 ? raw * 30 : raw;
-      this.shelf.scrollRoom(d);
-      return;
-    }
     // in the bookcase, a vertical wheel moves between shelves (one shelf per gesture)
     if (this.shelf.mode === 'case' && Math.abs(e.deltaY) > Math.abs(e.deltaX) * 1.5) {
       const now = performance.now();
@@ -1821,10 +1729,6 @@ class App {
     if (e.key === 'Escape') {
       if (this.ui.escape()) return;
       if (this.peek) return this.clearPeek();
-      if (!this.reader.isOpen && this.shelf.stepViewOut()) {
-        e.preventDefault();
-        return;
-      }
     }
     if (e.key === '/' || ((e.ctrlKey || e.metaKey) && ((e.key || '').toLowerCase() === 'f' || e.code === 'KeyF'))) {
       if (this.metas.length) this.ui.openSearch();
@@ -1853,30 +1757,23 @@ class App {
     }
     switch (e.key) {
       case 'ArrowRight':
-        if (this.shelf.viewLevel === 'room') this.shelf.scrollRoom(140);
-        else if (this.shelf.viewLevel === 'shelf') this.shelf.step(1);
+        this.shelf.step(1);
         e.preventDefault();
         break;
       case 'ArrowLeft':
-        if (this.shelf.viewLevel === 'room') this.shelf.scrollRoom(-140);
-        else if (this.shelf.viewLevel === 'shelf') this.shelf.step(-1);
+        this.shelf.step(-1);
         e.preventDefault();
         break;
       case 'ArrowDown':
       case 'ArrowUp':
-        if (this.shelf.viewLevel === 'bookcase') {
-          this.shelf.scrollCase(e.key === 'ArrowDown' ? 120 : -120);
-          e.preventDefault();
-        } else if (this.shelf.mode === 'case' && this.shelf.viewLevel === 'shelf') {
+        if (this.shelf.mode === 'case') {
           this.shelf.stepRow(e.key === 'ArrowDown' ? 1 : -1);
           e.preventDefault();
         }
         break;
       case 'Enter':
       case ' ':
-        if (this.shelf.viewLevel === 'room') this.shelf.setViewLevel('bookcase');
-        else if (this.shelf.viewLevel === 'bookcase') this.shelf.setViewLevel('shelf');
-        else this.openSelected();
+        this.openSelected();
         e.preventDefault();
         break;
       case 'd':
@@ -1938,10 +1835,7 @@ class App {
     if (this.reader.update(dt, this.clock)) busy = true;
     if (this.magnifier.enabled && this.magnifier.update(dt)) busy = true;
     const lightFps = this.lighting.update(dt);
-    if (this.palette.update(dt, this.lighting.evening)) {
-      busy = true;
-      if (this.shelf.viewT > 0.005) this.shelf.syncCabinetTheme();
-    }
+    if (this.palette.update(dt, this.lighting.evening)) busy = true;
     if (this.lighting.candleLit && t - (this.lightUiT || 0) > 0.5) {
       this.lightUiT = t;
       this.ui.syncLight(this.lighting);
@@ -1960,24 +1854,14 @@ class App {
     if (this.titles.update(dt, this.shelf.p)) busy = true;
     if (this.peek) this.placePeek();
 
-    // Attenuate close-up ground veil and table lamp smoothly when zoomed out to bookcase/room view
-    if (!this.reader.active) {
-      this.stage.strength = 1 - this.shelf.viewT;
-      if (this.lamps) this.lamps.group.visible = this.shelf.viewT < 0.25;
-    } else if (this.lamps) {
-      this.lamps.group.visible = true;
-    }
-
-    // camera: zoom/pan while reading, or smooth bookcase/room overview pullback
+    // camera: zoom/pan while reading
     const cam = this.camera;
     const z = this.reader.isOpen ? this.reader.zoom : 1;
-    const target = this.reader.isOpen ? this.cameraBase : this.shelf.cameraTarget();
-    const tx = target.x + (this.reader.isOpen ? this.reader.pan.x : 0);
-    const ty = target.y + (this.reader.isOpen ? this.reader.pan.y : 0);
-    const tz = target.z;
-    if (cam.zoom !== z || cam.position.x !== tx || cam.position.y !== ty || cam.position.z !== tz) {
+    const px = this.reader.isOpen ? this.reader.pan.x : 0;
+    const py = this.reader.isOpen ? this.reader.pan.y : 0;
+    if (cam.zoom !== z || cam.position.x !== this.cameraBase.x + px || cam.position.y !== this.cameraBase.y + py) {
       cam.zoom = z;
-      cam.position.set(tx, ty, tz);
+      cam.position.set(this.cameraBase.x + px, this.cameraBase.y + py, this.cameraBase.z);
       cam.updateProjectionMatrix();
       this.stage.stale = true;
       busy = true;

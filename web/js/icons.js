@@ -11,7 +11,6 @@ export const ICON = {
   // the library
   index: svg(`<path d="M9.2 6.4h11M9.2 12h11M9.2 17.6h11"/>${dot(4.8, 6.4)}${dot(4.8, 12)}${dot(4.8, 17.6)}`),
   arrange: svg('<path d="M8 19.2V5M4.2 8.8 8 5l3.8 3.8M16 4.8V19M12.2 15.2 16 19l3.8-3.8"/>'),
-  bookcase: svg('<rect x="4" y="3.8" width="16" height="16.4" rx="1.6"/><path d="M4 9.3h16M4 14.8h16M8.2 6.2v3.1M11.4 5.8v3.5M14.8 11.4v3.4M9.4 16.8v3.4"/>'),
   plus: svg('<path d="M12 4.8v14.4M4.8 12h14.4"/>'),
   file: svg('<path d="M6.3 3.6h7.4L18 7.9v12.5H6.3zM13.5 3.8V8.2h4.3"/>'),
   folder: svg('<path d="M3.4 18.8V5.6h6.1l2 2.5h9.1v10.7z"/>'),
