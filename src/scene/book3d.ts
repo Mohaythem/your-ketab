@@ -99,7 +99,7 @@ export class Book3D {
     const halfD = depth / 2;
     const spineColor = resolveSpineColor(this.book);
 
-    const spineTex = createSpineTexture(this.book);
+    const spineTex = createSpineTexture(this.book, this.dimensions);
     const coverTex = createCoverTexture(this.book);
     this.ownedTextures.push(spineTex, coverTex);
 
@@ -170,7 +170,7 @@ export class Book3D {
       spineRadius,
       spineRadius,
       height,
-      14,
+      16,
       1,
       false,
       -Math.PI / 2,

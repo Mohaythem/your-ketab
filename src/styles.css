@@ -499,7 +499,9 @@ body[data-mode='reading'][data-chrome='hidden'][data-tool] #tray-mini {
 }
 .room {
   display: flex;
+  align-items: center;
   justify-content: space-between;
+  flex-wrap: nowrap;
   gap: 8px;
   margin-top: 16px;
 }
@@ -507,6 +509,10 @@ body[data-mode='reading'][data-chrome='hidden'][data-tool] #tray-mini {
   display: flex;
   flex-wrap: wrap;
   gap: 9px;
+}
+.room .swatches {
+  flex-wrap: nowrap;
+  align-items: center;
 }
 #lp-board {
   gap: 8px;

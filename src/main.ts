@@ -2,6 +2,7 @@ import './styles.css';
 import { getBridge } from './bridge';
 import type { Book, BookFormat, Bookmark, InkStroke, PlatformBridge, Shelf } from './bridge';
 import { Stage } from './scene/stage';
+import { preloadEditorialFonts } from './scene/textures';
 import { DEFAULT_ATMOSPHERE, parseAtmosphereSettings } from './scene/paper-presets';
 import type { AtmosphereSettings } from './scene/paper-presets';
 import { cleanFilename, deriveSpineColor, extractPdfMetadata } from './reader/pdf-meta';
@@ -22,6 +23,7 @@ async function bootstrap(): Promise<void> {
   if (!canvas) throw new Error('Missing #stage canvas element');
 
   hydrateIcons();
+  void preloadEditorialFonts();
 
   const stage = new Stage(canvas);
   const bridge = getBridge();
