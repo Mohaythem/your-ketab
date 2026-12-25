@@ -1,4 +1,21 @@
 import type { Book, Shelf } from '../bridge';
+import { ICON, nameIt } from './icons';
+import { spineSize } from './ui-pictures';
+import {
+  $,
+  choose,
+  closeAllPopovers,
+  closeOtherPopovers,
+  closeSlidePanel,
+  esc,
+  getPanelMode,
+  openSlidePanel,
+  placePop,
+  registerPopover,
+  searchField,
+  showToast as sharedShowToast,
+  typing,
+} from './ui-common';
 
 export type SortMode = 'recent' | 'title' | 'author' | 'pages';
 
@@ -11,265 +28,250 @@ export interface LibraryUIHandlers {
   onCreateShelf: (name: string) => Promise<void>;
   onSortChange: (sort: SortMode) => void;
   onSearchChange: (query: string) => void;
+  onSelectBook: (book: Book) => void;
   onMoveBookToShelf: (bookId: string, shelfId: string | null) => Promise<void>;
   onToggleBookRtl: (bookId: string, rtl: boolean) => Promise<void>;
   onDeleteBook: (bookId: string) => Promise<void>;
   onOpenBook: (book: Book) => void;
   onCloseInspector: () => void;
   onClearFilters: () => void;
+  onReaderNowClick?: () => void;
+  onReaderFindClick?: () => void;
+  onReaderDetailsClick?: () => void;
+  onReaderExportPdf?: () => void;
 }
 
-function getEl<T extends HTMLElement>(id: string): T {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`Missing required DOM element #${id}`);
-  return el as T;
-}
+const ORDER_ITEMS: ReadonlyArray<{ key: SortMode; label: string }> = [
+  { key: 'recent', label: 'Recent' },
+  { key: 'title', label: 'Title' },
+  { key: 'author', label: 'Author' },
+  { key: 'pages', label: 'Pages' },
+];
 
 export class LibraryUI {
   private readonly handlers: LibraryUIHandlers;
 
-  private readonly hudTop: HTMLElement;
-  private readonly hudBottom: HTMLElement;
-  private readonly webPdfInput: HTMLInputElement;
-  private readonly libraryCount: HTMLElement;
-  private readonly btnAddMenu: HTMLButtonElement;
-  private readonly addMenuPopover: HTMLElement;
-  private readonly btnAddPdfs: HTMLButtonElement;
-  private readonly btnAddFolder: HTMLButtonElement;
-  private readonly shelfSearchWrap: HTMLElement;
-  private readonly btnShelfSearch: HTMLButtonElement;
-  private readonly btnArrangeMenu: HTMLButtonElement;
-  private readonly arrangePopover: HTMLElement;
-  private readonly arrangeClose: HTMLButtonElement;
-  private readonly shelfSelect: HTMLSelectElement;
-  private readonly btnNewShelf: HTMLButtonElement;
-  private readonly sortSelect: HTMLSelectElement;
-  private readonly searchInput: HTMLInputElement;
+  private readonly fileInput: HTMLInputElement;
+  private readonly folderInput: HTMLInputElement;
+  private readonly nowBtn: HTMLButtonElement;
+  private readonly findBtn: HTMLButtonElement;
+  private readonly sortBtn: HTMLButtonElement;
+  private readonly barName: HTMLButtonElement;
+  private readonly detailsBtn: HTMLButtonElement;
+  private readonly addBtn: HTMLButtonElement;
+  private readonly settingsBtn: HTMLButtonElement;
 
-  private readonly emptyState: HTMLElement;
-  private readonly emptyTitle: HTMLElement;
-  private readonly emptySubtitle: HTMLElement;
-  private readonly emptyActions: HTMLElement;
-  private readonly emptyFilterActions: HTMLElement;
-  private readonly emptyBtnSamples: HTMLButtonElement;
-  private readonly emptyBtnPdfs: HTMLButtonElement;
-  private readonly emptyBtnFolder: HTMLButtonElement;
-  private readonly emptyBtnClear: HTMLButtonElement;
+  private readonly emptySection: HTMLElement;
+  private readonly emptyAddBtn: HTMLButtonElement;
+  private readonly emptyFolderBtn: HTMLButtonElement;
+  private readonly emptySamplesBtn: HTMLButtonElement;
 
-  private readonly inspector: HTMLElement;
-  private readonly inspectorClose: HTMLButtonElement;
-  private readonly inspectorCover: HTMLElement;
-  private readonly inspectorTitle: HTMLElement;
-  private readonly inspectorAuthor: HTMLElement;
-  private readonly inspectorPages: HTMLElement;
-  private readonly inspectorFormat: HTMLElement;
-  private readonly inspectorRtlBtn: HTMLButtonElement;
-  private readonly inspectorShelfSelect: HTMLSelectElement;
-  private readonly inspectorOpenBtn: HTMLButtonElement;
-  private readonly inspectorDeleteBtn: HTMLButtonElement;
+  private readonly addMenu: HTMLElement;
+  private readonly addFilesBtn: HTMLButtonElement;
+  private readonly addFolderBtn: HTMLButtonElement;
 
-  private readonly shelfModal: HTMLElement;
-  private readonly shelfModalForm: HTMLFormElement;
-  private readonly shelfNameInput: HTMLInputElement;
-  private readonly shelfModalCancel: HTMLButtonElement;
+  private readonly arrangePop: HTMLElement;
+  private readonly apGroup: HTMLElement;
+  private readonly apOrder: HTMLElement;
+  private readonly apShelves: HTMLElement;
 
-  private readonly hoverTooltip: HTMLElement;
-  private readonly hoverTitle: HTMLElement;
-  private readonly hoverAuthor: HTMLElement;
+  private readonly panel: HTMLElement;
+  private readonly panelBody: HTMLElement;
+  private readonly panelClose: HTMLButtonElement;
 
-  private readonly statusLine: HTMLElement;
-  private readonly toastContainer: HTMLElement;
-
-  private currentBook: Book | null = null;
+  private books: Book[] = [];
   private shelves: Shelf[] = [];
+  private activeShelfId = 'all';
+  private sortMode: SortMode = 'recent';
+  private currentBook: Book | null = null;
+  private hoveredBook: Book | null = null;
   private shelfModeVisible = true;
-  private addMenuOpen = false;
-  private arrangeOpen = false;
-  private searchExpanded = false;
-  private lastCounts = { total: 0, visible: 0, hasFilter: false };
+  private runtimeStatus = '';
 
   constructor(handlers: LibraryUIHandlers) {
     this.handlers = handlers;
 
-    this.hudTop = getEl<HTMLElement>('hud-top');
-    this.hudBottom = getEl<HTMLElement>('hud-bottom');
-    this.webPdfInput = getEl<HTMLInputElement>('web-file-input');
-    this.libraryCount = getEl<HTMLElement>('library-count');
-    this.btnAddMenu = getEl<HTMLButtonElement>('btn-add-menu');
-    this.addMenuPopover = getEl<HTMLElement>('add-menu-popover');
-    this.btnAddPdfs = getEl<HTMLButtonElement>('btn-add-pdfs');
-    this.btnAddFolder = getEl<HTMLButtonElement>('btn-add-folder');
-    this.shelfSearchWrap = getEl<HTMLElement>('shelf-search-wrap');
-    this.btnShelfSearch = getEl<HTMLButtonElement>('btn-shelf-search');
-    this.btnArrangeMenu = getEl<HTMLButtonElement>('btn-arrange-menu');
-    this.arrangePopover = getEl<HTMLElement>('arrange-popover');
-    this.arrangeClose = getEl<HTMLButtonElement>('arrange-close');
-    this.shelfSelect = getEl<HTMLSelectElement>('shelf-select');
-    this.btnNewShelf = getEl<HTMLButtonElement>('btn-new-shelf');
-    this.sortSelect = getEl<HTMLSelectElement>('sort-select');
-    this.searchInput = getEl<HTMLInputElement>('search-input');
+    this.fileInput = $<HTMLInputElement>('file-input');
+    this.folderInput = $<HTMLInputElement>('folder-input');
+    this.nowBtn = $<HTMLButtonElement>('now-btn');
+    this.findBtn = $<HTMLButtonElement>('find-btn');
+    this.sortBtn = $<HTMLButtonElement>('sort-btn');
+    this.barName = $<HTMLButtonElement>('bar-name');
+    this.detailsBtn = $<HTMLButtonElement>('details-btn');
+    this.addBtn = $<HTMLButtonElement>('add-btn');
+    this.settingsBtn = $<HTMLButtonElement>('settings-btn');
 
-    this.emptyState = getEl<HTMLElement>('empty-state');
-    this.emptyTitle = getEl<HTMLElement>('empty-title');
-    this.emptySubtitle = getEl<HTMLElement>('empty-subtitle');
-    this.emptyActions = getEl<HTMLElement>('empty-actions');
-    this.emptyFilterActions = getEl<HTMLElement>('empty-filter-actions');
-    this.emptyBtnSamples = getEl<HTMLButtonElement>('empty-btn-samples');
-    this.emptyBtnPdfs = getEl<HTMLButtonElement>('empty-btn-pdfs');
-    this.emptyBtnFolder = getEl<HTMLButtonElement>('empty-btn-folder');
-    this.emptyBtnClear = getEl<HTMLButtonElement>('empty-btn-clear');
+    this.emptySection = $<HTMLElement>('empty');
+    this.emptyAddBtn = $<HTMLButtonElement>('empty-add');
+    this.emptyFolderBtn = $<HTMLButtonElement>('empty-folder');
+    this.emptySamplesBtn = $<HTMLButtonElement>('empty-samples');
 
-    this.inspector = getEl<HTMLElement>('book-inspector');
-    this.inspectorClose = getEl<HTMLButtonElement>('inspector-close');
-    this.inspectorCover = getEl<HTMLElement>('inspector-cover');
-    this.inspectorTitle = getEl<HTMLElement>('inspector-title');
-    this.inspectorAuthor = getEl<HTMLElement>('inspector-author');
-    this.inspectorPages = getEl<HTMLElement>('inspector-pages');
-    this.inspectorFormat = getEl<HTMLElement>('inspector-format');
-    this.inspectorRtlBtn = getEl<HTMLButtonElement>('inspector-rtl-btn');
-    this.inspectorShelfSelect = getEl<HTMLSelectElement>('inspector-shelf-select');
-    this.inspectorOpenBtn = getEl<HTMLButtonElement>('inspector-open-btn');
-    this.inspectorDeleteBtn = getEl<HTMLButtonElement>('inspector-delete-btn');
+    this.addMenu = $<HTMLElement>('add-menu');
+    this.addFilesBtn = $<HTMLButtonElement>('add-files');
+    this.addFolderBtn = $<HTMLButtonElement>('add-folder-btn');
 
-    this.shelfModal = getEl<HTMLElement>('shelf-modal');
-    this.shelfModalForm = getEl<HTMLFormElement>('shelf-modal-form');
-    this.shelfNameInput = getEl<HTMLInputElement>('shelf-name-input');
-    this.shelfModalCancel = getEl<HTMLButtonElement>('shelf-modal-cancel');
+    this.arrangePop = $<HTMLElement>('arrange-pop');
+    this.apGroup = $<HTMLElement>('ap-group');
+    this.apOrder = $<HTMLElement>('ap-order');
+    this.apShelves = $<HTMLElement>('ap-shelves');
 
-    this.hoverTooltip = getEl<HTMLElement>('hover-tooltip');
-    this.hoverTitle = getEl<HTMLElement>('hover-title');
-    this.hoverAuthor = getEl<HTMLElement>('hover-author');
+    this.panel = $<HTMLElement>('panel');
+    this.panelBody = $<HTMLElement>('panel-body');
+    this.panelClose = $<HTMLButtonElement>('panel-close');
 
-    this.statusLine = getEl<HTMLElement>('status-line');
-    this.toastContainer = getEl<HTMLElement>('toast-container');
+    registerPopover('add-menu', () => this.setAddMenuOpen(false));
+    registerPopover('arrange-pop', () => this.setArrangeOpen(false));
 
+    this.buildArrangeOrder();
     this.bindEvents();
   }
 
+  private buildArrangeOrder(): void {
+    this.apOrder.insertAdjacentHTML(
+      'beforeend',
+      ORDER_ITEMS.map(
+        (o) =>
+          `<button type="button" role="radio" data-order="${o.key}" aria-checked="false">${ICON.check}<span>${esc(o.label)}</span></button>`,
+      ).join(''),
+    );
+  }
+
   private bindEvents(): void {
-    this.btnAddMenu.addEventListener('click', (e) => {
+    this.addBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      this.setAddMenuOpen(!this.addMenuOpen);
+      this.setAddMenuOpen(this.addMenu.hidden);
     });
 
-    this.btnAddPdfs.addEventListener('click', () => {
+    this.addFilesBtn.addEventListener('click', () => {
       this.setAddMenuOpen(false);
       this.handlers.onAddPdfs();
     });
-    this.btnAddFolder.addEventListener('click', () => {
+
+    this.addFolderBtn.addEventListener('click', () => {
       this.setAddMenuOpen(false);
       this.handlers.onAddFolder();
     });
-    this.emptyBtnPdfs.addEventListener('click', () => this.handlers.onAddPdfs());
-    this.emptyBtnFolder.addEventListener('click', () => this.handlers.onAddFolder());
-    this.emptyBtnSamples.addEventListener('click', () => this.handlers.onLoadSampleBooks());
-    this.emptyBtnClear.addEventListener('click', () => this.handlers.onClearFilters());
 
-    this.btnShelfSearch.addEventListener('click', (e) => {
+    this.emptyAddBtn.addEventListener('click', () => this.handlers.onAddPdfs());
+    this.emptyFolderBtn.addEventListener('click', () => this.handlers.onAddFolder());
+    this.emptySamplesBtn.addEventListener('click', () => this.handlers.onLoadSampleBooks());
+
+    this.fileInput.addEventListener('change', () => {
+      if (this.fileInput.files && this.fileInput.files.length > 0) {
+        this.handlers.onWebFilesSelected(this.fileInput.files);
+      }
+    });
+
+    this.folderInput.addEventListener('change', () => {
+      if (this.folderInput.files && this.folderInput.files.length > 0) {
+        this.handlers.onWebFilesSelected(this.folderInput.files);
+      }
+    });
+
+    this.sortBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (this.searchExpanded && this.searchInput.value.trim() === '') {
-        this.setSearchExpanded(false);
-      } else {
-        this.setSearchExpanded(true);
-      }
+      this.setArrangeOpen(this.arrangePop.hidden);
     });
 
-    this.searchInput.addEventListener('blur', () => {
-      if (this.searchInput.value.trim() === '') {
-        this.setSearchExpanded(false);
-      }
+    this.apOrder.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-order]');
+      if (!btn || !btn.dataset.order) return;
+      this.sortMode = btn.dataset.order as SortMode;
+      this.handlers.onSortChange(this.sortMode);
+      this.syncArrangePop();
     });
 
-    this.btnArrangeMenu.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.setArrangeOpen(!this.arrangeOpen);
-    });
-    this.arrangeClose.addEventListener('click', () => this.setArrangeOpen(false));
-
-    this.webPdfInput.addEventListener('change', () => {
-      if (this.webPdfInput.files && this.webPdfInput.files.length > 0) {
-        this.handlers.onWebFilesSelected(this.webPdfInput.files);
-      }
-    });
-
-    this.shelfSelect.addEventListener('change', () => {
-      this.handlers.onSelectShelf(this.shelfSelect.value);
-    });
-
-    this.btnNewShelf.addEventListener('click', () => {
+    this.apGroup.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-shelf]');
+      if (!btn || btn.dataset.shelf === undefined) return;
+      this.handlers.onSelectShelf(btn.dataset.shelf);
       this.setArrangeOpen(false);
-      this.openShelfModal();
     });
 
-    this.sortSelect.addEventListener('change', () => {
-      this.handlers.onSortChange(this.sortSelect.value as SortMode);
-    });
-
-    this.searchInput.addEventListener('input', () => {
-      this.handlers.onSearchChange(this.searchInput.value);
-    });
-
-    this.inspectorClose.addEventListener('click', () => {
-      this.handlers.onCloseInspector();
-    });
-
-    this.inspectorShelfSelect.addEventListener('change', () => {
-      if (!this.currentBook) return;
-      const val = this.inspectorShelfSelect.value;
-      const shelfId = val === '' ? null : val;
-      void this.handlers.onMoveBookToShelf(this.currentBook.id, shelfId);
-    });
-
-    this.inspectorRtlBtn.addEventListener('click', () => {
-      if (!this.currentBook) return;
-      void this.handlers.onToggleBookRtl(this.currentBook.id, !this.currentBook.rtl);
-    });
-
-    this.inspectorOpenBtn.addEventListener('click', () => {
-      if (this.currentBook) {
-        this.handlers.onOpenBook(this.currentBook);
+    this.nowBtn.addEventListener('click', () => {
+      if (!this.shelfModeVisible) {
+        this.handlers.onReaderNowClick?.();
+        return;
+      }
+      if (getPanelMode() === 'index') {
+        closeSlidePanel();
+      } else {
+        this.openAllBooksPanel(false);
       }
     });
 
-    this.inspectorCover.addEventListener('dblclick', () => {
-      if (this.currentBook) {
-        this.handlers.onOpenBook(this.currentBook);
+    this.findBtn.addEventListener('click', () => {
+      if (!this.shelfModeVisible) {
+        this.handlers.onReaderFindClick?.();
+        return;
+      }
+      this.openAllBooksPanel(true);
+    });
+
+    this.detailsBtn.addEventListener('click', () => {
+      if (!this.shelfModeVisible) {
+        this.handlers.onReaderDetailsClick?.();
+        return;
+      }
+      if (getPanelMode() === 'details') {
+        this.handlers.onCloseInspector();
+        return;
+      }
+      const target = this.currentBook ?? this.books[0] ?? null;
+      if (target) {
+        this.openBookDetailsPanel(target, false);
       }
     });
 
-    this.inspectorDeleteBtn.addEventListener('click', () => {
-      if (this.currentBook) {
-        void this.handlers.onDeleteBook(this.currentBook.id);
+    this.settingsBtn.addEventListener('click', () => {
+      if (getPanelMode() === 'settings') {
+        closeSlidePanel();
+      } else {
+        this.openSettingsPanel();
       }
     });
 
-    this.shelfModalCancel.addEventListener('click', () => this.closeShelfModal());
-    this.shelfModal.addEventListener('click', (e) => {
-      if (e.target === this.shelfModal) this.closeShelfModal();
+    this.barName.addEventListener('click', () => {
+      if (!this.shelfModeVisible) {
+        this.handlers.onReaderNowClick?.();
+        return;
+      }
+      this.openAllBooksPanel(false);
     });
 
-    this.shelfModalForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const name = this.shelfNameInput.value.trim();
-      if (!name) return;
-      this.closeShelfModal();
-      void this.handlers.onCreateShelf(name);
+    this.panelClose.addEventListener('click', () => {
+      const wasDetails = getPanelMode() === 'details';
+      closeSlidePanel();
+      if (wasDetails && this.shelfModeVisible) {
+        this.handlers.onCloseInspector();
+      }
+    });
+
+    this.panelBody.addEventListener(
+      'scroll',
+      () => {
+        this.panel.toggleAttribute('data-scrolled', this.panelBody.scrollTop > 12);
+      },
+      { passive: true },
+    );
+
+    this.panel.addEventListener('keydown', (e) => {
+      const target = e.target as HTMLElement | null;
+      if (e.key !== 'Escape' && target?.matches('input, select')) {
+        e.stopPropagation();
+      }
     });
 
     window.addEventListener('pointerdown', (e) => {
       const target = e.target as Node | null;
       if (!target) return;
-      if (
-        this.addMenuOpen &&
-        !this.addMenuPopover.contains(target) &&
-        !this.btnAddMenu.contains(target)
-      ) {
+      if (!this.addMenu.hidden && !this.addMenu.contains(target) && !this.addBtn.contains(target)) {
         this.setAddMenuOpen(false);
       }
       if (
-        this.arrangeOpen &&
-        !this.arrangePopover.contains(target) &&
-        !this.btnArrangeMenu.contains(target)
+        !this.arrangePop.hidden &&
+        !this.arrangePop.contains(target) &&
+        !this.sortBtn.contains(target)
       ) {
         this.setArrangeOpen(false);
       }
@@ -277,260 +279,365 @@ export class LibraryUI {
 
     window.addEventListener('keydown', (e) => {
       if (e.defaultPrevented || !this.shelfModeVisible || e.key !== 'Escape') return;
-      if (!this.shelfModal.classList.contains('hidden')) {
-        this.closeShelfModal();
-        return;
+      if (closeAllPopovers()) return;
+      if (getPanelMode()) {
+        const wasDetails = getPanelMode() === 'details';
+        closeSlidePanel();
+        if (wasDetails) this.handlers.onCloseInspector();
       }
-      if (this.addMenuOpen || this.arrangeOpen) {
-        this.closeShelfPopovers();
-        return;
-      }
-      if (this.searchExpanded) {
-        this.searchInput.blur();
-        if (this.searchInput.value.trim() === '') {
-          this.setSearchExpanded(false);
-        }
-        return;
-      }
-      if (this.currentBook) {
-        this.handlers.onCloseInspector();
-      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (!this.addMenu.hidden) placePop(this.addMenu, this.addBtn);
+      if (!this.arrangePop.hidden) placePop(this.arrangePop, this.sortBtn);
     });
   }
 
   private setAddMenuOpen(open: boolean): void {
-    this.addMenuOpen = open;
-    if (open) this.setArrangeOpen(false);
-    this.addMenuPopover.classList.toggle('hidden', !open);
-    this.addMenuPopover.setAttribute('aria-hidden', open ? 'false' : 'true');
-    this.btnAddMenu.classList.toggle('active', open);
-    this.btnAddMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) closeOtherPopovers('add-menu');
+    this.addMenu.hidden = !open;
+    this.addBtn.setAttribute('aria-expanded', String(open));
+    if (open) placePop(this.addMenu, this.addBtn);
   }
 
   private setArrangeOpen(open: boolean): void {
-    this.arrangeOpen = open;
-    if (open) this.setAddMenuOpen(false);
-    this.arrangePopover.classList.toggle('hidden', !open);
-    this.arrangePopover.setAttribute('aria-hidden', open ? 'false' : 'true');
-    this.btnArrangeMenu.classList.toggle('active', open);
-    this.btnArrangeMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
-  }
-
-  private setSearchExpanded(expanded: boolean): void {
-    this.searchExpanded = expanded;
-    this.shelfSearchWrap.classList.toggle('open', expanded);
-    this.btnShelfSearch.classList.toggle('active', expanded);
-    this.btnShelfSearch.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    if (expanded) {
-      requestAnimationFrame(() => this.searchInput.focus());
+    if (open) closeOtherPopovers('arrange-pop');
+    this.arrangePop.hidden = !open;
+    this.sortBtn.setAttribute('aria-expanded', String(open));
+    if (open) {
+      this.syncArrangePop();
+      placePop(this.arrangePop, this.sortBtn);
     }
   }
 
-  private closeShelfPopovers(): void {
-    this.setAddMenuOpen(false);
-    this.setArrangeOpen(false);
+  private syncArrangePop(): void {
+    // Shelf filter list
+    const shelfItems = [
+      { id: 'all', name: 'All Shelves' },
+      ...this.shelves.map((s) => ({ id: s.id, name: s.name })),
+    ];
+    this.apGroup.innerHTML =
+      `<h3>Shelf</h3>` +
+      shelfItems
+        .map(
+          (s) =>
+            `<button type="button" role="radio" data-shelf="${esc(s.id)}" aria-checked="${s.id === this.activeShelfId}">${ICON.check}<span>${esc(s.name)}</span></button>`,
+        )
+        .join('');
+
+    choose(this.apOrder, 'order', this.sortMode);
+
+    // Inline new-shelf creation bar
+    this.apShelves.hidden = false;
+    this.apShelves.innerHTML = `<div class="card with"><input id="ap-new-shelf" placeholder="New shelf" aria-label="Name of a new shelf" autocomplete="off" enterkeyhint="done"><button type="button" class="ib" data-add aria-label="Create shelf">${ICON.plus}</button></div>`;
+
+    const input = document.getElementById('ap-new-shelf') as HTMLInputElement | null;
+    const addBtn = this.apShelves.querySelector<HTMLButtonElement>('[data-add]');
+    const submitShelf = () => {
+      if (!input) return;
+      const name = input.value.trim();
+      if (!name) {
+        input.focus();
+        return;
+      }
+      input.value = '';
+      void this.handlers.onCreateShelf(name).then(() => {
+        if (!this.arrangePop.hidden) this.syncArrangePop();
+      });
+    };
+    if (input) typing(input, submitShelf);
+    addBtn?.addEventListener('click', submitShelf);
+
+    placePop(this.arrangePop, this.sortBtn);
+  }
+
+  openAllBooksPanel(focusSearch: boolean): void {
+    const countLabel = `${this.books.length} ${this.books.length === 1 ? 'book' : 'books'}`;
+    const listHtml =
+      this.books.length === 0
+        ? `<p class="quiet" style="margin-top:20px">Your shelf is quiet. Add PDF, EPUB, TXT, or Markdown books to begin.</p>`
+        : `<ul class="rows books">${this.books
+            .map((b) => {
+              const s = spineSize(b.pageCount, b.aspect);
+              const pct = b.pageCount > 0 ? Math.min(100, Math.round((b.currentPage / b.pageCount) * 100)) : 0;
+              const isHere = this.currentBook?.id === b.id;
+              return `<li><button type="button" data-id="${esc(b.id)}" class="${isHere ? 'here' : ''}"><span class="sp" aria-hidden="true"><i class="cloth" style="--w:${s.w};--h:${s.h};--c:${esc(b.spineColor)}"></i></span><span class="w"><b>${esc(b.title)}</b>${b.author ? `<small>${esc(b.author)}</small>` : ''}</span>${pct > 0 ? `<span class="ring" style="--p:${pct}" role="img" aria-label="${pct} percent read"></span>` : ''}</button></li>`;
+            })
+            .join('')}</ul>`;
+
+    const body = openSlidePanel(
+      'index',
+      countLabel,
+      listHtml,
+      searchField('f-books', 'Search your books'),
+    );
+
+    const findInput = document.getElementById('f-books') as HTMLInputElement | null;
+    const countBadge = this.panel.querySelector<HTMLElement>('.find .n');
+
+    if (findInput) {
+      findInput.addEventListener('input', () => {
+        const q = findInput.value.trim().toLowerCase();
+        this.handlers.onSearchChange(findInput.value);
+        let matches = 0;
+        for (const btn of body.querySelectorAll<HTMLButtonElement>('[data-id]')) {
+          const book = this.books.find((x) => x.id === btn.dataset.id);
+          const hit =
+            !q ||
+            Boolean(book?.title.toLowerCase().includes(q)) ||
+            Boolean(book?.author.toLowerCase().includes(q));
+          if (btn.parentElement) btn.parentElement.hidden = !hit;
+          if (hit) matches++;
+        }
+        if (countBadge) countBadge.textContent = q ? String(matches) : '';
+      });
+      if (focusSearch) {
+        requestAnimationFrame(() => findInput.focus());
+      }
+    }
+
+    body.querySelector('.rows')?.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-id]');
+      if (!btn || !btn.dataset.id) return;
+      const book = this.books.find((x) => x.id === btn.dataset.id);
+      if (!book) return;
+      this.handlers.onSelectBook(book);
+      this.openBookDetailsPanel(book, false);
+    });
+  }
+
+  openBookDetailsPanel(book: Book, inReader: boolean): void {
+    const pct =
+      book.pageCount > 0 ? Math.min(100, Math.round((book.currentPage / book.pageCount) * 100)) : 0;
+    const coverHtml = book.coverData
+      ? `<div class="cover-thumb has-img"><img src="${esc(book.coverData)}" alt="${esc(book.title)}"></div>`
+      : `<div class="cover-thumb" style="background:linear-gradient(155deg,${esc(book.spineColor)},#1e1915)"${book.rtl ? ' dir="rtl"' : ''}><b>${esc(book.title)}</b><small>${esc(book.author || book.format.toUpperCase())}</small></div>`;
+
+    const shelfOptions = [
+      `<option value="">Unassigned</option>`,
+      ...this.shelves.map(
+        (s) =>
+          `<option value="${esc(s.id)}"${book.shelfId === s.id ? ' selected' : ''}>${esc(s.name)}</option>`,
+      ),
+    ].join('');
+
+    const html = `
+      <div class="this-book">
+        ${coverHtml}
+        <div>
+          <h1>${esc(book.title)}</h1>
+          <p>${esc(book.author || 'Unknown author')}</p>
+          <div class="meta-row">
+            <span class="meta-tag">${book.pageCount} ${book.pageCount === 1 ? 'page' : 'pages'}</span>
+            <span class="meta-tag">${esc(book.format.toUpperCase())}</span>
+            <button type="button" class="meta-tag btn-tag" id="pd-rtl" aria-pressed="${Boolean(book.rtl)}" title="Toggle reading direction">${book.rtl ? 'RTL · عربي' : 'LTR'}</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="goon">
+        ${
+          inReader
+            ? `<button type="button" class="btn" id="pd-export">${ICON.share}<span>Export PDF</span></button>`
+            : `<button type="button" class="btn main" id="pd-open">${ICON.open}<span>${book.currentPage > 1 ? 'Continue' : 'Open'}</span></button>`
+        }
+        <div class="meter" title="${pct}% read"><i style="width:${pct}%"></i></div>
+      </div>
+
+      <section>
+        <h3>Shelf</h3>
+        <div class="card">
+          <select id="pd-shelf" aria-label="Shelf">${shelfOptions}</select>
+        </div>
+      </section>
+
+      ${
+        !inReader
+          ? `<section>
+              <h3>Remove</h3>
+              <div class="confirm" data-ask="delete">
+                <button type="button" class="btn" data-act="delete" aria-label="Delete from library">${ICON.trash}<span>Remove from library</span></button>
+                <button type="button" class="btn red" data-act="delete-yes" aria-label="Confirm delete" hidden>${ICON.trash}${ICON.check}</button>
+                <button type="button" class="btn" data-act="delete-no" aria-label="Keep it" hidden>${ICON.close}</button>
+              </div>
+            </section>`
+          : ''
+      }
+    `;
+
+    const body = openSlidePanel('details', book.title, html);
+
+    body.querySelector<HTMLButtonElement>('#pd-open')?.addEventListener('click', () => {
+      closeSlidePanel();
+      this.handlers.onOpenBook(book);
+    });
+
+    body.querySelector<HTMLButtonElement>('#pd-export')?.addEventListener('click', () => {
+      this.handlers.onReaderExportPdf?.();
+    });
+
+    body.querySelector<HTMLButtonElement>('#pd-rtl')?.addEventListener('click', () => {
+      void this.handlers.onToggleBookRtl(book.id, !book.rtl);
+    });
+
+    body.querySelector<HTMLSelectElement>('#pd-shelf')?.addEventListener('change', (e) => {
+      const val = (e.target as HTMLSelectElement).value;
+      void this.handlers.onMoveBookToShelf(book.id, val === '' ? null : val);
+    });
+
+    const askRow = body.querySelector<HTMLElement>('[data-ask="delete"]');
+    if (askRow) {
+      const [bin, yes, no] = Array.from(askRow.children) as HTMLButtonElement[];
+      bin.addEventListener('click', () => {
+        bin.hidden = true;
+        yes.hidden = false;
+        no.hidden = false;
+      });
+      no.addEventListener('click', () => {
+        bin.hidden = false;
+        yes.hidden = true;
+        no.hidden = true;
+      });
+      yes.addEventListener('click', () => {
+        closeSlidePanel();
+        void this.handlers.onDeleteBook(book.id);
+      });
+    }
+  }
+
+  private openSettingsPanel(): void {
+    const html = `
+      <section>
+        <h3>Your Ketab</h3>
+        <p class="quiet">${esc(this.runtimeStatus || 'Offline 3D bookshelf & reader')}</p>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:14px">
+          <button type="button" class="btn" id="set-samples">${ICON.book}<span>Load Sample Books</span></button>
+          <button type="button" class="btn" id="set-clear">${ICON.reset}<span>Clear Filters</span></button>
+        </div>
+      </section>
+      <section>
+        <h3>Keyboard Shortcuts</h3>
+        <div class="keys">
+          <kbd>← / →</kbd><span>Turn pages</span>
+          <kbd>Space</kbd><span>Next spread</span>
+          <kbd>Ctrl+F</kbd><span>Search in book</span>
+          <kbd>Ctrl+Z</kbd><span>Undo ink stroke</span>
+          <kbd>+ / − / 0</kbd><span>Zoom in, out, reset</span>
+          <kbd>Esc</kbd><span>Close popover, panel, or book</span>
+        </div>
+      </section>
+    `;
+
+    const body = openSlidePanel('settings', 'Settings', html);
+    body.querySelector<HTMLButtonElement>('#set-samples')?.addEventListener('click', () => {
+      closeSlidePanel();
+      this.handlers.onLoadSampleBooks();
+    });
+    body.querySelector<HTMLButtonElement>('#set-clear')?.addEventListener('click', () => {
+      closeSlidePanel();
+      this.handlers.onClearFilters();
+    });
   }
 
   openWebFilePicker(): void {
-    this.webPdfInput.value = '';
-    this.webPdfInput.click();
+    this.fileInput.value = '';
+    this.fileInput.click();
   }
 
-  private openShelfModal(): void {
-    this.shelfNameInput.value = '';
-    this.shelfModal.classList.remove('hidden');
-    requestAnimationFrame(() => this.shelfNameInput.focus());
+  openWebFolderPicker(): void {
+    this.folderInput.value = '';
+    this.folderInput.click();
   }
 
-  private closeShelfModal(): void {
-    this.shelfModal.classList.add('hidden');
+  setBooks(books: Book[]): void {
+    this.books = books;
   }
 
   setShelves(shelves: Shelf[], activeShelfId: string): void {
     this.shelves = shelves;
-
-    this.shelfSelect.innerHTML = '';
-    const allOpt = document.createElement('option');
-    allOpt.value = 'all';
-    allOpt.textContent = 'All Shelves';
-    this.shelfSelect.appendChild(allOpt);
-
-    for (const shelf of shelves) {
-      const opt = document.createElement('option');
-      opt.value = shelf.id;
-      opt.textContent = shelf.name;
-      this.shelfSelect.appendChild(opt);
-    }
-
-    const validActive =
-      activeShelfId === 'all' || shelves.some((s) => s.id === activeShelfId);
-    this.shelfSelect.value = validActive ? activeShelfId : 'all';
-
-    if (this.currentBook) {
-      this.renderInspectorShelfOptions(this.currentBook.shelfId);
-    }
+    this.activeShelfId = activeShelfId;
+    this.syncBarName();
   }
 
   setShelfModeVisible(visible: boolean): void {
     this.shelfModeVisible = visible;
-    this.hudTop.classList.toggle('hidden', !visible);
-    this.hudBottom.classList.toggle('hidden', !visible);
-    if (!visible) {
-      this.emptyState.classList.add('hidden');
-      this.hoverTooltip.classList.remove('visible');
-      this.setInspectedBook(null);
-      this.closeShelfModal();
-      this.closeShelfPopovers();
-    } else {
-      this.setBookCounts(
-        this.lastCounts.total,
-        this.lastCounts.visible,
-        this.lastCounts.hasFilter,
-      );
+    document.body.dataset.mode = visible ? 'shelf' : 'reading';
+    closeAllPopovers();
+    closeSlidePanel();
+    nameIt(this.nowBtn, visible ? 'All books' : 'Contents and notes');
+    nameIt(this.findBtn, visible ? 'Search your books' : 'Search in this book');
+    if (visible) {
+      this.syncBarName();
     }
   }
 
-  setBookCounts(totalCount: number, visibleCount: number, hasActiveFilter: boolean): void {
-    this.lastCounts = { total: totalCount, visible: visibleCount, hasFilter: hasActiveFilter };
-    this.libraryCount.textContent = String(totalCount);
-
-    if (!this.shelfModeVisible || visibleCount > 0) {
-      this.emptyState.classList.add('hidden');
-      return;
-    }
-
-    this.emptyState.classList.remove('hidden');
-
-    if (totalCount === 0) {
-      this.emptyTitle.textContent = 'Your bookshelf is quiet';
-      this.emptySubtitle.textContent =
-        'Import PDFs from your computer, scan a folder, or explore the 3D shelf with a curated sample collection.';
-      this.emptyActions.classList.remove('hidden');
-      this.emptyFilterActions.classList.add('hidden');
-    } else if (hasActiveFilter) {
-      this.emptyTitle.textContent = 'No matching volumes';
-      this.emptySubtitle.textContent =
-        'No books match your current shelf or search filter.';
-      this.emptyActions.classList.add('hidden');
-      this.emptyFilterActions.classList.remove('hidden');
-    }
+  setBookCounts(totalCount: number, visibleCount: number, _hasActiveFilter: boolean): void {
+    const isEmpty = this.shelfModeVisible && visibleCount === 0;
+    this.emptySection.hidden = !isEmpty;
+    const disabled = totalCount === 0 && this.shelfModeVisible;
+    this.nowBtn.disabled = disabled;
+    this.findBtn.disabled = disabled;
+    this.sortBtn.disabled = disabled;
+    this.detailsBtn.disabled = disabled;
   }
 
   setInspectedBook(book: Book | null): void {
     this.currentBook = book;
-
+    if (!this.shelfModeVisible) return;
     if (!book) {
-      this.inspector.classList.remove('open');
-      this.inspector.setAttribute('aria-hidden', 'true');
-      document.body.classList.remove('inspector-open');
+      if (getPanelMode() === 'details') closeSlidePanel();
       return;
     }
-
-    this.inspectorTitle.textContent = book.title;
-    this.inspectorAuthor.textContent = book.author || 'Unknown author';
-    this.inspectorPages.textContent = `${book.pageCount} ${book.pageCount === 1 ? 'page' : 'pages'}`;
-    this.inspectorFormat.textContent = book.format.toUpperCase();
-    this.inspectorRtlBtn.textContent = book.rtl ? 'RTL · عربي' : 'LTR';
-    this.inspectorRtlBtn.classList.toggle('active', Boolean(book.rtl));
-
-    this.inspectorCover.innerHTML = '';
-    if (book.coverData) {
-      const img = document.createElement('img');
-      img.src = book.coverData;
-      img.alt = `Cover of ${book.title}`;
-      this.inspectorCover.appendChild(img);
-    } else {
-      const fallback = document.createElement('div');
-      fallback.className = 'cover-fallback';
-      fallback.style.background = `linear-gradient(155deg, ${book.spineColor}, #1e1915)`;
-      if (book.rtl) {
-        fallback.dir = 'rtl';
-        fallback.style.borderLeft = 'none';
-        fallback.style.borderRight = '10px solid rgba(0, 0, 0, 0.22)';
-      }
-
-      const titleEl = document.createElement('div');
-      titleEl.className = 'cover-fallback-title';
-      titleEl.textContent = book.title;
-
-      const authorEl = document.createElement('div');
-      authorEl.className = 'cover-fallback-author';
-      authorEl.textContent = book.author || 'Hardcover Edition';
-
-      fallback.appendChild(titleEl);
-      fallback.appendChild(authorEl);
-      this.inspectorCover.appendChild(fallback);
-    }
-
-    this.renderInspectorShelfOptions(book.shelfId);
-    this.inspector.classList.add('open');
-    this.inspector.setAttribute('aria-hidden', 'false');
-    document.body.classList.add('inspector-open');
-  }
-
-  private renderInspectorShelfOptions(selectedShelfId: string | null): void {
-    this.inspectorShelfSelect.innerHTML = '';
-
-    const noneOpt = document.createElement('option');
-    noneOpt.value = '';
-    noneOpt.textContent = 'Unassigned';
-    this.inspectorShelfSelect.appendChild(noneOpt);
-
-    for (const shelf of this.shelves) {
-      const opt = document.createElement('option');
-      opt.value = shelf.id;
-      opt.textContent = shelf.name;
-      this.inspectorShelfSelect.appendChild(opt);
-    }
-
-    this.inspectorShelfSelect.value = selectedShelfId ?? '';
+    this.openBookDetailsPanel(book, false);
   }
 
   setHoveredBook(book: Book | null): void {
-    if (!book) {
-      this.hoverTooltip.classList.remove('visible');
+    this.hoveredBook = book;
+    if (this.shelfModeVisible) {
+      this.syncBarName();
+    }
+  }
+
+  private syncBarName(): void {
+    if (!this.shelfModeVisible) return;
+    if (this.hoveredBook) {
+      this.barName.textContent = this.hoveredBook.title;
+      this.barName.hidden = false;
       return;
     }
-
-    this.hoverTitle.textContent = book.title;
-    this.hoverAuthor.textContent = book.author
-      ? `${book.author} · ${book.pageCount}p`
-      : `${book.pageCount} pages`;
-    this.hoverTooltip.classList.add('visible');
+    if (this.activeShelfId !== 'all') {
+      const shelf = this.shelves.find((s) => s.id === this.activeShelfId);
+      if (shelf) {
+        this.barName.textContent = shelf.name;
+        this.barName.hidden = false;
+        return;
+      }
+    }
+    this.barName.textContent = '';
+    this.barName.hidden = true;
   }
 
   setStatus(text: string): void {
-    this.statusLine.textContent = text;
+    this.runtimeStatus = text;
   }
 
   setBusy(busy: boolean, message?: string): void {
-    this.btnAddPdfs.disabled = busy;
-    this.btnAddFolder.disabled = busy;
-    this.emptyBtnSamples.disabled = busy;
-    this.emptyBtnPdfs.disabled = busy;
-    this.emptyBtnFolder.disabled = busy;
+    this.addFilesBtn.disabled = busy;
+    this.addFolderBtn.disabled = busy;
+    this.emptyAddBtn.disabled = busy;
+    this.emptyFolderBtn.disabled = busy;
+    this.emptySamplesBtn.disabled = busy;
     if (message) {
-      this.setStatus(message);
+      this.showToast(message, 'info');
     }
   }
 
   resetFilterControls(): void {
-    this.shelfSelect.value = 'all';
-    this.searchInput.value = '';
-    this.setSearchExpanded(false);
+    this.activeShelfId = 'all';
+    this.syncBarName();
   }
 
   showToast(message: string, variant: 'info' | 'error' = 'info'): void {
-    const toast = document.createElement('div');
-    toast.className = variant === 'error' ? 'toast toast-error' : 'toast';
-    toast.textContent = message;
-    this.toastContainer.appendChild(toast);
-
-    window.setTimeout(() => {
-      toast.style.transition = 'opacity 180ms ease, transform 180ms ease';
-      toast.style.opacity = '0';
-      toast.style.transform = 'translateY(6px)';
-      window.setTimeout(() => toast.remove(), 200);
-    }, 3200);
+    sharedShowToast(message, variant);
   }
 }

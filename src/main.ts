@@ -23,16 +23,6 @@ async function bootstrap(): Promise<void> {
 
   hydrateIcons();
 
-  const applyHudTone = (settings: AtmosphereSettings): void => {
-    const tone =
-      settings.darkPages || settings.lightMode === 'candle' || settings.lightMode === 'oil'
-        ? 'dark'
-        : settings.lightMode === 'desk' || settings.lightMode === 'sun'
-          ? 'warm'
-          : 'light';
-    document.body.dataset.hudTone = tone;
-  };
-
   const stage = new Stage(canvas);
   const bridge = getBridge();
   const webBytesCache = new Map<string, Uint8Array>();
@@ -176,6 +166,7 @@ async function bootstrap(): Promise<void> {
   const refreshView = (): void => {
     const visible = getFilteredBooks();
     const hasFilter = activeShelfId !== 'all' || searchQuery.trim().length > 0;
+    ui.setBooks(allBooks);
     ui.setShelves(shelves, activeShelfId);
     ui.setBookCounts(allBooks.length, visible.length, hasFilter);
     stage.setBooks(visible);
@@ -300,6 +291,26 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  const runExportAnnotatedPdf = async (): Promise<void> => {
+    if (!readerBook || !activeSource) return;
+    readerUI.setExportBusy(true);
+    try {
+      const savedPath = await exportAnnotatedPdf(
+        readerBook,
+        activeSource,
+        marksByPage,
+        effectiveBridge,
+      );
+      if (savedPath) {
+        ui.showToast(`Exported annotated PDF: ${savedPath}`);
+      }
+    } catch (err) {
+      ui.showToast(`Export failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    } finally {
+      readerUI.setExportBusy(false);
+    }
+  };
+
   const ui = new LibraryUI({
     onAddPdfs: () => {
       if (bridge.mode === 'web') {
@@ -317,6 +328,10 @@ async function bootstrap(): Promise<void> {
     },
 
     onAddFolder: () => {
+      if (bridge.mode === 'web') {
+        ui.openWebFolderPicker();
+        return;
+      }
       void (async () => {
         try {
           const folder = await bridge.pickFolder();
@@ -391,10 +406,16 @@ async function bootstrap(): Promise<void> {
       refreshView();
     },
 
+    onSelectBook: (book) => {
+      selectedBookId = book.id;
+      stage.selectBook(book.id);
+    },
+
     onMoveBookToShelf: async (bookId, shelfId) => {
       try {
         const updated = await bridge.updateBook(bookId, { shelfId });
         allBooks = allBooks.map((b) => (b.id === bookId ? updated : b));
+        if (readerBook?.id === bookId) readerBook = updated;
         refreshView();
         const shelfName = shelves.find((s) => s.id === shelfId)?.name ?? 'Unassigned';
         ui.showToast(`Moved to ${shelfName}`);
@@ -407,6 +428,7 @@ async function bootstrap(): Promise<void> {
       try {
         const updated = await bridge.updateBook(bookId, { rtl });
         allBooks = allBooks.map((b) => (b.id === bookId ? updated : b));
+        if (readerBook?.id === bookId) readerBook = updated;
         refreshView();
         ui.showToast(rtl ? 'Reading direction set to RTL (Arabic)' : 'Reading direction set to LTR');
       } catch (err) {
@@ -446,6 +468,24 @@ async function bootstrap(): Promise<void> {
       searchQuery = '';
       ui.resetFilterControls();
       refreshView();
+    },
+
+    onReaderNowClick: () => {
+      readerUI.openBookPanel(false);
+    },
+
+    onReaderFindClick: () => {
+      readerUI.openBookPanel(true);
+    },
+
+    onReaderDetailsClick: () => {
+      if (readerBook) {
+        ui.openBookDetailsPanel(readerBook, true);
+      }
+    },
+
+    onReaderExportPdf: () => {
+      void runExportAnnotatedPdf();
     },
   });
 
@@ -507,25 +547,7 @@ async function bootstrap(): Promise<void> {
         ui.showToast(`Could not delete bookmark: ${err instanceof Error ? err.message : String(err)}`, 'error');
       }
     },
-    onExportPdf: async () => {
-      if (!readerBook || !activeSource) return;
-      readerUI.setExportBusy(true);
-      try {
-        const savedPath = await exportAnnotatedPdf(
-          readerBook,
-          activeSource,
-          marksByPage,
-          effectiveBridge,
-        );
-        if (savedPath) {
-          ui.showToast(`Exported annotated PDF: ${savedPath}`);
-        }
-      } catch (err) {
-        ui.showToast(`Export failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
-      } finally {
-        readerUI.setExportBusy(false);
-      }
-    },
+    onExportPdf: runExportAnnotatedPdf,
     onTypesetStyleChange: (style: TypesetStyleId) => {
       const sourceWithStyle = activeSource as
         | (PageSource & { setStyle?: (styleId: TypesetStyleId) => void })
@@ -538,7 +560,6 @@ async function bootstrap(): Promise<void> {
 
   const atmosphereUI = new AtmosphereUI({
     onChange: (next: AtmosphereSettings) => {
-      applyHudTone(next);
       stage.applyAtmosphere(next);
       void bridge.setSetting('atmosphere', JSON.stringify(next)).catch((err) => {
         console.warn('Failed to persist atmosphere settings:', err);
@@ -699,7 +720,6 @@ async function bootstrap(): Promise<void> {
     ]);
 
     const atmosphere = parseAtmosphereSettings(rawAtmosphere);
-    applyHudTone(atmosphere);
     atmosphereUI.setSettings(atmosphere);
     stage.applyAtmosphere(atmosphere);
 
@@ -712,7 +732,6 @@ async function bootstrap(): Promise<void> {
 
     refreshView();
   } catch (err) {
-    applyHudTone(DEFAULT_ATMOSPHERE);
     atmosphereUI.setSettings(DEFAULT_ATMOSPHERE);
     stage.applyAtmosphere(DEFAULT_ATMOSPHERE);
     const msg = err instanceof Error ? err.message : String(err);

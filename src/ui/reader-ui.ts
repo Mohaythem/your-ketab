@@ -1,5 +1,21 @@
 import type { Book, Bookmark, InkTool, SearchHit } from '../bridge';
 import type { TypesetStyleId } from '../typeset/styles';
+import { ICON, nameIt } from './icons';
+import { drawTool, type ToolKind } from './ui-pictures';
+import {
+  $,
+  closeAllPopovers,
+  closeOtherPopovers,
+  closeSlidePanel,
+  esc,
+  fill,
+  getPanelMode,
+  openSlidePanel,
+  placePop,
+  registerPopover,
+  searchField,
+  typing,
+} from './ui-common';
 
 export interface ReaderUIHandlers {
   onClose: () => void;
@@ -18,61 +34,66 @@ export interface ReaderUIHandlers {
   onTypesetStyleChange: (style: TypesetStyleId) => void;
 }
 
-function getEl<T extends HTMLElement>(id: string): T {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`Missing required DOM element #${id}`);
-  return el as T;
-}
-
 const MIN_ZOOM = 1.0;
 const MAX_ZOOM = 2.5;
 const ZOOM_STEP = 0.25;
 
+const TOOL_SPEC: Record<
+  Exclude<InkTool, 'none'>,
+  { kind: ToolKind; rgb: readonly [number, number, number]; label: string }
+> = {
+  pen: { kind: 'pen', rgb: [30, 58, 95], label: 'Pen' },
+  pencil: { kind: 'pencil', rgb: [58, 58, 56], label: 'Pencil' },
+  yellow: { kind: 'marker', rgb: [245, 208, 48], label: 'Yellow highlighter' },
+  pink: { kind: 'marker', rgb: [240, 118, 152], label: 'Pink highlighter' },
+  eraser: { kind: 'eraser', rgb: [0, 0, 0], label: 'Eraser' },
+};
+
+const TYPESET_STYLES: ReadonlyArray<{ id: TypesetStyleId; label: string; desc: string }> = [
+  { id: 'classic', label: 'Classic', desc: 'Book serif with generous margins' },
+  { id: 'modern', label: 'Modern', desc: 'Clean contemporary typography' },
+  { id: 'manuscript', label: 'Manuscript', desc: 'Wide leading & quiet cadence' },
+  { id: 'arabic', label: 'Arabic · عربي', desc: 'Right-to-left Naskh-inspired layout' },
+];
+
 export class ReaderUI {
   private readonly handlers: ReaderUIHandlers;
 
-  private readonly root: HTMLElement;
-  private readonly backBtn: HTMLButtonElement;
-  private readonly titleEl: HTMLElement;
-  private readonly authorEl: HTMLElement;
-  private readonly rtlBadge: HTMLElement;
-  private readonly typesetSelect: HTMLSelectElement;
-  private readonly zoomOutBtn: HTMLButtonElement;
-  private readonly zoomResetBtn: HTMLButtonElement;
-  private readonly zoomInBtn: HTMLButtonElement;
-  private readonly prevBtn: HTMLButtonElement;
-  private readonly pageTrigger: HTMLButtonElement;
-  private readonly nextBtn: HTMLButtonElement;
-  private readonly gotoPopover: HTMLElement;
-  private readonly scrubber: HTMLInputElement;
-  private readonly pageLabel: HTMLElement;
-  private readonly jumpForm: HTMLFormElement;
-  private readonly pageInput: HTMLInputElement;
+  private readonly closeBtn: HTMLButtonElement;
+  private readonly barName: HTMLButtonElement;
+  private readonly bookmarkBtn: HTMLButtonElement;
+  private readonly typeBtn: HTMLButtonElement;
 
-  // Wave 4 controls
+  private readonly tray: HTMLElement;
+  private readonly trayMini: HTMLButtonElement;
+  private readonly prevBtn: HTMLButtonElement;
+  private readonly pagesBtn: HTMLButtonElement;
+  private readonly leftNum: HTMLElement;
+  private readonly rightNum: HTMLElement;
+  private readonly pagesDash: HTMLElement;
+  private readonly nextBtn: HTMLButtonElement;
   private readonly toolButtons: HTMLButtonElement[];
   private readonly undoBtn: HTMLButtonElement;
   private readonly redoBtn: HTMLButtonElement;
-  private readonly loupeBtn: HTMLButtonElement;
+  private readonly magBtn: HTMLButtonElement;
 
-  private readonly searchTrigger: HTMLButtonElement;
-  private readonly bookmarksTrigger: HTMLButtonElement;
-  private readonly exportBtn: HTMLButtonElement;
+  private readonly gotoPop: HTMLElement;
+  private readonly gotoRange: HTMLInputElement;
+  private readonly gotoFlags: HTMLElement;
+  private readonly gotoNum: HTMLInputElement;
+  private readonly gotoOf: HTMLElement;
 
-  private readonly searchPopover: HTMLElement;
-  private readonly searchPopoverClose: HTMLButtonElement;
-  private readonly searchForm: HTMLFormElement;
-  private readonly searchInput: HTMLInputElement;
-  private readonly searchStatus: HTMLElement;
-  private readonly searchResults: HTMLElement;
-
-  private readonly bookmarksPopover: HTMLElement;
-  private readonly bookmarksPopoverClose: HTMLButtonElement;
-  private readonly toggleBookmarkBtn: HTMLButtonElement;
-  private readonly bookmarksList: HTMLElement;
+  private readonly finder: HTMLElement;
+  private readonly findPrev: HTMLButtonElement;
+  private readonly findWhat: HTMLButtonElement;
+  private readonly findNext: HTMLButtonElement;
+  private readonly findEnd: HTMLButtonElement;
 
   private visible = false;
+  private currentBook: Book | null = null;
   private isRtl = false;
+  private isTypeset = false;
+  private typesetStyle: TypesetStyleId = 'classic';
   private currentZoom = 1.0;
   private pageCount = 1;
   private currentLeftPage = 1;
@@ -80,167 +101,181 @@ export class ReaderUI {
 
   private activeInkTool: InkTool = 'none';
   private loupeEnabled = false;
-  private searchOpen = false;
-  private bookmarksOpen = false;
-  private gotoOpen = false;
   private bookmarks: Bookmark[] = [];
+  private searchHits: SearchHit[] = [];
+  private searchQuery = '';
+  private searchIndex = 0;
+
   private idleTimer: number | null = null;
+  private chromeHover = false;
 
   constructor(handlers: ReaderUIHandlers) {
     this.handlers = handlers;
 
-    this.root = getEl<HTMLElement>('reader-hud');
-    this.backBtn = getEl<HTMLButtonElement>('reader-back-btn');
-    this.titleEl = getEl<HTMLElement>('reader-title');
-    this.authorEl = getEl<HTMLElement>('reader-author');
-    this.rtlBadge = getEl<HTMLElement>('reader-rtl-badge');
-    this.typesetSelect = getEl<HTMLSelectElement>('reader-typeset-select');
-    this.zoomOutBtn = getEl<HTMLButtonElement>('reader-zoom-out');
-    this.zoomResetBtn = getEl<HTMLButtonElement>('reader-zoom-reset');
-    this.zoomInBtn = getEl<HTMLButtonElement>('reader-zoom-in');
-    this.prevBtn = getEl<HTMLButtonElement>('reader-prev-btn');
-    this.pageTrigger = getEl<HTMLButtonElement>('reader-page-trigger');
-    this.nextBtn = getEl<HTMLButtonElement>('reader-next-btn');
-    this.gotoPopover = getEl<HTMLElement>('goto-page-popover');
-    this.scrubber = getEl<HTMLInputElement>('reader-scrubber');
-    this.pageLabel = getEl<HTMLElement>('reader-page-label');
-    this.jumpForm = getEl<HTMLFormElement>('reader-jump-form');
-    this.pageInput = getEl<HTMLInputElement>('reader-page-input');
+    this.closeBtn = $<HTMLButtonElement>('rb-close');
+    this.barName = $<HTMLButtonElement>('bar-name');
+    this.bookmarkBtn = $<HTMLButtonElement>('rb-bookmark');
+    this.typeBtn = $<HTMLButtonElement>('type-btn');
+
+    this.tray = $<HTMLElement>('tray');
+    this.trayMini = $<HTMLButtonElement>('tray-mini');
+    this.prevBtn = $<HTMLButtonElement>('rb-prev');
+    this.pagesBtn = $<HTMLButtonElement>('rb-pages');
+    this.leftNum = $<HTMLElement>('rb-left');
+    this.rightNum = $<HTMLElement>('rb-right');
+    this.pagesDash = this.pagesBtn.querySelector('i') as HTMLElement;
+    this.nextBtn = $<HTMLButtonElement>('rb-next');
 
     this.toolButtons = Array.from(
-      this.root.querySelectorAll<HTMLButtonElement>('[data-ink-tool]'),
+      this.tray.querySelectorAll<HTMLButtonElement>('[data-tool]'),
     );
-    this.undoBtn = getEl<HTMLButtonElement>('reader-undo-btn');
-    this.redoBtn = getEl<HTMLButtonElement>('reader-redo-btn');
-    this.loupeBtn = getEl<HTMLButtonElement>('reader-loupe-btn');
+    this.undoBtn = $<HTMLButtonElement>('rb-undo');
+    this.redoBtn = $<HTMLButtonElement>('rb-redo');
+    this.magBtn = $<HTMLButtonElement>('rb-mag');
 
-    this.searchTrigger = getEl<HTMLButtonElement>('btn-reader-search');
-    this.bookmarksTrigger = getEl<HTMLButtonElement>('btn-reader-bookmarks');
-    this.exportBtn = getEl<HTMLButtonElement>('btn-reader-export');
+    this.gotoPop = $<HTMLElement>('goto');
+    this.gotoRange = $<HTMLInputElement>('goto-range');
+    this.gotoFlags = $<HTMLElement>('goto-flags');
+    this.gotoNum = $<HTMLInputElement>('goto-num');
+    this.gotoOf = $<HTMLElement>('goto-of');
 
-    this.searchPopover = getEl<HTMLElement>('search-popover');
-    this.searchPopoverClose = getEl<HTMLButtonElement>('search-popover-close');
-    this.searchForm = getEl<HTMLFormElement>('reader-search-form');
-    this.searchInput = getEl<HTMLInputElement>('reader-search-input');
-    this.searchStatus = getEl<HTMLElement>('reader-search-status');
-    this.searchResults = getEl<HTMLElement>('reader-search-results');
+    this.finder = $<HTMLElement>('finder');
+    this.findPrev = $<HTMLButtonElement>('find-prev');
+    this.findWhat = $<HTMLButtonElement>('find-what');
+    this.findNext = $<HTMLButtonElement>('find-next');
+    this.findEnd = $<HTMLButtonElement>('find-end');
 
-    this.bookmarksPopover = getEl<HTMLElement>('bookmarks-popover');
-    this.bookmarksPopoverClose = getEl<HTMLButtonElement>('bookmarks-popover-close');
-    this.toggleBookmarkBtn = getEl<HTMLButtonElement>('btn-toggle-bookmark');
-    this.bookmarksList = getEl<HTMLElement>('bookmarks-list');
-
+    registerPopover('goto', () => this.setGotoOpen(false));
+    this.initToolCanvases();
     this.bindEvents();
   }
 
+  private initToolCanvases(): void {
+    for (const btn of this.toolButtons) {
+      const tool = btn.dataset.tool as Exclude<InkTool, 'none'> | undefined;
+      if (!tool || !(tool in TOOL_SPEC)) continue;
+      const spec = TOOL_SPEC[tool];
+      nameIt(btn, spec.label);
+      const canvas = document.createElement('canvas');
+      btn.appendChild(canvas);
+      void drawTool(canvas, spec.kind, spec.rgb);
+    }
+    const miniCanvas = document.createElement('canvas');
+    this.trayMini.appendChild(miniCanvas);
+  }
+
   private bindEvents(): void {
-    this.backBtn.addEventListener('click', () => this.handlers.onClose());
+    this.closeBtn.addEventListener('click', () => this.handlers.onClose());
     this.prevBtn.addEventListener('click', () => this.handlers.onPrevSpread());
     this.nextBtn.addEventListener('click', () => this.handlers.onNextSpread());
-    this.pageTrigger.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.setGotoOpen(!this.gotoOpen);
+
+    this.bookmarkBtn.addEventListener('click', () => {
+      void this.handlers.onToggleBookmark(this.currentLeftPage);
     });
 
-    this.zoomOutBtn.addEventListener('click', () => this.stepZoom(-ZOOM_STEP));
-    this.zoomInBtn.addEventListener('click', () => this.stepZoom(ZOOM_STEP));
-    this.zoomResetBtn.addEventListener('click', () => this.applyZoom(1.0));
+    this.typeBtn.addEventListener('click', () => {
+      if (getPanelMode() === 'type') {
+        closeSlidePanel();
+      } else {
+        this.openTypePanel();
+      }
+    });
+
+    this.pagesBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setGotoOpen(this.gotoPop.hidden);
+    });
 
     for (const btn of this.toolButtons) {
       btn.addEventListener('click', () => {
-        const tool = (btn.dataset.inkTool ?? 'none') as InkTool;
+        const tool = (btn.dataset.tool ?? 'none') as InkTool;
         const next: InkTool = this.activeInkTool === tool ? 'none' : tool;
         this.setInkTool(next);
         this.handlers.onInkToolChange(next);
       });
     }
 
+    this.trayMini.addEventListener('click', () => this.pokeChrome(4200));
     this.undoBtn.addEventListener('click', () => this.handlers.onUndoInk());
     this.redoBtn.addEventListener('click', () => this.handlers.onRedoInk());
 
-    this.loupeBtn.addEventListener('click', () => {
+    this.magBtn.addEventListener('click', () => {
       const next = !this.loupeEnabled;
       this.setLoupeEnabled(next);
       this.handlers.onLoupeToggle(next);
     });
 
-    this.searchTrigger.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.setSearchOpen(!this.searchOpen);
+    // Go-to-page scrubber
+    this.gotoRange.addEventListener('input', () => {
+      this.gotoNum.value = this.gotoRange.value;
+      fill(this.gotoRange);
     });
-    this.searchPopoverClose.addEventListener('click', () => this.setSearchOpen(false));
-
-    this.searchForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      void this.runSearch();
-    });
-
-    this.bookmarksTrigger.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.setBookmarksOpen(!this.bookmarksOpen);
-    });
-    this.bookmarksPopoverClose.addEventListener('click', () => this.setBookmarksOpen(false));
-
-    this.toggleBookmarkBtn.addEventListener('click', () => {
-      void this.handlers.onToggleBookmark(this.currentLeftPage);
-    });
-
-    this.exportBtn.addEventListener('click', () => {
-      void this.handlers.onExportPdf();
-    });
-
-    this.typesetSelect.addEventListener('change', () => {
-      this.handlers.onTypesetStyleChange(this.typesetSelect.value as TypesetStyleId);
-    });
-
-    const handleScrub = () => {
-      const target = Math.max(1, Math.min(this.pageCount, Number(this.scrubber.value) || 1));
+    this.gotoRange.addEventListener('change', () => {
+      const target = Math.max(1, Math.min(this.pageCount, Number(this.gotoRange.value) || 1));
+      this.setGotoOpen(false);
       if (target !== this.lastRequestedPage) {
         this.lastRequestedPage = target;
         this.handlers.onGoToPage(target);
       }
-    };
-
-    this.scrubber.addEventListener('input', handleScrub);
-    this.scrubber.addEventListener('change', handleScrub);
-
-    this.jumpForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      this.submitPageInput();
+    });
+    this.gotoRange.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') e.stopPropagation();
     });
 
-    this.pageInput.addEventListener('change', () => {
-      this.submitPageInput();
+    this.gotoNum.addEventListener('focus', () => {
+      this.gotoNum.placeholder = this.gotoNum.value;
+      this.gotoNum.value = '';
+    });
+    this.gotoNum.addEventListener('blur', () => {
+      this.gotoNum.value ||= this.gotoNum.placeholder;
+    });
+    typing(this.gotoNum, () => {
+      const parsed = Number.parseInt(this.gotoNum.value, 10);
+      if (Number.isFinite(parsed)) {
+        const clamped = Math.max(1, Math.min(this.pageCount, parsed));
+        this.gotoRange.value = String(clamped);
+        fill(this.gotoRange);
+        this.setGotoOpen(false);
+        this.lastRequestedPage = clamped;
+        this.handlers.onGoToPage(clamped);
+      }
     });
 
-    window.addEventListener('pointermove', () => this.bumpHudActivity());
-    window.addEventListener('pointerdown', () => this.bumpHudActivity());
-    window.addEventListener('keydown', () => this.bumpHudActivity());
+    // Finder stepping bar
+    this.findPrev.addEventListener('click', () => this.stepSearch(-1));
+    this.findNext.addEventListener('click', () => this.stepSearch(1));
+    this.findWhat.addEventListener('click', () => this.openBookPanel(true));
+    this.findEnd.addEventListener('click', () => this.clearSearch());
 
+    // Keep bars awake while pointer is on #bar or #tray
+    for (const el of [$('bar'), this.tray]) {
+      el.addEventListener('pointerdown', () => this.visible && this.pokeChrome());
+      el.addEventListener('pointerover', (e) => {
+        if (e.pointerType === 'mouse') this.chromeHover = true;
+      });
+      el.addEventListener('pointerleave', () => {
+        this.chromeHover = false;
+        if (this.visible) this.pokeChrome(2400);
+      });
+    }
+
+    window.addEventListener('pointermove', () => this.visible && this.pokeChrome());
     window.addEventListener('pointerdown', (e) => {
+      if (!this.visible) return;
+      this.pokeChrome();
       const target = e.target as Node | null;
-      if (!target) return;
       if (
-        this.searchOpen &&
-        !this.searchPopover.contains(target) &&
-        !this.searchTrigger.contains(target)
-      ) {
-        this.setSearchOpen(false);
-      }
-      if (
-        this.bookmarksOpen &&
-        !this.bookmarksPopover.contains(target) &&
-        !this.bookmarksTrigger.contains(target)
-      ) {
-        this.setBookmarksOpen(false);
-      }
-      if (
-        this.gotoOpen &&
-        !this.gotoPopover.contains(target) &&
-        !this.pageTrigger.contains(target)
+        target &&
+        !this.gotoPop.hidden &&
+        !this.gotoPop.contains(target) &&
+        !this.pagesBtn.contains(target)
       ) {
         this.setGotoOpen(false);
       }
+    });
+
+    window.addEventListener('resize', () => {
+      if (!this.gotoPop.hidden) placePop(this.gotoPop, this.pagesBtn);
     });
 
     window.addEventListener('keydown', (e) => {
@@ -248,7 +283,7 @@ export class ReaderUI {
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
-        this.setSearchOpen(true);
+        this.openBookPanel(true);
         return;
       }
 
@@ -260,12 +295,11 @@ export class ReaderUI {
 
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (this.searchOpen || this.bookmarksOpen || this.gotoOpen) {
-          this.closePopovers();
-          return;
-        }
+        if (closeAllPopovers()) return;
+        if (closeSlidePanel()) return;
         if (isTextInput && target instanceof HTMLElement) {
           target.blur();
+          return;
         }
         this.handlers.onClose();
         return;
@@ -275,11 +309,8 @@ export class ReaderUI {
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        if (e.shiftKey) {
-          this.handlers.onRedoInk();
-        } else {
-          this.handlers.onUndoInk();
-        }
+        if (e.shiftKey) this.handlers.onRedoInk();
+        else this.handlers.onUndoInk();
         return;
       }
 
@@ -292,19 +323,13 @@ export class ReaderUI {
       switch (e.key) {
         case 'ArrowRight':
           e.preventDefault();
-          if (this.isRtl) {
-            this.handlers.onPrevSpread();
-          } else {
-            this.handlers.onNextSpread();
-          }
+          if (this.isRtl) this.handlers.onPrevSpread();
+          else this.handlers.onNextSpread();
           break;
         case 'ArrowLeft':
           e.preventDefault();
-          if (this.isRtl) {
-            this.handlers.onNextSpread();
-          } else {
-            this.handlers.onPrevSpread();
-          }
+          if (this.isRtl) this.handlers.onNextSpread();
+          else this.handlers.onPrevSpread();
           break;
         case ' ':
         case 'PageDown':
@@ -333,160 +358,300 @@ export class ReaderUI {
     });
   }
 
-  private async runSearch(): Promise<void> {
-    const query = this.searchInput.value.trim();
-    if (!query) {
-      this.searchStatus.textContent = 'Enter a word to search this book.';
-      this.searchResults.innerHTML = '';
+  openBookPanel(focusSearch: boolean): void {
+    if (!this.currentBook) return;
+    if (!focusSearch && getPanelMode() === 'book') {
+      closeSlidePanel();
       return;
     }
 
-    this.searchStatus.textContent = `Searching for "${query}"…`;
-    this.searchResults.innerHTML = '';
+    const html = `
+      <div id="rp-search-wrap" ${this.searchQuery ? '' : 'hidden'}>
+        <p class="quiet" id="rp-search-status"></p>
+        <ul class="rows finds" id="rp-search-results"></ul>
+      </div>
+      <section>
+        <h3>Bookmarks</h3>
+        <div class="line" style="margin-bottom:8px">
+          <button type="button" class="btn" id="rp-toggle-bm" style="width:100%">
+            ${ICON.flag}<span>${this.isCurrentPageBookmarked() ? `Remove Bookmark (Page ${this.currentLeftPage})` : `Bookmark Page ${this.currentLeftPage}`}</span>
+          </button>
+        </div>
+        <div id="rp-bm-list" class="notes"></div>
+      </section>
+      <section>
+        <h3>Zoom &amp; Export</h3>
+        <div class="line">
+          <div class="seg" style="flex:1">
+            <button type="button" id="rp-z-out" aria-label="Zoom out">−</button>
+            <button type="button" id="rp-z-reset" aria-label="Reset zoom">${Math.round(this.currentZoom * 100)}%</button>
+            <button type="button" id="rp-z-in" aria-label="Zoom in">+</button>
+          </div>
+          <button type="button" class="btn" id="rp-export" aria-label="Export annotated PDF">${ICON.share}<span>PDF</span></button>
+        </div>
+      </section>
+    `;
+
+    const body = openSlidePanel(
+      'book',
+      this.currentBook.title,
+      html,
+      searchField('f-inbook', 'Search in this book', this.searchQuery),
+    );
+
+    this.renderBookmarksInPanel(body);
+    if (this.searchQuery && this.searchHits.length > 0) {
+      this.renderSearchHitsInPanel(body);
+    }
+
+    const findInput = document.getElementById('f-inbook') as HTMLInputElement | null;
+    if (findInput) {
+      typing(findInput, () => {
+        void this.runSearch(findInput.value.trim(), body);
+      });
+      if (focusSearch) {
+        requestAnimationFrame(() => {
+          findInput.focus();
+          findInput.select();
+        });
+      }
+    }
+
+    body.querySelector<HTMLButtonElement>('#rp-toggle-bm')?.addEventListener('click', () => {
+      void this.handlers.onToggleBookmark(this.currentLeftPage).then(() => {
+        if (getPanelMode() === 'book') {
+          this.renderBookmarksInPanel(body);
+        }
+      });
+    });
+
+    body.querySelector<HTMLButtonElement>('#rp-z-out')?.addEventListener('click', () => {
+      this.stepZoom(-ZOOM_STEP);
+      const resetBtn = body.querySelector<HTMLButtonElement>('#rp-z-reset');
+      if (resetBtn) resetBtn.textContent = `${Math.round(this.currentZoom * 100)}%`;
+    });
+    body.querySelector<HTMLButtonElement>('#rp-z-reset')?.addEventListener('click', () => {
+      this.applyZoom(1.0);
+      const resetBtn = body.querySelector<HTMLButtonElement>('#rp-z-reset');
+      if (resetBtn) resetBtn.textContent = `${Math.round(this.currentZoom * 100)}%`;
+    });
+    body.querySelector<HTMLButtonElement>('#rp-z-in')?.addEventListener('click', () => {
+      this.stepZoom(ZOOM_STEP);
+      const resetBtn = body.querySelector<HTMLButtonElement>('#rp-z-reset');
+      if (resetBtn) resetBtn.textContent = `${Math.round(this.currentZoom * 100)}%`;
+    });
+    body.querySelector<HTMLButtonElement>('#rp-export')?.addEventListener('click', () => {
+      void this.handlers.onExportPdf();
+    });
+  }
+
+  private renderBookmarksInPanel(body: HTMLElement): void {
+    const toggleBtn = body.querySelector<HTMLButtonElement>('#rp-toggle-bm');
+    if (toggleBtn) {
+      toggleBtn.innerHTML = `${ICON.flag}<span>${this.isCurrentPageBookmarked() ? `Remove Bookmark (Page ${this.currentLeftPage})` : `Bookmark Page ${this.currentLeftPage}`}</span>`;
+    }
+
+    const list = body.querySelector<HTMLElement>('#rp-bm-list');
+    if (!list) return;
+
+    if (this.bookmarks.length === 0) {
+      list.innerHTML = `<p class="quiet">No bookmarks yet in this book.</p>`;
+      return;
+    }
+
+    list.innerHTML = this.bookmarks
+      .map(
+        (bm) =>
+          `<div class="flag"><i></i><button type="button" data-bm-page="${bm.page}" style="flex:1;justify-content:flex-start;gap:10px"><span>${esc(bm.label || `Page ${bm.page}`)}</span><span class="n">p. ${bm.page}</span></button><button type="button" class="ib" data-bm-del="${esc(bm.id)}" aria-label="Delete bookmark">${ICON.close}</button></div>`,
+      )
+      .join('');
+
+    list.querySelectorAll<HTMLButtonElement>('[data-bm-page]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const page = Number(btn.dataset.bmPage) || 1;
+        this.handlers.onGoToPage(page);
+        closeSlidePanel();
+      });
+    });
+
+    list.querySelectorAll<HTMLButtonElement>('[data-bm-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!btn.dataset.bmDel) return;
+        void this.handlers.onDeleteBookmark(btn.dataset.bmDel).then(() => {
+          if (getPanelMode() === 'book') this.renderBookmarksInPanel(body);
+        });
+      });
+    });
+  }
+
+  private async runSearch(query: string, body: HTMLElement): Promise<void> {
+    this.searchQuery = query;
+    const wrap = body.querySelector<HTMLElement>('#rp-search-wrap');
+    const status = body.querySelector<HTMLElement>('#rp-search-status');
+    const results = body.querySelector<HTMLElement>('#rp-search-results');
+    if (!wrap || !status || !results) return;
+
+    if (!query) {
+      this.clearSearch();
+      wrap.hidden = true;
+      return;
+    }
+
+    wrap.hidden = false;
+    status.textContent = `Searching for "${query}"…`;
+    results.innerHTML = '';
 
     try {
       const hits = await this.handlers.onSearch(query);
-      if (hits.length === 0) {
-        this.searchStatus.textContent = `No matches found for "${query}".`;
-        return;
-      }
-
-      this.searchStatus.textContent = `${hits.length} ${hits.length === 1 ? 'match' : 'matches'} found`;
-      for (const hit of hits) {
-        const item = document.createElement('button');
-        item.type = 'button';
-        item.className = 'search-hit-item';
-
-        const pageEl = document.createElement('span');
-        pageEl.className = 'search-hit-page';
-        pageEl.textContent = `Page ${hit.page}`;
-
-        const snippetEl = document.createElement('span');
-        snippetEl.className = 'search-hit-snippet';
-        this.renderHighlightedSnippet(snippetEl, hit.snippet, query);
-
-        item.appendChild(pageEl);
-        item.appendChild(snippetEl);
-        item.addEventListener('click', () => {
-          this.handlers.onGoToPage(hit.page);
-          this.setSearchOpen(false);
-        });
-        this.searchResults.appendChild(item);
+      this.searchHits = hits;
+      this.searchIndex = 0;
+      this.renderSearchHitsInPanel(body);
+      this.syncFinder();
+      if (hits.length > 0) {
+        this.handlers.onGoToPage(hits[0].page);
       }
     } catch (err) {
-      this.searchStatus.textContent = `Search failed: ${err instanceof Error ? err.message : String(err)}`;
+      status.textContent = `Search failed: ${err instanceof Error ? err.message : String(err)}`;
     }
   }
 
-  private renderHighlightedSnippet(container: HTMLElement, snippet: string, query: string): void {
-    const lowerSnippet = snippet.toLowerCase();
-    const lowerQuery = query.toLowerCase();
-    const idx = lowerSnippet.indexOf(lowerQuery);
-    if (idx === -1) {
-      container.textContent = snippet;
+  private renderSearchHitsInPanel(body: HTMLElement): void {
+    const wrap = body.querySelector<HTMLElement>('#rp-search-wrap');
+    const status = body.querySelector<HTMLElement>('#rp-search-status');
+    const results = body.querySelector<HTMLElement>('#rp-search-results');
+    if (!wrap || !status || !results) return;
+    wrap.hidden = false;
+
+    if (this.searchHits.length === 0) {
+      status.textContent = `No matches found for "${this.searchQuery}".`;
+      results.innerHTML = '';
       return;
     }
 
-    const before = snippet.slice(0, idx);
-    const match = snippet.slice(idx, idx + query.length);
-    const after = snippet.slice(idx + query.length);
+    status.textContent = `${this.searchHits.length} ${this.searchHits.length === 1 ? 'match' : 'matches'}`;
+    const qLower = this.searchQuery.toLowerCase();
+    results.innerHTML = this.searchHits
+      .map((hit, idx) => {
+        const sLower = hit.snippet.toLowerCase();
+        const at = sLower.indexOf(qLower);
+        const snippetHtml =
+          at >= 0
+            ? `${esc(hit.snippet.slice(0, at))}<b>${esc(hit.snippet.slice(at, at + this.searchQuery.length))}</b>${esc(hit.snippet.slice(at + this.searchQuery.length))}`
+            : esc(hit.snippet);
+        return `<li><button type="button" data-hit="${idx}" class="${idx === this.searchIndex ? 'here' : ''}"><span class="w">${snippetHtml}</span><span class="n">${hit.page}</span></button></li>`;
+      })
+      .join('');
 
-    if (before) container.appendChild(document.createTextNode(before));
-    const mark = document.createElement('mark');
-    mark.textContent = match;
-    container.appendChild(mark);
-    if (after) container.appendChild(document.createTextNode(after));
+    results.querySelectorAll<HTMLButtonElement>('[data-hit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.hit) || 0;
+        this.searchIndex = idx;
+        const hit = this.searchHits[idx];
+        if (hit) {
+          this.handlers.onGoToPage(hit.page);
+          closeSlidePanel();
+          this.syncFinder();
+        }
+      });
+    });
   }
 
-  private bumpHudActivity(): void {
+  private stepSearch(delta: number): void {
+    if (this.searchHits.length === 0) return;
+    this.searchIndex =
+      (this.searchIndex + delta + this.searchHits.length) % this.searchHits.length;
+    const hit = this.searchHits[this.searchIndex];
+    if (hit) this.handlers.onGoToPage(hit.page);
+    this.syncFinder();
+  }
+
+  private clearSearch(): void {
+    this.searchQuery = '';
+    this.searchHits = [];
+    this.searchIndex = 0;
+    this.syncFinder();
+  }
+
+  private syncFinder(): void {
+    const active = this.visible && this.searchHits.length > 0;
+    this.finder.hidden = !active;
+    if (!active) return;
+    this.findWhat.innerHTML = `<span>${esc(this.searchQuery)}</span><small>${this.searchIndex + 1} / ${this.searchHits.length}</small>`;
+  }
+
+  private openTypePanel(): void {
+    const rows = TYPESET_STYLES.map(
+      (s) =>
+        `<li><button type="button" role="radio" data-tstyle="${s.id}" aria-checked="${s.id === this.typesetStyle}" class="${s.id === this.typesetStyle ? 'here' : ''}"><span class="w"><b>${esc(s.label)}</b><br><small class="quiet">${esc(s.desc)}</small></span>${s.id === this.typesetStyle ? ICON.check : ''}</button></li>`,
+    ).join('');
+
+    const body = openSlidePanel('type', 'Typography', `<ul class="rows">${rows}</ul>`);
+    body.querySelectorAll<HTMLButtonElement>('[data-tstyle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const style = btn.dataset.tstyle as TypesetStyleId;
+        this.typesetStyle = style;
+        this.handlers.onTypesetStyleChange(style);
+        this.openTypePanel();
+      });
+    });
+  }
+
+  private setGotoOpen(open: boolean): void {
+    if (open) closeOtherPopovers('goto');
+    this.gotoPop.hidden = !open;
+    this.pagesBtn.setAttribute('aria-expanded', String(open));
+    if (open) {
+      this.syncGoto();
+      placePop(this.gotoPop, this.pagesBtn);
+    }
+    this.pokeChrome();
+  }
+
+  private syncGoto(): void {
+    this.gotoRange.min = '1';
+    this.gotoRange.max = String(this.pageCount);
+    this.gotoRange.value = String(this.currentLeftPage);
+    this.gotoRange.dir = this.isRtl ? 'rtl' : 'ltr';
+    fill(this.gotoRange);
+
+    if (document.activeElement !== this.gotoNum) {
+      this.gotoNum.value = String(this.currentLeftPage);
+    }
+    this.gotoOf.textContent = `/ ${this.pageCount}`;
+
+    const span = Math.max(1, this.pageCount - 1);
+    this.gotoFlags.innerHTML = this.bookmarks
+      .map((bm) => {
+        const pct = ((bm.page - 1) / span) * 100;
+        const left = this.isRtl ? 100 - pct : pct;
+        return `<i style="left:${left.toFixed(2)}%"></i>`;
+      })
+      .join('');
+  }
+
+  private pokeChrome(ms = 3600): void {
+    delete document.body.dataset.chrome;
+    if (this.idleTimer !== null) window.clearTimeout(this.idleTimer);
     if (!this.visible) return;
-    this.root.classList.remove('hud-dimmed');
-    this.scheduleHudDim();
+    this.idleTimer = window.setTimeout(() => this.restChrome(), ms);
   }
 
-  private scheduleHudDim(): void {
+  private restChrome(): void {
     if (this.idleTimer !== null) {
       window.clearTimeout(this.idleTimer);
       this.idleTimer = null;
     }
     if (!this.visible) return;
-    this.idleTimer = window.setTimeout(() => {
-      if (!this.visible) return;
-      const atmosphereOpen = !document
-        .getElementById('atmosphere-popover')
-        ?.classList.contains('hidden');
-      if (
-        this.searchOpen ||
-        this.bookmarksOpen ||
-        this.gotoOpen ||
-        atmosphereOpen ||
-        this.activeInkTool !== 'none'
-      ) {
-        return;
-      }
-      this.root.classList.add('hud-dimmed');
-    }, 4000);
-  }
-
-  private setSearchOpen(open: boolean): void {
-    this.searchOpen = open;
-    if (open) {
-      this.setBookmarksOpen(false);
-      this.setGotoOpen(false);
+    const held =
+      this.chromeHover ||
+      Boolean(getPanelMode()) ||
+      !this.gotoPop.hidden ||
+      !$<HTMLElement>('light-pop').hidden;
+    if (held) {
+      this.idleTimer = window.setTimeout(() => this.restChrome(), 1400);
+    } else {
+      document.body.dataset.chrome = 'hidden';
     }
-    this.searchPopover.classList.toggle('hidden', !open);
-    this.searchPopover.setAttribute('aria-hidden', open ? 'false' : 'true');
-    this.searchTrigger.classList.toggle('active', open);
-    this.searchTrigger.setAttribute('aria-expanded', open ? 'true' : 'false');
-    this.bumpHudActivity();
-    if (open) {
-      requestAnimationFrame(() => {
-        this.searchInput.focus();
-        this.searchInput.select();
-      });
-    }
-  }
-
-  private setBookmarksOpen(open: boolean): void {
-    this.bookmarksOpen = open;
-    if (open) {
-      this.setSearchOpen(false);
-      this.setGotoOpen(false);
-    }
-    this.bookmarksPopover.classList.toggle('hidden', !open);
-    this.bookmarksPopover.setAttribute('aria-hidden', open ? 'false' : 'true');
-    this.bookmarksTrigger.classList.toggle('active', open);
-    this.bookmarksTrigger.setAttribute('aria-expanded', open ? 'true' : 'false');
-    this.bumpHudActivity();
-  }
-
-  private setGotoOpen(open: boolean): void {
-    this.gotoOpen = open;
-    if (open) {
-      this.setSearchOpen(false);
-      this.setBookmarksOpen(false);
-    }
-    this.gotoPopover.classList.toggle('hidden', !open);
-    this.gotoPopover.setAttribute('aria-hidden', open ? 'false' : 'true');
-    this.pageTrigger.classList.toggle('active', open);
-    this.pageTrigger.setAttribute('aria-expanded', open ? 'true' : 'false');
-    this.bumpHudActivity();
-  }
-
-  closePopovers(): void {
-    this.setSearchOpen(false);
-    this.setBookmarksOpen(false);
-    this.setGotoOpen(false);
-  }
-
-  private submitPageInput(): void {
-    const parsed = Number.parseInt(this.pageInput.value, 10);
-    if (!Number.isFinite(parsed)) return;
-    const clamped = Math.max(1, Math.min(this.pageCount, parsed));
-    this.pageInput.value = String(clamped);
-    this.pageInput.blur();
-    this.lastRequestedPage = clamped;
-    this.handlers.onGoToPage(clamped);
   }
 
   private stepZoom(delta: number): void {
@@ -500,23 +665,25 @@ export class ReaderUI {
     this.handlers.onZoomChange(clamped);
   }
 
+  private isCurrentPageBookmarked(): boolean {
+    return this.bookmarks.some((b) => b.page === this.currentLeftPage);
+  }
+
   show(
     book: Book,
     options?: { isTypeset?: boolean; typesetStyle?: TypesetStyleId },
   ): void {
     this.visible = true;
+    this.currentBook = book;
     this.isRtl = Boolean(book.rtl);
-    this.titleEl.textContent = book.title;
-    this.authorEl.textContent = book.author || '';
-    this.authorEl.classList.toggle('hidden', !book.author);
-    this.rtlBadge.classList.toggle('hidden', !this.isRtl);
-    this.scrubber.dir = this.isRtl ? 'rtl' : 'ltr';
+    this.isTypeset = Boolean(options?.isTypeset);
+    this.typesetStyle = options?.typesetStyle ?? (this.isRtl ? 'arabic' : 'classic');
 
-    const isTypeset = Boolean(options?.isTypeset);
-    this.typesetSelect.classList.toggle('hidden', !isTypeset);
-    if (isTypeset) {
-      this.typesetSelect.value = options?.typesetStyle ?? (this.isRtl ? 'arabic' : 'classic');
-    }
+    document.body.dataset.mode = 'reading';
+    this.tray.hidden = false;
+    this.barName.textContent = book.title;
+    this.barName.hidden = false;
+    this.typeBtn.hidden = !this.isTypeset;
 
     const startPage = Math.max(1, Math.min(book.pageCount, book.currentPage || 1));
     const rightPage = startPage + 1 <= book.pageCount ? startPage + 1 : null;
@@ -525,27 +692,27 @@ export class ReaderUI {
     this.setInkTool('none');
     this.setInkHistory({ canUndo: false, canRedo: false });
     this.setLoupeEnabled(false);
-    this.searchInput.value = '';
-    this.searchResults.innerHTML = '';
-    this.searchStatus.textContent = 'Enter a word to search this book.';
-    this.closePopovers();
-
-    this.root.classList.remove('hidden');
-    this.root.classList.remove('hud-dimmed');
-    this.root.setAttribute('aria-hidden', 'false');
-    this.scheduleHudDim();
+    this.clearSearch();
+    closeAllPopovers();
+    closeSlidePanel();
+    this.pokeChrome();
   }
 
   hide(): void {
     this.visible = false;
+    this.currentBook = null;
     if (this.idleTimer !== null) {
       window.clearTimeout(this.idleTimer);
       this.idleTimer = null;
     }
-    this.closePopovers();
-    this.root.classList.remove('hud-dimmed');
-    this.root.classList.add('hidden');
-    this.root.setAttribute('aria-hidden', 'true');
+    delete document.body.dataset.chrome;
+    delete document.body.dataset.tool;
+    document.body.dataset.mode = 'shelf';
+    this.tray.hidden = true;
+    this.typeBtn.hidden = true;
+    this.finder.hidden = true;
+    closeAllPopovers();
+    closeSlidePanel();
   }
 
   isVisible(): boolean {
@@ -557,115 +724,60 @@ export class ReaderUI {
     this.currentLeftPage = leftPage;
     this.lastRequestedPage = leftPage;
 
-    this.scrubber.min = '1';
-    this.scrubber.max = String(this.pageCount);
-    this.scrubber.value = String(leftPage);
-
-    this.pageInput.min = '1';
-    this.pageInput.max = String(this.pageCount);
-    if (document.activeElement !== this.pageInput) {
-      this.pageInput.value = String(leftPage);
-    }
-
-    this.pageLabel.textContent = rightPage
-      ? `Pages ${leftPage}–${rightPage} of ${this.pageCount}`
-      : `Page ${leftPage} of ${this.pageCount}`;
-    this.pageTrigger.textContent = rightPage ? `${leftPage}–${rightPage}` : `${leftPage}`;
+    this.leftNum.textContent = String(leftPage);
+    this.rightNum.textContent = rightPage ? String(rightPage) : '';
+    this.pagesDash.hidden = !rightPage;
 
     this.prevBtn.disabled = leftPage <= 1;
     this.nextBtn.disabled = rightPage === null || rightPage >= this.pageCount;
-    this.syncBookmarkButton();
+    this.bookmarkBtn.setAttribute('aria-pressed', String(this.isCurrentPageBookmarked()));
+
+    if (!this.gotoPop.hidden) {
+      this.syncGoto();
+    }
   }
 
   setZoom(zoom: number): void {
-    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
-    this.currentZoom = clamped;
-    this.zoomResetBtn.textContent = `${Math.round(clamped * 100)}%`;
-    this.zoomOutBtn.disabled = clamped <= MIN_ZOOM + 0.01;
-    this.zoomInBtn.disabled = clamped >= MAX_ZOOM - 0.01;
+    this.currentZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
   }
 
   setInkTool(tool: InkTool): void {
     this.activeInkTool = tool;
-    for (const btn of this.toolButtons) {
-      const isMatch = btn.dataset.inkTool === tool;
-      btn.classList.toggle('active', isMatch);
-      btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+    if (tool === 'none') {
+      delete document.body.dataset.tool;
+    } else {
+      document.body.dataset.tool = tool;
+      const spec = TOOL_SPEC[tool];
+      const miniCanvas = this.trayMini.querySelector('canvas');
+      void drawTool(miniCanvas, spec.kind, spec.rgb);
     }
-    this.bumpHudActivity();
+    for (const btn of this.toolButtons) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.tool === tool));
+    }
+    this.pokeChrome();
   }
 
   setInkHistory(state: { canUndo: boolean; canRedo: boolean }): void {
     this.undoBtn.disabled = !state.canUndo;
+    this.redoBtn.hidden = !state.canUndo && !state.canRedo;
     this.redoBtn.disabled = !state.canRedo;
   }
 
   setLoupeEnabled(enabled: boolean): void {
     this.loupeEnabled = enabled;
-    this.loupeBtn.classList.toggle('active', enabled);
-    this.loupeBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+    this.magBtn.setAttribute('aria-pressed', String(enabled));
   }
 
-  setExportBusy(busy: boolean): void {
-    this.exportBtn.disabled = busy;
-    this.exportBtn.title = busy ? 'Exporting PDF…' : 'Export annotated PDF';
+  setExportBusy(_busy: boolean): void {
+    const btn = document.getElementById('rp-export') as HTMLButtonElement | null;
+    if (btn) btn.disabled = _busy;
   }
 
   setBookmarks(bookmarks: Bookmark[]): void {
     this.bookmarks = [...bookmarks].sort((a, b) => a.page - b.page || a.createdAt - b.createdAt);
-    this.syncBookmarkButton();
-
-    this.bookmarksList.innerHTML = '';
-    if (this.bookmarks.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'bookmark-empty';
-      empty.textContent = 'No bookmarks yet for this volume.';
-      this.bookmarksList.appendChild(empty);
-      return;
+    this.bookmarkBtn.setAttribute('aria-pressed', String(this.isCurrentPageBookmarked()));
+    if (!this.gotoPop.hidden) {
+      this.syncGoto();
     }
-
-    for (const bm of this.bookmarks) {
-      const row = document.createElement('div');
-      row.className = 'bookmark-row';
-
-      const jumpBtn = document.createElement('button');
-      jumpBtn.type = 'button';
-      jumpBtn.className = 'bookmark-jump-btn';
-
-      const badge = document.createElement('span');
-      badge.className = 'bookmark-page-badge';
-      badge.textContent = `p. ${bm.page}`;
-
-      const label = document.createElement('span');
-      label.textContent = bm.label || `Page ${bm.page}`;
-
-      jumpBtn.appendChild(badge);
-      jumpBtn.appendChild(label);
-      jumpBtn.addEventListener('click', () => {
-        this.handlers.onGoToPage(bm.page);
-        this.setBookmarksOpen(false);
-      });
-
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'icon-btn';
-      delBtn.title = 'Remove bookmark';
-      delBtn.setAttribute('aria-label', `Delete bookmark on page ${bm.page}`);
-      delBtn.innerHTML = '&times;';
-      delBtn.addEventListener('click', () => {
-        void this.handlers.onDeleteBookmark(bm.id);
-      });
-
-      row.appendChild(jumpBtn);
-      row.appendChild(delBtn);
-      this.bookmarksList.appendChild(row);
-    }
-  }
-
-  private syncBookmarkButton(): void {
-    const existing = this.bookmarks.find((b) => b.page === this.currentLeftPage);
-    this.toggleBookmarkBtn.textContent = existing
-      ? `Remove Bookmark (Page ${this.currentLeftPage})`
-      : `Bookmark Page ${this.currentLeftPage}`;
   }
 }
