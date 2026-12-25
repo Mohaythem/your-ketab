@@ -1,6 +1,7 @@
 mod db;
 mod library;
 mod models;
+mod updater;
 
 use std::path::Path;
 
@@ -128,8 +129,20 @@ fn set_setting(db: State<'_, Database>, key: String, value: String) -> Result<()
     db.set_setting(&key, &value).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn check_for_update() -> Result<updater::UpdateCheckResult, String> {
+    updater::check_for_update().await
+}
+
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<String, String> {
+    updater::install_update(app).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    updater::cleanup_old_binary();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -164,6 +177,8 @@ pub fn run() {
             delete_bookmark,
             get_setting,
             set_setting,
+            check_for_update,
+            install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Your Ketab");

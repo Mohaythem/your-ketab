@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -156,18 +158,21 @@ test('the 4 surgical Tauri v2 desktop hooks exist in web/js/main.js', () => {
   assert.match(mainJs, /'sparrr\.'/);
 });
 
-test('v0.2.2 contract: DESIGN.md, Arabic-keyboard shortcuts, open-book RTL toggle, and Tauri GPU args', () => {
+test('v0.2.3 contract: version sync, DESIGN.md, Arabic-keyboard shortcuts, RTL toggle, GPU args, and Settings updater UI', () => {
   const designPath = path.join(rootDir, 'DESIGN.md');
   assert.equal(fs.existsSync(designPath), true, 'DESIGN.md must exist');
   assert.ok(fs.readFileSync(designPath, 'utf8').length > 1000, 'DESIGN.md must be populated');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.2.2', 'package.json version should be 0.2.2');
+  assert.equal(pkg.version, '0.2.3', 'package.json version should be 0.2.3');
 
   const tauriConf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri/tauri.conf.json'), 'utf8'));
-  assert.equal(tauriConf.version, '0.2.2', 'src-tauri/tauri.conf.json version should be 0.2.2');
+  assert.equal(tauriConf.version, '0.2.3', 'src-tauri/tauri.conf.json version should be 0.2.3');
   const win = tauriConf.app?.windows?.[0];
   assert.ok(win && typeof win.additionalBrowserArgs === 'string' && win.additionalBrowserArgs.length > 0, 'tauri.conf.json window must define additionalBrowserArgs');
+
+  const cargoToml = fs.readFileSync(path.join(rootDir, 'src-tauri/Cargo.toml'), 'utf8');
+  assert.match(cargoToml, /^version\s*=\s*"0\.2\.3"/m, 'src-tauri/Cargo.toml version should be 0.2.3');
 
   const readerJs = fs.readFileSync(path.join(webDir, 'js/reader.js'), 'utf8');
   assert.match(readerJs, /e\.code === 'KeyZ'/, 'web/js/reader.js must check e.code === \'KeyZ\' for Arabic-keyboard Ctrl+Z');
@@ -179,11 +184,115 @@ test('v0.2.2 contract: DESIGN.md, Arabic-keyboard shortcuts, open-book RTL toggl
   assert.match(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*\?.*Read right to left/, 'web/js/ui-panel.js must expose Read right to left without !reading block');
   assert.doesNotMatch(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*&&\s*!reading/, 'web/js/ui-panel.js must not gate Read right to left on !reading');
 
+  // Clean zero-config Settings Updater UI reusing DESIGN.md classes (.line, .btn, .quiet, .meter)
+  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.2\.3'/, 'web/js/ui-panel.js APP_VERSION should be 0.2.3');
+  assert.match(uiPanelJs, /id="st-updates"/, 'web/js/ui-panel.js should render #st-updates section in Settings');
+  assert.match(uiPanelJs, /id="up-check"/, 'web/js/ui-panel.js should render Check button in Tauri mode');
+  assert.match(uiPanelJs, /id="up-install"/, 'web/js/ui-panel.js should render Update button when an update is available');
+  assert.match(uiPanelJs, /class="meter"\s+id="up-meter"/, 'web/js/ui-panel.js should reuse .meter progress bar');
+  assert.match(uiPanelJs, /invoke\('check_for_update'\)/, 'web/js/ui-panel.js must invoke check_for_update');
+  assert.match(uiPanelJs, /invoke\('install_update'\)/, 'web/js/ui-panel.js must invoke install_update');
+  assert.match(uiPanelJs, /window\.__TAURI__\?\.event\?\.listen/, 'web/js/ui-panel.js must safely guard Tauri event listener');
+  assert.match(uiPanelJs, /listen\('update-progress'/, 'web/js/ui-panel.js must listen for update-progress events');
+  assert.doesNotMatch(uiPanelJs, /auth_required|set_updater_settings|GitHub token/, 'public repo Settings Updater UI must stay zero-config without token inputs');
+
   const libraryJs = fs.readFileSync(path.join(webDir, 'js/library.js'), 'utf8');
   assert.match(libraryJs, /readsRightToLeft\(doc,\s*\[[^\]]*file\.name/, 'web/js/library.js must pass file.name to readsRightToLeft');
 
   const pdfdocJs = fs.readFileSync(path.join(webDir, 'js/pdfdoc.js'), 'utf8');
   assert.match(pdfdocJs, /r >= 3 && r >= l \* 0\.4/, 'web/js/pdfdoc.js must use smarter scanned-PDF RTL fallback ratio');
+
+  const workflowYml = fs.readFileSync(path.join(rootDir, '.github/workflows/build.yml'), 'utf8');
+  assert.match(workflowYml, /your-ketab-windows-x86_64\.exe/, 'build.yml must stage raw Windows executable');
+  assert.match(workflowYml, /your-ketab-linux-x86_64/, 'build.yml must stage raw Linux executable');
+  assert.match(workflowYml, /zstd\b.*--long=31\s+--patch-from=/, 'build.yml must generate zstd --long=31 --patch-from binary deltas');
+  assert.match(workflowYml, /node scripts\/make-manifest\.mjs/, 'build.yml must generate latest.json via scripts/make-manifest.mjs');
+});
+
+test('scripts/make-manifest.mjs generates valid latest.json with deltas and exact SHA-256 digests', async () => {
+  const { buildManifest } = await import('../scripts/make-manifest.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'your-ketab-manifest-'));
+
+  try {
+    const winBin = Buffer.from('MZ-simulated-windows-binary-payload-v0.2.3');
+    const winSetup = Buffer.from('NSIS-installer-payload-v0.2.3');
+    const winDelta = Buffer.from('zstd-windows-delta-0.2.2-to-0.2.3');
+    const linBin = Buffer.from('ELF-simulated-linux-binary-payload-v0.2.3');
+    const linAppImage = Buffer.from('AppImage-payload-v0.2.3');
+    const linDelta = Buffer.from('zstd-linux-delta-0.2.2-to-0.2.3');
+
+    fs.writeFileSync(path.join(tmpDir, 'your-ketab-windows-x86_64.exe'), winBin);
+    fs.writeFileSync(path.join(tmpDir, 'Your Ketab_0.2.3_x64-setup.exe'), winSetup);
+    fs.writeFileSync(path.join(tmpDir, 'delta-windows-x86_64-0.2.2-to-0.2.3.zst'), winDelta);
+    fs.writeFileSync(path.join(tmpDir, 'your-ketab-linux-x86_64'), linBin);
+    fs.writeFileSync(path.join(tmpDir, 'your-ketab_0.2.3_amd64.AppImage'), linAppImage);
+    fs.writeFileSync(path.join(tmpDir, 'delta-linux-x86_64-0.2.2-to-0.2.3.zst'), linDelta);
+
+    const sha = (buf) => createHash('sha256').update(buf).digest('hex');
+
+    // 1) Direct JS export verification
+    const manifest = buildManifest({
+      version: 'v0.2.3',
+      repo: 'Mohaythem/your-ketab',
+      dir: tmpDir,
+      pubDate: '2026-12-25T18:00:00.000Z',
+    });
+
+    assert.equal(manifest.version, '0.2.3');
+    assert.equal(manifest.pub_date, '2026-12-25T18:00:00.000Z');
+    assert.equal(manifest.release_url, 'https://github.com/Mohaythem/your-ketab/releases/tag/v0.2.3');
+
+    const win = manifest.platforms['windows-x86_64'];
+    assert.ok(win, 'manifest must include windows-x86_64');
+    assert.equal(win.sha256, sha(winBin));
+    assert.equal(win.size, winBin.length);
+    assert.equal(win.binary_url, 'https://github.com/Mohaythem/your-ketab/releases/download/v0.2.3/your-ketab-windows-x86_64.exe');
+    assert.equal(win.installer_url, 'https://github.com/Mohaythem/your-ketab/releases/download/v0.2.3/Your.Ketab_0.2.3_x64-setup.exe');
+    assert.deepEqual(win.deltas['0.2.2'], {
+      url: 'https://github.com/Mohaythem/your-ketab/releases/download/v0.2.3/delta-windows-x86_64-0.2.2-to-0.2.3.zst',
+      size: winDelta.length,
+      sha256: sha(winDelta),
+    });
+
+    const lin = manifest.platforms['linux-x86_64'];
+    assert.ok(lin, 'manifest must include linux-x86_64');
+    assert.equal(lin.sha256, sha(linBin));
+    assert.equal(lin.size, linBin.length);
+    assert.equal(lin.binary_url, 'https://github.com/Mohaythem/your-ketab/releases/download/v0.2.3/your-ketab-linux-x86_64');
+    assert.equal(lin.installer_url, 'https://github.com/Mohaythem/your-ketab/releases/download/v0.2.3/your-ketab_0.2.3_amd64.AppImage');
+    assert.deepEqual(lin.deltas['0.2.2'], {
+      url: 'https://github.com/Mohaythem/your-ketab/releases/download/v0.2.3/delta-linux-x86_64-0.2.2-to-0.2.3.zst',
+      size: linDelta.length,
+      sha256: sha(linDelta),
+    });
+
+    // 2) CLI execution verification
+    const outFile = path.join(tmpDir, 'latest.json');
+    execFileSync(
+      process.execPath,
+      [
+        path.join(rootDir, 'scripts/make-manifest.mjs'),
+        '--version',
+        '0.2.3',
+        '--tag',
+        'v0.2.3',
+        '--repo',
+        'Mohaythem/your-ketab',
+        '--dir',
+        tmpDir,
+        '--out',
+        outFile,
+        '--pub-date',
+        '2026-12-25T18:00:00.000Z',
+      ],
+      { cwd: rootDir, stdio: 'pipe' },
+    );
+
+    const parsed = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+    assert.deepEqual(parsed, manifest);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('typesetter auto-detects Arabic RTL books in physical RTL order and keeps English books LTR', async () => {

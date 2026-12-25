@@ -13,6 +13,8 @@ import { Numbers, fold } from './text.js';
 import { $, choose, esc, field, fill, slider, typing } from './ui-common.js';
 import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 
+const APP_VERSION = '0.2.3';
+const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
 const bytes = (n) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(n > 1e7 ? 0 : 1)} MB` : `${Math.max(1, Math.round((n || 0) / 1e3))} KB`);
 const byTitle = (a, b) => (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base', numeric: true });
 const books = (n) => `${n} ${n === 1 ? 'book' : 'books'}`;
@@ -238,6 +240,8 @@ export class PanelUI {
   // ------------------------------------------------------------------ settings
   openSettings(tab = 'app') {
     const app = this.app;
+    const tauriInvoke = window.__TAURI__?.core?.invoke;
+    const hasTauri = typeof tauriInvoke === 'function';
     const body = this.openPanel(
       'settings',
       'Settings',
@@ -248,6 +252,14 @@ export class PanelUI {
          <div class="line"><span>Strong shine-through</span><button type="button" class="switch" id="st-through" role="switch" aria-checked="${app.strongThrough}" aria-label="The other side’s print shows through more strongly"></button></div></section>
          <section><h3>New books</h3><div class="kinds" id="st-bind" role="radiogroup" aria-label="Binding for new books">${this.kinds(defaultBinding(), '#6b2238')}</div></section>
          <section><div class="line"><span>Storage</span><span class="quiet" id="st-storage"></span></div><div class="meter"><i id="st-bar"></i></div><div class="line" style="margin-top:6px"><span>Backup</span><span style="display:flex"><button type="button" class="ib" id="st-save" aria-label="Save everything in one file" title="Save everything in one file"${app.metas.length ? '' : ' disabled'}>${ICON.keep}</button><button type="button" class="ib" id="st-back" aria-label="Bring a backup back" title="Bring a backup back">${ICON.bring}</button></span></div><p class="quiet" id="st-keep" hidden>Add Sparrr to the Home Screen to keep your books safe.</p></section>
+         <section id="st-updates"><h3>Updates</h3>${
+           hasTauri
+             ? `<div class="line"><span>Your Ketab <span class="quiet" id="up-ver">${ver(APP_VERSION)}</span></span><button type="button" class="btn" id="up-check">Check</button></div>
+                <div class="line" id="up-avail" style="margin-top:6px" hidden><span class="quiet" id="up-detail"></span><button type="button" class="btn main" id="up-install">Update</button></div>
+                <div class="meter" id="up-meter" style="margin-top:8px" hidden><i id="up-bar" style="width:0%;transition:width 0.2s ease"></i></div>
+                <p class="quiet" id="up-status" style="margin:6px 0 0" hidden></p>`
+             : `<div class="line"><span>Your Ketab</span><span class="quiet" id="up-ver">${ver(APP_VERSION)}</span></div>`
+         }</section>
        </div>
        <div data-pane="help">${HOW}</div>`,
     );
@@ -283,6 +295,136 @@ export class PanelUI {
         body.querySelector('#st-keep').hidden = kept !== false;
       })
       .catch(() => {});
+    if (hasTauri) this.mountUpdater(body, tauriInvoke);
+  }
+
+  mountUpdater(body, invoke) {
+    const section = body.querySelector('#st-updates');
+    const verEl = body.querySelector('#up-ver');
+    const checkBtn = body.querySelector('#up-check');
+    const availRow = body.querySelector('#up-avail');
+    const detailEl = body.querySelector('#up-detail');
+    const installBtn = body.querySelector('#up-install');
+    const meter = body.querySelector('#up-meter');
+    const bar = body.querySelector('#up-bar');
+    const statusEl = body.querySelector('#up-status');
+    const still = () => this.panelMode === 'settings' && body.contains(section);
+    const setStatus = (text) => {
+      statusEl.textContent = text || '';
+      statusEl.hidden = !text;
+    };
+
+    Promise.resolve()
+      .then(() => invoke('get_app_info'))
+      .then((info) => {
+        if (still() && info && info.version) verEl.textContent = ver(info.version);
+      })
+      .catch(() => {});
+
+    let busy = false;
+    checkBtn.addEventListener('click', async () => {
+      if (busy) return;
+      busy = true;
+      checkBtn.disabled = true;
+      checkBtn.textContent = 'Checking…';
+      availRow.hidden = true;
+      meter.hidden = true;
+      bar.style.width = '0%';
+      setStatus('');
+      try {
+        const res = await invoke('check_for_update');
+        if (!still()) return;
+        if (res && res.current_version) verEl.textContent = ver(res.current_version);
+        if (res && res.status === 'up_to_date') {
+          setStatus('Up to date');
+        } else if (res && res.status === 'available') {
+          const size = res.download_size || res.full_size;
+          const badge = size ? (res.is_delta ? `${bytes(size)} delta` : bytes(size)) : '';
+          detailEl.textContent = [ver(res.latest_version), badge].filter(Boolean).join(' · ');
+          if (res.is_delta && res.download_size && res.full_size && res.full_size > res.download_size) {
+            detailEl.title = `${bytes(res.download_size)} delta (full download ${bytes(res.full_size)})`;
+          } else {
+            detailEl.removeAttribute('title');
+          }
+          installBtn.disabled = false;
+          installBtn.textContent = 'Update';
+          availRow.hidden = false;
+        } else {
+          setStatus((res && res.message) || 'Could not check for updates');
+        }
+      } catch (err) {
+        if (still()) setStatus(typeof err === 'string' ? err : err?.message || 'Could not check for updates');
+      } finally {
+        busy = false;
+        if (still()) {
+          checkBtn.disabled = false;
+          checkBtn.textContent = 'Check';
+        }
+      }
+    });
+
+    installBtn.addEventListener('click', async () => {
+      if (busy) return;
+      busy = true;
+      checkBtn.disabled = true;
+      installBtn.disabled = true;
+      installBtn.textContent = 'Updating…';
+      bar.style.width = '0%';
+      meter.hidden = false;
+      setStatus('Downloading…');
+      let unlisten = null;
+      const listen = window.__TAURI__?.event?.listen;
+      if (typeof listen === 'function') {
+        try {
+          unlisten = await listen('update-progress', (ev) => {
+            if (!still()) return;
+            const p = (ev && ev.payload) || {};
+            if (p.total > 0) {
+              const pct = Math.min(100, Math.max(0, (100 * (p.downloaded || 0)) / p.total));
+              bar.style.width = `${pct.toFixed(1)}%`;
+            }
+            if (p.stage === 'downloading') {
+              setStatus(p.total > 0 ? `Downloading ${bytes(p.downloaded || 0)} of ${bytes(p.total)}` : 'Downloading…');
+            } else if (p.stage === 'verifying') {
+              bar.style.width = '100%';
+              setStatus('Verifying…');
+            } else if (p.stage === 'patching') {
+              bar.style.width = '100%';
+              setStatus('Applying delta patch…');
+            } else if (p.stage === 'installing' || p.stage === 'restarting') {
+              bar.style.width = '100%';
+              setStatus('Restarting…');
+            } else if (p.stage) {
+              setStatus(String(p.stage));
+            }
+          });
+        } catch {
+          // Event API unavailable; proceed without granular progress events
+        }
+      }
+      try {
+        const msg = await invoke('install_update');
+        if (still()) {
+          bar.style.width = '100%';
+          setStatus(typeof msg === 'string' && msg ? msg : 'Restarting…');
+        }
+      } catch (err) {
+        if (still()) {
+          meter.hidden = true;
+          installBtn.disabled = false;
+          installBtn.textContent = 'Update';
+          checkBtn.disabled = false;
+          setStatus(typeof err === 'string' ? err : err?.message || 'Update failed');
+        }
+      } finally {
+        busy = false;
+        if (typeof unlisten === 'function') {
+          try {
+            unlisten();
+          } catch {}
+        }
+      }
+    });
   }
 
   tabs(body, tab, then) {
