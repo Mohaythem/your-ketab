@@ -116,6 +116,14 @@ async function bootstrap(): Promise<void> {
   let candleWasFinished = false;
   let runtimeLabel = '';
 
+  const applyAndPersistAtmosphere = (next: AtmosphereSettings): void => {
+    ui.setAtmosphere(next);
+    stage.applyAtmosphere(next);
+    void bridge.setSetting('atmosphere', JSON.stringify(next)).catch((err) => {
+      console.warn('Failed to persist atmosphere settings:', err);
+    });
+  };
+
   const flushPendingPageSave = (): void => {
     if (pageSaveTimer !== null) {
       window.clearTimeout(pageSaveTimer);
@@ -453,6 +461,26 @@ async function bootstrap(): Promise<void> {
       }
     },
 
+    onDeleteBooks: async (bookIds) => {
+      if (bookIds.length === 0) return;
+      try {
+        for (const id of bookIds) {
+          await bridge.deleteBook(id);
+        }
+        const idSet = new Set(bookIds);
+        allBooks = allBooks.filter((b) => !idSet.has(b.id));
+        if (selectedBookId && idSet.has(selectedBookId)) {
+          selectedBookId = null;
+          stage.selectBook(null);
+          ui.setInspectedBook(null);
+        }
+        refreshView();
+        ui.showToast(`Removed ${bookIds.length} ${bookIds.length === 1 ? 'book' : 'books'}`);
+      } catch (err) {
+        ui.showToast(`Could not delete books: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+
     onOpenBook: (book) => {
       void openBookInReader(book);
     },
@@ -468,6 +496,12 @@ async function bootstrap(): Promise<void> {
       searchQuery = '';
       ui.resetFilterControls();
       refreshView();
+    },
+
+    onAtmospherePatch: (patch) => {
+      const next = { ...atmosphereUI.getSettings(), ...patch };
+      atmosphereUI.setSettings(next);
+      applyAndPersistAtmosphere(next);
     },
 
     onReaderNowClick: () => {
@@ -519,6 +553,20 @@ async function bootstrap(): Promise<void> {
       if (!activeSource) return [];
       return activeSource.searchText(query);
     },
+    onGetOutline: async () => {
+      if (!activeSource?.getOutline) return [];
+      return activeSource.getOutline();
+    },
+    onRenderThumbnail: async (pageNum, maxWidth = 180) => {
+      if (!activeSource) return null;
+      if (activeSource.renderThumbnail) {
+        return activeSource.renderThumbnail(pageNum, maxWidth);
+      }
+      return activeSource.renderPage(pageNum, 0.25).catch(() => null);
+    },
+    onOpenAllBooks: () => {
+      ui.openAllBooksPanel(false);
+    },
     onToggleBookmark: async (page) => {
       if (!readerBook) return;
       try {
@@ -560,10 +608,7 @@ async function bootstrap(): Promise<void> {
 
   const atmosphereUI = new AtmosphereUI({
     onChange: (next: AtmosphereSettings) => {
-      stage.applyAtmosphere(next);
-      void bridge.setSetting('atmosphere', JSON.stringify(next)).catch((err) => {
-        console.warn('Failed to persist atmosphere settings:', err);
-      });
+      applyAndPersistAtmosphere(next);
     },
     onStartCandleTimer: (minutes) => {
       candleWasFinished = false;
@@ -607,6 +652,7 @@ async function bootstrap(): Promise<void> {
         typesetStyle: syncedBook.rtl ? 'arabic' : 'classic',
       });
       readerUI.setBookmarks(bookBookmarks);
+      readerUI.setMarksByPage(marksByPage);
 
       await stage.openBook(syncedBook, source);
       stage.loadBookMarks(marksByPage);
@@ -683,6 +729,7 @@ async function bootstrap(): Promise<void> {
     } else {
       delete marksByPage[page];
     }
+    readerUI.setMarksByPage(marksByPage);
     void bridge.savePageMarks(bookId, page, strokes).catch((err) => {
       console.warn('Failed to persist ink marks:', err);
     });
@@ -721,6 +768,7 @@ async function bootstrap(): Promise<void> {
 
     const atmosphere = parseAtmosphereSettings(rawAtmosphere);
     atmosphereUI.setSettings(atmosphere);
+    ui.setAtmosphere(atmosphere);
     stage.applyAtmosphere(atmosphere);
 
     shelves = loadedShelves;
@@ -733,6 +781,7 @@ async function bootstrap(): Promise<void> {
     refreshView();
   } catch (err) {
     atmosphereUI.setSettings(DEFAULT_ATMOSPHERE);
+    ui.setAtmosphere(DEFAULT_ATMOSPHERE);
     stage.applyAtmosphere(DEFAULT_ATMOSPHERE);
     const msg = err instanceof Error ? err.message : String(err);
     ui.setStatus(`Bridge error: ${msg}`);

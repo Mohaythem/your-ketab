@@ -1,14 +1,17 @@
 import {
+  BOARD_STYLES,
   DEFAULT_ATMOSPHERE,
   LIGHT_PRESETS,
-  PAPER_PRESETS,
-  PAPER_PRESET_ORDER,
+  WALL_PRESETS,
+  WALL_PRESET_ORDER,
   type AtmosphereSettings,
+  type BoardStyleId,
   type LightModeId,
-  type PaperPresetId,
+  type LightSide,
+  type WallPresetId,
 } from '../scene/paper-presets';
-import { nameIt } from './icons';
-import { BOARD_TILES, LIGHT_TILES, PAPER_TILES, tile } from './ui-pictures';
+import { ICON, nameIt } from './icons';
+import { BOARD_TILES, LIGHT_TILES, tile } from './ui-pictures';
 import {
   $,
   choose,
@@ -27,43 +30,35 @@ export interface CandleTimerState {
   finished: boolean;
 }
 
-export type WallTheme = 'light' | 'dark' | 'color';
-export type BoardStyle = (typeof BOARD_TILES)[number];
-
 export interface AtmosphereUIHandlers {
   onChange: (settings: AtmosphereSettings) => void;
   onStartCandleTimer: (minutes: number) => void;
   onStopCandleTimer: () => void;
-  onWallChange?: (wall: WallTheme) => void;
-  onBoardChange?: (board: BoardStyle) => void;
+  onAddCandleMinutes?: (extraMinutes: number) => void;
 }
 
 const MINUTES = [10, 15, 25, 45] as const;
 
-const WALLS: ReadonlyArray<{ key: WallTheme; label: string; bg: string; fg: string }> = [
-  { key: 'light', label: 'Plaster', bg: '#e6e3db', fg: '#1a1917' },
-  { key: 'dark', label: 'Black', bg: '#000000', fg: '#f4f4f0' },
-  { key: 'color', label: 'The colour of the book', bg: '#3a4a3f', fg: '#f3efe6' },
-];
-
-const BOARD_LABELS: Record<BoardStyle, string> = {
-  none: 'Floating',
-  painted: 'Painted wood',
-  oak: 'Oak',
-  glass: 'Glass',
+const BRIGHT_LABELS: Record<LightModeId, string> = {
+  candle: 'Brightness',
+  oil: 'Wick',
+  desk: 'Dimmer',
+  fire: 'Fire',
+  sun: 'Sun',
+  rain: 'Daylight',
 };
 
-const LIGHT_TILE_META: Record<
-  (typeof LIGHT_TILES)[number],
-  { label: string; mode: LightModeId }
-> = {
-  candle: { label: 'Candle', mode: 'candle' },
-  oil: { label: 'Oil Lamp', mode: 'oil' },
-  desk: { label: "Banker's Lamp", mode: 'desk' },
-  fire: { label: 'Hearth', mode: 'oil' },
-  sun: { label: 'Sunny Window', mode: 'sun' },
-  rain: { label: 'Rainy Window', mode: 'rain' },
+const LIVELY_LABELS: Record<LightModeId, string> = {
+  candle: 'Flicker',
+  oil: 'Flicker',
+  desk: 'Flicker',
+  fire: 'Flames',
+  sun: 'Breeze',
+  rain: 'Rain',
 };
+
+const WARMTH_TRACK =
+  'linear-gradient(90deg,#cfe4ff 0%,#fff9ef 48%,#ffc97c 78%,#ff9142 100%)';
 
 function formatSeconds(sec: number): string {
   const clamped = Math.max(0, Math.ceil(sec));
@@ -87,9 +82,6 @@ export class AtmosphereUI {
 
   private open = false;
   private settings: AtmosphereSettings = { ...DEFAULT_ATMOSPHERE };
-  private wall: WallTheme = 'light';
-  private board: BoardStyle = 'oak';
-  private activeTile: (typeof LIGHT_TILES)[number] | null = null;
   private selectedCandleMinutes = 25;
   private candleState: CandleTimerState = {
     active: false,
@@ -120,19 +112,19 @@ export class AtmosphereUI {
 
   private buildStaticControls(): void {
     this.lightsGrid.innerHTML = LIGHT_TILES.map((id, k) => {
-      const meta = LIGHT_TILE_META[id];
-      return `<button type="button" class="pic" data-light="${id}" aria-pressed="false" aria-label="${meta.label}" title="${meta.label}" style="${tile('lights', k, LIGHT_TILES.length)}"></button>`;
+      const preset = LIGHT_PRESETS[id];
+      return `<button type="button" class="pic" data-light="${id}" aria-pressed="false" aria-label="${preset.label}" title="${preset.label}" style="${tile('lights', k, LIGHT_TILES.length)}"></button>`;
     }).join('');
 
-    this.wallBox.innerHTML = WALLS.map(
-      (w) =>
-        `<button type="button" class="dot" role="radio" data-wall="${w.key}" aria-checked="false" aria-label="${w.label}" title="${w.label}" style="background:${w.bg}"></button>`,
-    ).join('');
+    this.wallBox.innerHTML = WALL_PRESET_ORDER.map((id) => {
+      const w = WALL_PRESETS[id];
+      return `<button type="button" class="dot" role="radio" data-wall="${w.id}" aria-checked="false" aria-label="${w.label}" title="${w.label}" style="background:${w.bg}"></button>`;
+    }).join('');
 
-    this.boardBox.innerHTML = BOARD_TILES.map(
-      (k, i) =>
-        `<button type="button" class="pic" role="radio" data-board="${k}" aria-checked="false" aria-label="${BOARD_LABELS[k]}" title="${BOARD_LABELS[k]}" style="${tile('boards', i, BOARD_TILES.length)}"></button>`,
-    ).join('');
+    this.boardBox.innerHTML = BOARD_TILES.map((id, i) => {
+      const style = BOARD_STYLES[id];
+      return `<button type="button" class="pic" role="radio" data-board="${id}" aria-checked="false" aria-label="${style.label}" title="${style.label}" style="${tile('boards', i, BOARD_TILES.length)}"></button>`;
+    }).join('');
   }
 
   private bindEvents(): void {
@@ -143,31 +135,54 @@ export class AtmosphereUI {
 
     this.lightsGrid.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-light]');
-      if (!btn) return;
-      const tileId = btn.dataset.light as (typeof LIGHT_TILES)[number];
-      const meta = LIGHT_TILE_META[tileId];
-      if (!meta) return;
+      if (!btn || !btn.dataset.light) return;
+      const id = btn.dataset.light as LightModeId;
+      const preset = LIGHT_PRESETS[id];
+      if (!preset) return;
 
-      if (this.activeTile === tileId) {
-        this.activeTile = null;
+      if (this.settings.lightMode === id && id !== 'sun') {
+        // Clicking the active non-sun light returns to Sunny Window daylight
         if (this.candleState.active) {
           this.handlers.onStopCandleTimer();
         }
-        this.updateSettings({ lightMode: 'daylight' });
-      } else {
-        this.activeTile = tileId;
-        this.updateSettings({ lightMode: meta.mode });
-        if (tileId === 'candle' && !this.candleState.active) {
+        const sunDefaults = LIGHT_PRESETS.sun.defaultTuning;
+        this.updateSettings({
+          lightMode: 'sun',
+          brightness: sunDefaults.brightness,
+          warmth: sunDefaults.warmth,
+          liveliness: sunDefaults.liveliness,
+          side: sunDefaults.side,
+        });
+        return;
+      }
+
+      const defs = preset.defaultTuning;
+      this.updateSettings({
+        lightMode: id,
+        brightness: defs.brightness,
+        warmth: defs.warmth,
+        liveliness: defs.liveliness,
+        side: defs.side,
+      });
+
+      if (id === 'candle') {
+        if (!this.candleState.active) {
           this.handlers.onStartCandleTimer(this.selectedCandleMinutes);
-        } else if (tileId !== 'candle' && this.candleState.active) {
-          this.handlers.onStopCandleTimer();
         }
+      } else if (this.candleState.active) {
+        this.handlers.onStopCandleTimer();
       }
     });
 
     this.moreBox.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
       if (!btn) return;
+
+      if (btn.dataset.side) {
+        const side = (Number.parseInt(btn.dataset.side, 10) < 0 ? -1 : 1) as LightSide;
+        this.updateSettings({ side });
+        return;
+      }
 
       if (btn.dataset.min) {
         const mins = Number.parseInt(btn.dataset.min, 10) || 25;
@@ -177,23 +192,25 @@ export class AtmosphereUI {
         return;
       }
 
+      if (btn.dataset.more) {
+        const extra = Number.parseInt(btn.dataset.more, 10) || 5;
+        if (this.handlers.onAddCandleMinutes) {
+          this.handlers.onAddCandleMinutes(extra);
+        } else {
+          const nextMins = Math.max(
+            extra,
+            Math.ceil(this.candleState.remainingSec / 60) + extra,
+          );
+          this.handlers.onStartCandleTimer(nextMins);
+        }
+        return;
+      }
+
       if (btn.dataset.candleToggle !== undefined) {
         if (this.candleState.active) {
           this.handlers.onStopCandleTimer();
         } else {
           this.handlers.onStartCandleTimer(this.selectedCandleMinutes);
-        }
-        return;
-      }
-
-      if (btn.dataset.paper) {
-        const paper = btn.dataset.paper as PaperPresetId;
-        const preset = PAPER_PRESETS[paper];
-        if (preset) {
-          this.updateSettings({
-            paper,
-            shineThrough: preset.defaultShineThrough,
-          });
         }
       }
     });
@@ -203,20 +220,25 @@ export class AtmosphereUI {
       const k = input.dataset.k;
       if (!k) return;
       fill(input);
-      const val = Math.max(0, Math.min(1, Number(input.value) / 100));
-      if (k === 'aging') {
-        this.updateSettings({ aging: val });
-      } else if (k === 'shine') {
-        this.updateSettings({ shineThrough: val });
+      const val = Number.parseFloat(input.value);
+      if (!Number.isFinite(val)) return;
+      if (k === 'brightness') {
+        this.updateSettings({ brightness: val }, false);
+      } else if (k === 'warmth') {
+        this.updateSettings({ warmth: val }, false);
+      } else if (k === 'liveliness') {
+        this.updateSettings({ liveliness: val }, false);
       }
     });
 
     this.dayBox.addEventListener('input', (e) => {
       const input = e.target as HTMLInputElement;
-      if (input.dataset.k !== 'aging') return;
+      if (input.dataset.k !== 'daylight') return;
       fill(input);
-      const aging = Math.max(0, Math.min(1, Number(input.value) / 100));
-      this.updateSettings({ aging });
+      const daylight = Number.parseFloat(input.value);
+      if (Number.isFinite(daylight)) {
+        this.updateSettings({ daylight }, false);
+      }
     });
 
     this.darkBtn.addEventListener('click', () => {
@@ -226,15 +248,13 @@ export class AtmosphereUI {
     this.wallBox.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-wall]');
       if (!btn || !btn.dataset.wall) return;
-      this.setWall(btn.dataset.wall as WallTheme);
+      this.updateSettings({ wallPreset: btn.dataset.wall as WallPresetId });
     });
 
     this.boardBox.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-board]');
       if (!btn || !btn.dataset.board) return;
-      this.board = btn.dataset.board as BoardStyle;
-      choose(this.boardBox, 'board', this.board);
-      this.handlers.onBoardChange?.(this.board);
+      this.updateSettings({ boardStyle: btn.dataset.board as BoardStyleId });
     });
 
     this.popover.addEventListener('keydown', (e) => {
@@ -265,27 +285,16 @@ export class AtmosphereUI {
     });
   }
 
-  setWall(wall: WallTheme): void {
-    this.wall = wall;
-    this.applyBodyTheme();
-    choose(this.wallBox, 'wall', this.wall);
-    this.handlers.onWallChange?.(wall);
-  }
-
   private applyBodyTheme(): void {
     const body = document.body;
-    body.dataset.theme = this.wall;
+    const wall = WALL_PRESETS[this.settings.wallPreset] ?? WALL_PRESETS.plaster;
+    const light = LIGHT_PRESETS[this.settings.lightMode] ?? LIGHT_PRESETS.sun;
+    const isNightLight = !light.isDaylight || this.settings.lightMode === 'rain';
 
-    const light = LIGHT_PRESETS[this.settings.lightMode];
-    const isNightLight =
-      this.settings.lightMode === 'candle' ||
-      this.settings.lightMode === 'oil' ||
-      this.settings.lightMode === 'desk' ||
-      this.settings.lightMode === 'rain';
+    body.dataset.theme = wall.theme;
 
-    const wallDef = WALLS.find((w) => w.key === this.wall) ?? WALLS[0];
-    const bg = isNightLight ? light.roomBg : wallDef.bg;
-    const fg = isNightLight ? '#f3e8d3' : wallDef.fg;
+    const bg = isNightLight ? light.roomBg : wall.bg;
+    const fg = isNightLight ? '#f3e8d3' : wall.fg;
 
     body.style.setProperty('--bg', bg);
     body.style.setProperty('--fg', fg);
@@ -300,79 +309,98 @@ export class AtmosphereUI {
     if (meta) meta.content = bg;
   }
 
-  private updateSettings(patch: Partial<AtmosphereSettings>): void {
+  private updateSettings(patch: Partial<AtmosphereSettings>, rerenderSliders = true): void {
     this.settings = { ...this.settings, ...patch };
-    this.syncUI();
+    this.syncUI(rerenderSliders);
     this.handlers.onChange({ ...this.settings });
   }
 
   private renderMoreRows(): void {
-    const parts: string[] = [];
+    const id = this.settings.lightMode;
+    const preset = LIGHT_PRESETS[id];
+    const seg = (attrs: string) => `<button type="button" role="radio" ${attrs}</button>`;
 
-    if (this.settings.lightMode === 'candle') {
-      const segBtns = MINUTES.map(
-        (m) =>
-          `<button type="button" role="radio" data-min="${m}" aria-checked="${m === this.selectedCandleMinutes}" aria-label="${m} minutes">${m}</button>`,
-      ).join('');
-      const leftText = this.candleState.active
-        ? formatSeconds(this.candleState.remainingSec)
-        : '';
-      const toggleLabel = this.candleState.active ? 'Snuff' : 'Light';
-      parts.push(
-        `<div class="line"><div class="seg" role="radiogroup" aria-label="Minutes" style="flex:1">${segBtns}</div><span id="lp-left" class="quiet" style="font-size:15px;font-variant-numeric:tabular-nums">${leftText}</span><button type="button" class="btn" data-candle-toggle style="padding:0 12px;height:38px">${toggleLabel}</button></div>`,
+    const rows: string[] = [
+      slider({
+        k: 'brightness',
+        min: 0.4,
+        max: 1.5,
+        step: 0.05,
+        value: this.settings.brightness,
+        name: BRIGHT_LABELS[id],
+        from: 'dim',
+        to: 'bright',
+      }),
+      slider({
+        k: 'warmth',
+        min: 0,
+        max: 1,
+        step: 0.02,
+        value: this.settings.warmth,
+        name: 'Warmth',
+        from: '<svg></svg>',
+        to: '<svg></svg>',
+        style: `--tr:${WARMTH_TRACK}`,
+      }),
+    ];
+
+    if (preset.supportsLiveliness) {
+      rows.push(
+        slider({
+          k: 'liveliness',
+          min: 0,
+          max: 1.5,
+          step: 0.05,
+          value: this.settings.liveliness,
+          name: LIVELY_LABELS[id],
+          from: 'calm',
+          to: 'lively',
+        }),
       );
     }
 
-    // Paper stock visual tiles using papers.webp
-    const paperTiles = PAPER_PRESET_ORDER.map((id) => {
-      const preset = PAPER_PRESETS[id];
-      const tileIdx = Math.max(0, PAPER_TILES.indexOf(id as (typeof PAPER_TILES)[number]));
-      return `<button type="button" role="radio" data-paper="${id}" aria-checked="${id === this.settings.paper}" title="${preset.description}"><span class="pic" style="${tile('papers', tileIdx, PAPER_TILES.length)}"></span><small>${preset.label.split(' ')[0]}</small></button>`;
-    }).join('');
-    parts.push(`<div class="papers" role="radiogroup" aria-label="Paper stock" style="margin-top:10px;grid-template-columns:repeat(3,1fr)">${paperTiles}</div>`);
+    if (id === 'candle') {
+      const segBtns = MINUTES.map((m) =>
+        seg(
+          `data-min="${m}" aria-checked="${m === this.selectedCandleMinutes}" aria-label="${m} minutes">${m}`,
+        ),
+      ).join('');
+      const leftText = this.candleState.active
+        ? formatSeconds(this.candleState.remainingSec)
+        : 'Ready';
+      const toggleLabel = this.candleState.active ? 'Snuff' : 'Light';
+      rows.push(
+        `<div class="line"><div class="seg" role="radiogroup" aria-label="Minutes" style="flex:1">${segBtns}</div></div>`,
+        `<div class="line"><span id="lp-left" class="quiet" style="flex:1;font-size:15px;font-variant-numeric:tabular-nums">${leftText}</span><button type="button" class="btn" data-more="5" aria-label="Five more minutes" style="padding:0 12px;height:38px">+5</button><button type="button" class="btn" data-candle-toggle style="padding:0 14px;height:38px">${toggleLabel}</button></div>`,
+      );
+    }
 
-    // Shine-through slider
-    parts.push(
-      slider({
-        k: 'shine',
-        min: 0,
-        max: 100,
-        step: 1,
-        value: Math.round(this.settings.shineThrough * 100),
-        name: 'Shine-through',
-        from: 'calm',
-        to: 'lively',
-      }),
+    rows.push(
+      `<div class="line" style="margin-top:4px"><div class="seg" role="radiogroup" aria-label="Side" style="width:112px">${seg(
+        `data-side="-1" aria-checked="${this.settings.side < 0}" aria-label="On the left" title="On the left">${ICON.lampLeft}`,
+      )}${seg(
+        `data-side="1" aria-checked="${this.settings.side > 0}" aria-label="On the right" title="On the right">${ICON.lampRight}`,
+      )}</div></div>`,
     );
 
-    this.moreBox.innerHTML = parts.join('');
+    this.moreBox.innerHTML = rows.join('');
+
     this.dayBox.innerHTML = slider({
-      k: 'aging',
-      min: 0,
-      max: 100,
-      step: 1,
-      value: Math.round(this.settings.aging * 100),
-      name: 'Age and wear',
+      k: 'daylight',
+      min: 0.2,
+      max: 1.0,
+      step: 0.02,
+      value: this.settings.daylight,
+      name: 'Ambient daylight',
       from: 'dim',
       to: 'bright',
     });
   }
 
-  private syncUI(): void {
+  private syncUI(rerenderSliders = true): void {
     this.applyBodyTheme();
 
-    // Sync active tile if setSettings came from storage
-    if (this.settings.lightMode === 'daylight') {
-      this.activeTile = null;
-    } else if (
-      !this.activeTile ||
-      LIGHT_TILE_META[this.activeTile].mode !== this.settings.lightMode
-    ) {
-      const match = LIGHT_TILES.find((t) => LIGHT_TILE_META[t].mode === this.settings.lightMode);
-      this.activeTile = match ?? null;
-    }
-
-    const lightOn = this.settings.lightMode !== 'daylight' || this.candleState.active;
+    const lightOn = this.settings.lightMode !== 'sun' || this.candleState.active;
     this.lightBtn.dataset.on = String(lightOn);
     const minsLeft = this.candleState.active
       ? Math.ceil(this.candleState.remainingSec / 60)
@@ -381,25 +409,27 @@ export class AtmosphereUI {
 
     const labelParts = [
       'Light and room',
-      this.settings.lightMode !== 'daylight'
-        ? LIGHT_PRESETS[this.settings.lightMode].label
-        : null,
+      LIGHT_PRESETS[this.settings.lightMode].label,
       this.candleState.active ? `candle, ${minsLeft}m left` : null,
     ].filter(Boolean);
     nameIt(this.lightBtn, labelParts.join(': '));
 
     for (const el of Array.from(this.lightsGrid.children) as HTMLElement[]) {
-      el.setAttribute('aria-pressed', String(el.dataset.light === this.activeTile));
+      el.setAttribute('aria-pressed', String(el.dataset.light === this.settings.lightMode));
     }
 
     this.darkBtn.setAttribute('aria-pressed', String(this.settings.darkPages));
-    choose(this.wallBox, 'wall', this.wall);
-    choose(this.boardBox, 'board', this.board);
+    choose(this.wallBox, 'wall', this.settings.wallPreset);
+    choose(this.boardBox, 'board', this.settings.boardStyle);
 
-    if (this.open) {
+    if (this.open && rerenderSliders) {
       this.renderMoreRows();
       placePop(this.popover, this.lightBtn);
     }
+  }
+
+  getSettings(): AtmosphereSettings {
+    return { ...this.settings };
   }
 
   setSettings(settings: AtmosphereSettings): void {
@@ -413,7 +443,7 @@ export class AtmosphereUI {
     this.lightTime.textContent = state.active ? `${minsLeft}′` : '';
     const leftEl = document.getElementById('lp-left');
     if (leftEl) {
-      leftEl.textContent = state.active ? formatSeconds(state.remainingSec) : '';
+      leftEl.textContent = state.active ? formatSeconds(state.remainingSec) : 'Ready';
     }
     const toggleBtn = this.moreBox.querySelector<HTMLButtonElement>('[data-candle-toggle]');
     if (toggleBtn) {

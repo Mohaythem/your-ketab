@@ -1,6 +1,13 @@
 import type { Book, Shelf } from '../bridge';
+import {
+  DEFAULT_ATMOSPHERE,
+  PAPER_PRESETS,
+  PAPER_PRESET_ORDER,
+  type AtmosphereSettings,
+  type PaperPresetId,
+} from '../scene/paper-presets';
 import { ICON, nameIt } from './icons';
-import { spineSize } from './ui-pictures';
+import { PAPER_TILES, spineSize, tile } from './ui-pictures';
 import {
   $,
   choose,
@@ -8,12 +15,14 @@ import {
   closeOtherPopovers,
   closeSlidePanel,
   esc,
+  fill,
   getPanelMode,
   openSlidePanel,
   placePop,
   registerPopover,
   searchField,
   showToast as sharedShowToast,
+  slider,
   typing,
 } from './ui-common';
 
@@ -32,9 +41,11 @@ export interface LibraryUIHandlers {
   onMoveBookToShelf: (bookId: string, shelfId: string | null) => Promise<void>;
   onToggleBookRtl: (bookId: string, rtl: boolean) => Promise<void>;
   onDeleteBook: (bookId: string) => Promise<void>;
+  onDeleteBooks?: (bookIds: string[]) => Promise<void>;
   onOpenBook: (book: Book) => void;
   onCloseInspector: () => void;
   onClearFilters: () => void;
+  onAtmospherePatch?: (patch: Partial<AtmosphereSettings>) => void;
   onReaderNowClick?: () => void;
   onReaderFindClick?: () => void;
   onReaderDetailsClick?: () => void;
@@ -87,6 +98,7 @@ export class LibraryUI {
   private hoveredBook: Book | null = null;
   private shelfModeVisible = true;
   private runtimeStatus = '';
+  private atmosphere: AtmosphereSettings = { ...DEFAULT_ATMOSPHERE };
 
   constructor(handlers: LibraryUIHandlers) {
     this.handlers = handlers;
@@ -311,7 +323,6 @@ export class LibraryUI {
   }
 
   private syncArrangePop(): void {
-    // Shelf filter list
     const shelfItems = [
       { id: 'all', name: 'All Shelves' },
       ...this.shelves.map((s) => ({ id: s.id, name: s.name })),
@@ -327,7 +338,6 @@ export class LibraryUI {
 
     choose(this.apOrder, 'order', this.sortMode);
 
-    // Inline new-shelf creation bar
     this.apShelves.hidden = false;
     this.apShelves.innerHTML = `<div class="card with"><input id="ap-new-shelf" placeholder="New shelf" aria-label="Name of a new shelf" autocomplete="off" enterkeyhint="done"><button type="button" class="ib" data-add aria-label="Create shelf">${ICON.plus}</button></div>`;
 
@@ -356,24 +366,101 @@ export class LibraryUI {
     const listHtml =
       this.books.length === 0
         ? `<p class="quiet" style="margin-top:20px">Your shelf is quiet. Add PDF, EPUB, TXT, or Markdown books to begin.</p>`
-        : `<ul class="rows books">${this.books
-            .map((b) => {
-              const s = spineSize(b.pageCount, b.aspect);
-              const pct = b.pageCount > 0 ? Math.min(100, Math.round((b.currentPage / b.pageCount) * 100)) : 0;
-              const isHere = this.currentBook?.id === b.id;
-              return `<li><button type="button" data-id="${esc(b.id)}" class="${isHere ? 'here' : ''}"><span class="sp" aria-hidden="true"><i class="cloth" style="--w:${s.w};--h:${s.h};--c:${esc(b.spineColor)}"></i></span><span class="w"><b>${esc(b.title)}</b>${b.author ? `<small>${esc(b.author)}</small>` : ''}</span>${pct > 0 ? `<span class="ring" style="--p:${pct}" role="img" aria-label="${pct} percent read"></span>` : ''}</button></li>`;
-            })
-            .join('')}</ul>`;
+        : `<div class="confirm" id="bulk-confirm" style="margin:4px 0 12px" hidden>
+             <button type="button" class="btn red" data-act="yes" aria-label="Delete selected">${ICON.trash}<b class="count"></b>${ICON.check}</button>
+             <button type="button" class="btn" data-act="no" aria-label="Keep them">${ICON.close}</button>
+           </div>
+           <ul class="rows books">${this.books
+             .map((b) => {
+               const s = spineSize(b.pageCount, b.aspect);
+               const pct =
+                 b.pageCount > 0
+                   ? Math.min(100, Math.round((b.currentPage / b.pageCount) * 100))
+                   : 0;
+               const isHere = this.currentBook?.id === b.id;
+               return `<li><button type="button" data-id="${esc(b.id)}" class="${isHere ? 'here' : ''}"><span class="tick" aria-hidden="true">${ICON.check}</span><span class="sp" aria-hidden="true"><i class="cloth" style="--w:${s.w};--h:${s.h};--c:${esc(b.spineColor)}"></i></span><span class="w"><b>${esc(b.title)}</b>${b.author ? `<small>${esc(b.author)}</small>` : ''}</span>${pct > 0 ? `<span class="ring" style="--p:${pct}" role="img" aria-label="${pct} percent read"></span>` : ''}</button></li>`;
+             })
+             .join('')}</ul>`;
 
-    const body = openSlidePanel(
-      'index',
-      countLabel,
-      listHtml,
-      searchField('f-books', 'Search your books'),
-    );
+    const toolsHtml = `${searchField('f-books', 'Search your books')}<button type="button" class="ib" data-act="delete" aria-label="Delete selected books" title="Delete selected books" hidden>${ICON.trash}<b class="count"></b></button><button type="button" class="ib" data-act="all" aria-label="Select all" title="Select all" hidden>${ICON.all}</button><button type="button" class="ib" data-act="select" aria-label="Select books" title="Select books" aria-pressed="false">${ICON.select}</button>`;
 
+    const body = openSlidePanel('index', countLabel, listHtml, toolsHtml);
+
+    const list = body.querySelector<HTMLElement>('.rows');
+    const confirmBar = body.querySelector<HTMLElement>('#bulk-confirm');
+    const panelTools = $<HTMLElement>('panel-tools');
+    const selectBtn = panelTools.querySelector<HTMLButtonElement>('[data-act="select"]');
+    const allBtn = panelTools.querySelector<HTMLButtonElement>('[data-act="all"]');
+    const delBtn = panelTools.querySelector<HTMLButtonElement>('[data-act="delete"]');
     const findInput = document.getElementById('f-books') as HTMLInputElement | null;
     const countBadge = this.panel.querySelector<HTMLElement>('.find .n');
+
+    let selecting = false;
+    const picked = new Set<string>();
+
+    const syncSelectionUI = () => {
+      list?.classList.toggle('selecting', selecting);
+      selectBtn?.setAttribute('aria-pressed', String(selecting));
+      if (allBtn) allBtn.hidden = !selecting || this.books.length === 0;
+      if (delBtn) {
+        delBtn.hidden = !selecting || picked.size === 0;
+        const c = delBtn.querySelector('.count');
+        if (c) c.textContent = String(picked.size);
+      }
+      if (confirmBar) {
+        if (!selecting || picked.size === 0) confirmBar.hidden = true;
+        const c = confirmBar.querySelector('.count');
+        if (c) c.textContent = String(picked.size);
+      }
+      list?.querySelectorAll<HTMLButtonElement>('[data-id]').forEach((b) => {
+        b.classList.toggle('picked', picked.has(b.dataset.id ?? ''));
+      });
+    };
+
+    selectBtn?.addEventListener('click', () => {
+      selecting = !selecting;
+      if (!selecting) picked.clear();
+      syncSelectionUI();
+    });
+
+    allBtn?.addEventListener('click', () => {
+      const visibleIds = Array.from(list?.querySelectorAll<HTMLButtonElement>('[data-id]') ?? [])
+        .filter((b) => !b.parentElement?.hidden)
+        .map((b) => b.dataset.id ?? '')
+        .filter(Boolean);
+      const allPicked = visibleIds.length > 0 && visibleIds.every((id) => picked.has(id));
+      if (allPicked) {
+        visibleIds.forEach((id) => picked.delete(id));
+      } else {
+        visibleIds.forEach((id) => picked.add(id));
+      }
+      syncSelectionUI();
+    });
+
+    delBtn?.addEventListener('click', () => {
+      if (picked.size > 0 && confirmBar) {
+        confirmBar.hidden = !confirmBar.hidden;
+      }
+    });
+
+    confirmBar?.querySelector<HTMLButtonElement>('[data-act="no"]')?.addEventListener('click', () => {
+      confirmBar.hidden = true;
+    });
+
+    confirmBar?.querySelector<HTMLButtonElement>('[data-act="yes"]')?.addEventListener('click', () => {
+      const ids = Array.from(picked);
+      if (ids.length === 0) return;
+      picked.clear();
+      selecting = false;
+      const runDelete = this.handlers.onDeleteBooks
+        ? this.handlers.onDeleteBooks(ids)
+        : Promise.all(ids.map((id) => this.handlers.onDeleteBook(id))).then(() => undefined);
+      void runDelete.then(() => {
+        if (getPanelMode() === 'index') {
+          this.openAllBooksPanel(false);
+        }
+      });
+    });
 
     if (findInput) {
       findInput.addEventListener('input', () => {
@@ -396,13 +483,19 @@ export class LibraryUI {
       }
     }
 
-    body.querySelector('.rows')?.addEventListener('click', (e) => {
+    list?.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-id]');
       if (!btn || !btn.dataset.id) return;
+      if (selecting) {
+        if (picked.has(btn.dataset.id)) picked.delete(btn.dataset.id);
+        else picked.add(btn.dataset.id);
+        syncSelectionUI();
+        return;
+      }
       const book = this.books.find((x) => x.id === btn.dataset.id);
       if (!book) return;
       this.handlers.onSelectBook(book);
-      this.openBookDetailsPanel(book, false);
+      this.openBookDetailsPanel(book, !this.shelfModeVisible);
     });
   }
 
@@ -420,6 +513,12 @@ export class LibraryUI {
           `<option value="${esc(s.id)}"${book.shelfId === s.id ? ' selected' : ''}>${esc(s.name)}</option>`,
       ),
     ].join('');
+
+    const paperTilesHtml = PAPER_PRESET_ORDER.map((id) => {
+      const preset = PAPER_PRESETS[id];
+      const tileIdx = Math.max(0, PAPER_TILES.indexOf(id as (typeof PAPER_TILES)[number]));
+      return `<button type="button" role="radio" data-paper="${id}" aria-checked="${id === this.atmosphere.paper}" title="${esc(preset.description)}"><span class="pic" style="${tile('papers', tileIdx, PAPER_TILES.length)}"></span><small>${esc(preset.label.split(' ')[0])}</small></button>`;
+    }).join('');
 
     const html = `
       <div class="this-book">
@@ -449,6 +548,31 @@ export class LibraryUI {
         <div class="card">
           <select id="pd-shelf" aria-label="Shelf">${shelfOptions}</select>
         </div>
+      </section>
+
+      <section>
+        <h3>Paper</h3>
+        <div class="papers" id="pd-papers" role="radiogroup" aria-label="Paper stock" style="grid-template-columns:repeat(3,1fr)">${paperTilesHtml}</div>
+        ${slider({
+          k: 'aging',
+          min: 0,
+          max: 100,
+          step: 1,
+          value: Math.round(this.atmosphere.aging * 100),
+          name: 'Age and wear',
+          from: '<span>Age</span>',
+          to: `<span id="pd-aging-v">${Math.round(this.atmosphere.aging * 100)}%</span>`,
+        })}
+        ${slider({
+          k: 'shine',
+          min: 0,
+          max: 100,
+          step: 1,
+          value: Math.round(this.atmosphere.shineThrough * 100),
+          name: 'Shine-through',
+          from: '<span>Shine</span>',
+          to: `<span id="pd-shine-v">${Math.round(this.atmosphere.shineThrough * 100)}%</span>`,
+        })}
       </section>
 
       ${
@@ -485,6 +609,52 @@ export class LibraryUI {
       void this.handlers.onMoveBookToShelf(book.id, val === '' ? null : val);
     });
 
+    const papersBox = body.querySelector<HTMLElement>('#pd-papers');
+    papersBox?.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-paper]');
+      if (!btn || !btn.dataset.paper) return;
+      const paper = btn.dataset.paper as PaperPresetId;
+      const preset = PAPER_PRESETS[paper];
+      if (!preset) return;
+      this.atmosphere = {
+        ...this.atmosphere,
+        paper,
+        shineThrough: preset.defaultShineThrough,
+      };
+      choose(papersBox, 'paper', paper);
+      const shineInput = body.querySelector<HTMLInputElement>('input[data-k="shine"]');
+      const shineVal = body.querySelector<HTMLElement>('#pd-shine-v');
+      if (shineInput) {
+        shineInput.value = String(Math.round(preset.defaultShineThrough * 100));
+        fill(shineInput);
+      }
+      if (shineVal) shineVal.textContent = `${Math.round(preset.defaultShineThrough * 100)}%`;
+      this.handlers.onAtmospherePatch?.({
+        paper,
+        shineThrough: preset.defaultShineThrough,
+      });
+    });
+
+    body.addEventListener('input', (e) => {
+      const input = e.target as HTMLInputElement;
+      const k = input.dataset.k;
+      if (k !== 'aging' && k !== 'shine') return;
+      fill(input);
+      const pctVal = Number.parseInt(input.value, 10) || 0;
+      const norm = Math.max(0, Math.min(1, pctVal / 100));
+      if (k === 'aging') {
+        this.atmosphere = { ...this.atmosphere, aging: norm };
+        const out = body.querySelector<HTMLElement>('#pd-aging-v');
+        if (out) out.textContent = `${pctVal}%`;
+        this.handlers.onAtmospherePatch?.({ aging: norm });
+      } else {
+        this.atmosphere = { ...this.atmosphere, shineThrough: norm };
+        const out = body.querySelector<HTMLElement>('#pd-shine-v');
+        if (out) out.textContent = `${pctVal}%`;
+        this.handlers.onAtmospherePatch?.({ shineThrough: norm });
+      }
+    });
+
     const askRow = body.querySelector<HTMLElement>('[data-ask="delete"]');
     if (askRow) {
       const [bin, yes, no] = Array.from(askRow.children) as HTMLButtonElement[];
@@ -506,11 +676,20 @@ export class LibraryUI {
   }
 
   private openSettingsPanel(): void {
+    const shelfWord = this.shelves.length === 1 ? 'shelf' : 'shelves';
+    const bookWord = this.books.length === 1 ? 'book' : 'books';
+    const totalPages = this.books.reduce((sum, b) => sum + (b.pageCount || 0), 0);
+
     const html = `
       <section>
         <h3>Your Ketab</h3>
         <p class="quiet">${esc(this.runtimeStatus || 'Offline 3D bookshelf & reader')}</p>
-        <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:14px">
+        <div class="meta-row">
+          <span class="meta-tag">${this.books.length} ${bookWord}</span>
+          <span class="meta-tag">${this.shelves.length} ${shelfWord}</span>
+          <span class="meta-tag">${totalPages.toLocaleString()} pages</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:16px">
           <button type="button" class="btn" id="set-samples">${ICON.book}<span>Load Sample Books</span></button>
           <button type="button" class="btn" id="set-clear">${ICON.reset}<span>Clear Filters</span></button>
         </div>
@@ -523,6 +702,7 @@ export class LibraryUI {
           <kbd>Ctrl+F</kbd><span>Search in book</span>
           <kbd>Ctrl+Z</kbd><span>Undo ink stroke</span>
           <kbd>+ / − / 0</kbd><span>Zoom in, out, reset</span>
+          <kbd>Right-click tool</kbd><span>Customize ink color &amp; width</span>
           <kbd>Esc</kbd><span>Close popover, panel, or book</span>
         </div>
       </section>
@@ -547,6 +727,10 @@ export class LibraryUI {
   openWebFolderPicker(): void {
     this.folderInput.value = '';
     this.folderInput.click();
+  }
+
+  setAtmosphere(settings: AtmosphereSettings): void {
+    this.atmosphere = { ...settings };
   }
 
   setBooks(books: Book[]): void {
