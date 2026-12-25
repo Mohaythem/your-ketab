@@ -1,6 +1,6 @@
 [package]
 name = "your-ketab"
-version = "0.2.4"
+version = "0.2.5"
 description = "Your Ketab — 3D Desktop Bookshelf and Reader"
 authors = ["Your Ketab"]
 edition = "2021"

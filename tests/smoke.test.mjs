@@ -158,21 +158,21 @@ test('the 4 surgical Tauri v2 desktop hooks exist in web/js/main.js', () => {
   assert.match(mainJs, /'sparrr\.'/);
 });
 
-test('v0.2.4 contract: version sync, DESIGN.md, Arabic-keyboard shortcuts, RTL toggle, GPU args, smooth resize, and Settings updater UI', () => {
+test('v0.2.5 contract: version sync, DESIGN.md, Arabic-keyboard shortcuts, RTL toggle, GPU args, smooth resize, and single-row Settings updater UI', () => {
   const designPath = path.join(rootDir, 'DESIGN.md');
   assert.equal(fs.existsSync(designPath), true, 'DESIGN.md must exist');
   assert.ok(fs.readFileSync(designPath, 'utf8').length > 1000, 'DESIGN.md must be populated');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.2.4', 'package.json version should be 0.2.4');
+  assert.equal(pkg.version, '0.2.5', 'package.json version should be 0.2.5');
 
   const tauriConf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri/tauri.conf.json'), 'utf8'));
-  assert.equal(tauriConf.version, '0.2.4', 'src-tauri/tauri.conf.json version should be 0.2.4');
+  assert.equal(tauriConf.version, '0.2.5', 'src-tauri/tauri.conf.json version should be 0.2.5');
   const win = tauriConf.app?.windows?.[0];
   assert.ok(win && typeof win.additionalBrowserArgs === 'string' && win.additionalBrowserArgs.length > 0, 'tauri.conf.json window must define additionalBrowserArgs');
 
   const cargoToml = fs.readFileSync(path.join(rootDir, 'src-tauri/Cargo.toml'), 'utf8');
-  assert.match(cargoToml, /^version\s*=\s*"0\.2\.4"/m, 'src-tauri/Cargo.toml version should be 0.2.4');
+  assert.match(cargoToml, /^version\s*=\s*"0\.2\.5"/m, 'src-tauri/Cargo.toml version should be 0.2.5');
 
   const mainJs = fs.readFileSync(path.join(webDir, 'js/main.js'), 'utf8');
   assert.match(mainJs, /onResize\(\)\s*\{[\s\S]*?requestAnimationFrame/, 'web/js/main.js must coalesce resize events via onResize() + requestAnimationFrame');
@@ -196,13 +196,15 @@ test('v0.2.4 contract: version sync, DESIGN.md, Arabic-keyboard shortcuts, RTL t
   assert.match(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*\?.*Read right to left/, 'web/js/ui-panel.js must expose Read right to left without !reading block');
   assert.doesNotMatch(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*&&\s*!reading/, 'web/js/ui-panel.js must not gate Read right to left on !reading');
 
-  // Clean zero-config Settings Updater UI inside Storage & Backup section, zero Sparrr Home Screen hint
-  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.2\.4'/, 'web/js/ui-panel.js APP_VERSION should be 0.2.4');
+  // Clean single-row Settings Updater UI inside Storage & Backup section, zero Sparrr Home Screen hint
+  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.2\.5'/, 'web/js/ui-panel.js APP_VERSION should be 0.2.5');
   assert.match(uiPanelJs, /Storage[\s\S]*Backup[\s\S]*<div id="st-updates"/, 'web/js/ui-panel.js must place #st-updates inside the Storage & Backup section');
   assert.doesNotMatch(uiPanelJs, /<section id="st-updates">/, 'web/js/ui-panel.js must not render #st-updates as a separate orphaned section');
   assert.doesNotMatch(uiPanelJs, /Add Sparrr to the Home Screen/, 'web/js/ui-panel.js must not contain legacy Sparrr Home Screen hint');
-  assert.match(uiPanelJs, /id="up-check"/, 'web/js/ui-panel.js should render Check button in Tauri mode');
-  assert.match(uiPanelJs, /id="up-install"/, 'web/js/ui-panel.js should render Update button when an update is available');
+  assert.match(uiPanelJs, /class="ib"\s+id="up-check"[^>]*>\$\{ICON\.reset\}/, 'web/js/ui-panel.js should render sleek .ib icon Check button');
+  assert.match(uiPanelJs, /id="up-install"\s+hidden/, 'web/js/ui-panel.js should keep Update button hidden until update is available');
+  assert.doesNotMatch(uiPanelJs, /id="up-avail"/, 'web/js/ui-panel.js must not render a second stacked update row');
+  assert.match(uiPanelJs, /checkBtn\.hidden\s*=\s*true/, 'web/js/ui-panel.js must hide #up-check when showing #up-install');
   assert.match(uiPanelJs, /class="meter"\s+id="up-meter"/, 'web/js/ui-panel.js should reuse .meter progress bar');
   assert.match(uiPanelJs, /invoke\('check_for_update'\)/, 'web/js/ui-panel.js must invoke check_for_update');
   assert.match(uiPanelJs, /invoke\('install_update'\)/, 'web/js/ui-panel.js must invoke install_update');

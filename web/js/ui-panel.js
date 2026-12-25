@@ -13,8 +13,19 @@ import { Numbers, fold } from './text.js';
 import { $, choose, esc, field, fill, slider, typing } from './ui-common.js';
 import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 
-const APP_VERSION = '0.2.4';
+const APP_VERSION = '0.2.5';
 const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
+const friendlyUpdateError = (err, fallback) => {
+  const raw = (typeof err === 'string' ? err : err?.message || '').trim();
+  if (!raw) return fallback;
+  const low = raw.toLowerCase();
+  if (/reach|network|dns|connect|timed out|timeout|offline|sending request/.test(low)) return 'Could not reach update server';
+  if (/404|not found|manifest/.test(low)) return 'No update available yet';
+  if (/sha-?256|checksum|verif/.test(low)) return 'Verification failed — try again';
+  if (/permission|access is denied|cannot write|staged/.test(low)) return 'Cannot write update — use installer from GitHub';
+  if (raw.length <= 56 && !/os error|0x[0-9a-f]|zstd|reqwest/i.test(raw)) return raw;
+  return fallback;
+};
 const bytes = (n) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(n > 1e7 ? 0 : 1)} MB` : `${Math.max(1, Math.round((n || 0) / 1e3))} KB`);
 const byTitle = (a, b) => (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base', numeric: true });
 const books = (n) => `${n} ${n === 1 ? 'book' : 'books'}`;
@@ -251,12 +262,11 @@ export class PanelUI {
          <section><div class="line"><span>Wears as you read</span><button type="button" class="switch" id="st-wear" role="switch" aria-checked="${app.livingWear}" aria-label="Books wear as you read them"></button></div>
          <div class="line"><span>Strong shine-through</span><button type="button" class="switch" id="st-through" role="switch" aria-checked="${app.strongThrough}" aria-label="The other side’s print shows through more strongly"></button></div></section>
          <section><h3>New books</h3><div class="kinds" id="st-bind" role="radiogroup" aria-label="Binding for new books">${this.kinds(defaultBinding(), '#6b2238')}</div></section>
-         <section><div class="line"><span>Storage</span><span class="quiet" id="st-storage"></span></div><div class="meter"><i id="st-bar"></i></div><div class="line" style="margin-top:6px"><span>Backup</span><span style="display:flex"><button type="button" class="ib" id="st-save" aria-label="Save everything in one file" title="Save everything in one file"${app.metas.length ? '' : ' disabled'}>${ICON.keep}</button><button type="button" class="ib" id="st-back" aria-label="Bring a backup back" title="Bring a backup back">${ICON.bring}</button></span></div><div id="st-updates" style="margin-top:8px">${
+         <section><div class="line"><span>Storage</span><span class="quiet" id="st-storage"></span></div><div class="meter"><i id="st-bar"></i></div><div class="line" style="margin-top:6px"><span>Backup</span><span style="display:flex"><button type="button" class="ib" id="st-save" aria-label="Save everything in one file" title="Save everything in one file"${app.metas.length ? '' : ' disabled'}>${ICON.keep}</button><button type="button" class="ib" id="st-back" aria-label="Bring a backup back" title="Bring a backup back">${ICON.bring}</button></span></div><div id="st-updates" style="margin-top:2px">${
            hasTauri
-             ? `<div class="line"><span>Updates <span class="quiet" id="up-ver">${ver(APP_VERSION)}</span></span><button type="button" class="btn" id="up-check">Check</button></div>
-                <div class="line" id="up-avail" style="margin-top:6px" hidden><span class="quiet" id="up-detail"></span><button type="button" class="btn main" id="up-install">Update</button></div>
-                <div class="meter" id="up-meter" style="margin-top:8px" hidden><i id="up-bar" style="width:0%;transition:width 0.2s ease"></i></div>
-                <p class="quiet" id="up-status" style="margin:6px 0 0" hidden></p>`
+             ? `<div class="line"><span>Updates <span class="quiet" id="up-ver">${ver(APP_VERSION)}</span></span><span style="display:flex;align-items:center"><button type="button" class="ib" id="up-check" aria-label="Check for updates" title="Check for updates">${ICON.reset}</button><button type="button" class="btn main" id="up-install" hidden>Update</button></span></div>
+                <div class="meter" id="up-meter" style="margin-top:6px" hidden><i id="up-bar" style="width:0%;transition:width 0.2s ease"></i></div>
+                <p class="quiet" id="up-status" style="margin:2px 0 0" hidden></p>`
              : `<div class="line"><span>Updates</span><span class="quiet" id="up-ver">${ver(APP_VERSION)}</span></div>`
          }</div></section>
        </div>
@@ -299,16 +309,16 @@ export class PanelUI {
     const section = body.querySelector('#st-updates');
     const verEl = body.querySelector('#up-ver');
     const checkBtn = body.querySelector('#up-check');
-    const availRow = body.querySelector('#up-avail');
-    const detailEl = body.querySelector('#up-detail');
     const installBtn = body.querySelector('#up-install');
     const meter = body.querySelector('#up-meter');
     const bar = body.querySelector('#up-bar');
     const statusEl = body.querySelector('#up-status');
     const still = () => this.panelMode === 'settings' && body.contains(section);
-    const setStatus = (text) => {
+    const setStatus = (text, title = '') => {
       statusEl.textContent = text || '';
       statusEl.hidden = !text;
+      if (title) statusEl.title = title;
+      else statusEl.removeAttribute('title');
     };
 
     Promise.resolve()
@@ -323,11 +333,10 @@ export class PanelUI {
       if (busy) return;
       busy = true;
       checkBtn.disabled = true;
-      checkBtn.textContent = 'Checking…';
-      availRow.hidden = true;
+      installBtn.hidden = true;
       meter.hidden = true;
       bar.style.width = '0%';
-      setStatus('');
+      setStatus('Checking…');
       try {
         const res = await invoke('check_for_update');
         if (!still()) return;
@@ -336,34 +345,29 @@ export class PanelUI {
           setStatus('Up to date');
         } else if (res && res.status === 'available') {
           const size = res.download_size || res.full_size;
-          const badge = size ? (res.is_delta ? `${bytes(size)} delta` : bytes(size)) : '';
-          detailEl.textContent = [ver(res.latest_version), badge].filter(Boolean).join(' · ');
-          if (res.is_delta && res.download_size && res.full_size && res.full_size > res.download_size) {
-            detailEl.title = `${bytes(res.download_size)} delta (full download ${bytes(res.full_size)})`;
-          } else {
-            detailEl.removeAttribute('title');
-          }
+          const summary = [ver(res.latest_version), size ? bytes(size) : ''].filter(Boolean).join(' · ');
+          const tip = res.is_delta && res.download_size && res.full_size && res.full_size > res.download_size
+            ? `${bytes(res.download_size)} delta (full ${bytes(res.full_size)})`
+            : '';
+          setStatus(summary, tip);
+          checkBtn.hidden = true;
           installBtn.disabled = false;
           installBtn.textContent = 'Update';
-          availRow.hidden = false;
+          installBtn.hidden = false;
         } else {
-          setStatus((res && res.message) || 'Could not check for updates');
+          setStatus(friendlyUpdateError(res && res.message, 'Could not check for updates'));
         }
       } catch (err) {
-        if (still()) setStatus(typeof err === 'string' ? err : err?.message || 'Could not check for updates');
+        if (still()) setStatus(friendlyUpdateError(err, 'Could not check for updates'));
       } finally {
         busy = false;
-        if (still()) {
-          checkBtn.disabled = false;
-          checkBtn.textContent = 'Check';
-        }
+        if (still()) checkBtn.disabled = false;
       }
     });
 
     installBtn.addEventListener('click', async () => {
       if (busy) return;
       busy = true;
-      checkBtn.disabled = true;
       installBtn.disabled = true;
       installBtn.textContent = 'Updating…';
       bar.style.width = '0%';
@@ -387,12 +391,10 @@ export class PanelUI {
               setStatus('Verifying…');
             } else if (p.stage === 'patching') {
               bar.style.width = '100%';
-              setStatus('Applying delta patch…');
+              setStatus('Applying update…');
             } else if (p.stage === 'installing' || p.stage === 'restarting') {
               bar.style.width = '100%';
               setStatus('Restarting…');
-            } else if (p.stage) {
-              setStatus(String(p.stage));
             }
           });
         } catch {
@@ -410,8 +412,7 @@ export class PanelUI {
           meter.hidden = true;
           installBtn.disabled = false;
           installBtn.textContent = 'Update';
-          checkBtn.disabled = false;
-          setStatus(typeof err === 'string' ? err : err?.message || 'Update failed');
+          setStatus(friendlyUpdateError(err, 'Update failed — try again'));
         }
       } finally {
         busy = false;

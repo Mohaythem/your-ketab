@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{Cursor, Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -130,23 +130,56 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// Reconstructs a new binary from `old_bytes` and a zstd binary delta patch
 /// created with `zstd --long=31 --patch-from=<old> <new>`.
 pub fn apply_zstd_patch(old_bytes: &[u8], patch_bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let mut decoder = zstd::stream::Decoder::with_dictionary(Cursor::new(patch_bytes), old_bytes)
-        .map_err(|e| format!("Failed to initialize zstd patch decoder: {e}"))?;
+    let mut dctx = zstd::zstd_safe::DCtx::create();
 
     // Match `zstd --long=31` (2 GiB window on 64-bit, 1 GiB max on 32-bit).
+    // Must be configured BEFORE attaching the prefix / starting decompression.
     let max_window_log = if cfg!(target_pointer_width = "64") {
         31
     } else {
         30
     };
-    decoder
-        .window_log_max(max_window_log)
-        .map_err(|e| format!("Failed to configure zstd window log: {e}"))?;
+    dctx.set_parameter(zstd::zstd_safe::DParameter::WindowLogMax(max_window_log))
+        .map_err(|code| {
+            format!(
+                "Failed to configure zstd window log: {}",
+                zstd::zstd_safe::get_error_name(code)
+            )
+        })?;
+
+    // Exact mirror of `zstd --patch-from=<old>`: raw prefix reference rather than loadDictionary.
+    dctx.ref_prefix(old_bytes).map_err(|code| {
+        format!(
+            "Failed to attach reference binary for zstd patch: {}",
+            zstd::zstd_safe::get_error_name(code)
+        )
+    })?;
 
     let mut reconstructed = Vec::with_capacity(old_bytes.len());
-    decoder
-        .read_to_end(&mut reconstructed)
-        .map_err(|e| format!("Failed to apply binary delta patch: {e}"))?;
+    let mut in_buf = zstd::zstd_safe::InBuffer::around(patch_bytes);
+    let mut chunk = vec![0u8; zstd::zstd_safe::DCtx::out_size().max(128 * 1024)];
+
+    loop {
+        let mut out_buf = zstd::zstd_safe::OutBuffer::around(&mut chunk);
+        let remaining = dctx
+            .decompress_stream(&mut out_buf, &mut in_buf)
+            .map_err(|code| {
+                format!(
+                    "Failed to apply binary delta patch: {}",
+                    zstd::zstd_safe::get_error_name(code)
+                )
+            })?;
+        reconstructed.extend_from_slice(out_buf.as_slice());
+
+        if remaining == 0 {
+            if in_buf.pos() >= patch_bytes.len() {
+                break;
+            }
+        } else if in_buf.pos() >= patch_bytes.len() && out_buf.pos() == 0 {
+            return Err("Unexpected end of binary delta patch stream.".to_string());
+        }
+    }
+
     Ok(reconstructed)
 }
 
@@ -416,6 +449,71 @@ pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
     }
 }
 
+async fn try_apply_delta(
+    client: &reqwest::Client,
+    delta: &DeltaPatch,
+    expected_full_size: u64,
+    expected_binary_sha: &str,
+    current_exe: &Path,
+    app: &tauri::AppHandle,
+) -> Result<Vec<u8>, String> {
+    let patch_bytes = download_with_progress(client, &delta.url, delta.size, app).await?;
+
+    emit_progress(
+        app,
+        "verifying",
+        patch_bytes.len() as u64,
+        patch_bytes.len() as u64,
+    );
+    let actual_patch_sha = sha256_hex(&patch_bytes);
+    let expected_patch_sha = delta.sha256.trim().to_ascii_lowercase();
+    if actual_patch_sha != expected_patch_sha {
+        return Err("Delta patch SHA-256 verification failed.".to_string());
+    }
+
+    emit_progress(app, "patching", 0, expected_full_size);
+    let exe_for_patch = current_exe.to_path_buf();
+    let reconstructed = tauri::async_runtime::spawn_blocking(move || {
+        let old_bytes = fs::read(&exe_for_patch)
+            .map_err(|e| format!("Failed to read running executable for patching: {e}"))?;
+        apply_zstd_patch(&old_bytes, &patch_bytes)
+    })
+    .await
+    .map_err(|e| format!("Binary delta patch task failed: {e}"))??;
+
+    emit_progress(
+        app,
+        "verifying",
+        reconstructed.len() as u64,
+        reconstructed.len() as u64,
+    );
+    if sha256_hex(&reconstructed) != expected_binary_sha {
+        return Err("Reconstructed binary SHA-256 verification failed.".to_string());
+    }
+    Ok(reconstructed)
+}
+
+async fn download_full_binary(
+    client: &reqwest::Client,
+    platform: &PlatformAsset,
+    expected_binary_sha: &str,
+    app: &tauri::AppHandle,
+) -> Result<Vec<u8>, String> {
+    let downloaded =
+        download_with_progress(client, &platform.binary_url, platform.size, app).await?;
+
+    emit_progress(
+        app,
+        "verifying",
+        downloaded.len() as u64,
+        downloaded.len() as u64,
+    );
+    if sha256_hex(&downloaded) != expected_binary_sha {
+        return Err("Downloaded binary SHA-256 verification failed.".to_string());
+    }
+    Ok(downloaded)
+}
+
 pub async fn install_update(app: tauri::AppHandle) -> Result<String, String> {
     let current_version = env!("CARGO_PKG_VERSION");
     emit_progress(&app, "checking", 0, 0);
@@ -439,49 +537,26 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<String, String> {
 
     let expected_binary_sha = platform.sha256.trim().to_ascii_lowercase();
     let new_binary = if let Some(delta) = find_matching_delta(platform, current_version) {
-        let patch_bytes = download_with_progress(&client, &delta.url, delta.size, &app).await?;
-
-        emit_progress(&app, "verifying", patch_bytes.len() as u64, patch_bytes.len() as u64);
-        let actual_patch_sha = sha256_hex(&patch_bytes);
-        let expected_patch_sha = delta.sha256.trim().to_ascii_lowercase();
-        if actual_patch_sha != expected_patch_sha {
-            return Err("Delta patch SHA-256 verification failed.".to_string());
-        }
-
-        emit_progress(&app, "patching", 0, platform.size);
-        let exe_for_patch = current_exe.clone();
-        let reconstructed = tauri::async_runtime::spawn_blocking(move || {
-            let old_bytes = fs::read(&exe_for_patch)
-                .map_err(|e| format!("Failed to read running executable for patching: {e}"))?;
-            apply_zstd_patch(&old_bytes, &patch_bytes)
-        })
+        match try_apply_delta(
+            &client,
+            delta,
+            platform.size,
+            &expected_binary_sha,
+            &current_exe,
+            &app,
+        )
         .await
-        .map_err(|e| format!("Binary delta patch task failed: {e}"))??;
-
-        emit_progress(
-            &app,
-            "verifying",
-            reconstructed.len() as u64,
-            reconstructed.len() as u64,
-        );
-        if sha256_hex(&reconstructed) != expected_binary_sha {
-            return Err("Reconstructed binary SHA-256 verification failed.".to_string());
+        {
+            Ok(reconstructed) => reconstructed,
+            Err(delta_err) => {
+                eprintln!(
+                    "Delta update failed ({delta_err}); falling back to full binary download."
+                );
+                download_full_binary(&client, platform, &expected_binary_sha, &app).await?
+            }
         }
-        reconstructed
     } else {
-        let downloaded =
-            download_with_progress(&client, &platform.binary_url, platform.size, &app).await?;
-
-        emit_progress(
-            &app,
-            "verifying",
-            downloaded.len() as u64,
-            downloaded.len() as u64,
-        );
-        if sha256_hex(&downloaded) != expected_binary_sha {
-            return Err("Downloaded binary SHA-256 verification failed.".to_string());
-        }
-        downloaded
+        download_full_binary(&client, platform, &expected_binary_sha, &app).await?
     };
 
     let final_size = new_binary.len() as u64;
@@ -533,45 +608,105 @@ mod tests {
         assert!(!is_newer_version("0.2.3", "invalid"));
     }
 
-    #[test]
-    fn round_trip_binary_delta_patch_achieves_high_compression_and_exact_sha256() {
-        // Simulate a 2 MiB compiled binary with high-entropy immutable payload/assets.
-        let old_binary = fill_pseudo_random(2 * 1024 * 1024, 0x9E37_79B9_7F4A_7C15);
+    fn compress_patch_ref_prefix(old_bytes: &[u8], new_bytes: &[u8], window_log: u32) -> Vec<u8> {
+        let mut cctx = zstd::zstd_safe::CCtx::create();
+        cctx.set_parameter(zstd::zstd_safe::CParameter::CompressionLevel(9))
+            .expect("set level");
+        cctx.set_parameter(zstd::zstd_safe::CParameter::WindowLog(window_log))
+            .expect("set window_log");
+        cctx.set_parameter(zstd::zstd_safe::CParameter::EnableLongDistanceMatching(true))
+            .expect("enable LDM");
+        cctx.set_parameter(zstd::zstd_safe::CParameter::ChecksumFlag(true))
+            .expect("enable checksum");
+        cctx.ref_prefix(old_bytes).expect("ref_prefix");
 
-        // Mutate a 4 KiB code section and append 256 bytes to simulate a new release binary.
+        let mut patch = Vec::new();
+        let mut in_buf = zstd::zstd_safe::InBuffer::around(new_bytes);
+        let mut chunk = vec![0u8; zstd::zstd_safe::CCtx::out_size().max(128 * 1024)];
+
+        loop {
+            let mut out_buf = zstd::zstd_safe::OutBuffer::around(&mut chunk);
+            let remaining = cctx
+                .compress_stream2(
+                    &mut out_buf,
+                    &mut in_buf,
+                    zstd::zstd_safe::zstd_sys::ZSTD_EndDirective::ZSTD_e_end,
+                )
+                .expect("compress_stream2");
+            patch.extend_from_slice(out_buf.as_slice());
+            if remaining == 0 {
+                break;
+            }
+        }
+        patch
+    }
+
+    #[test]
+    fn round_trip_large_16mb_ref_prefix_patch_matches_sha256() {
+        // 16 MiB > zstd's default 8 MiB (windowLog=23) limit.
+        // Mirrors `zstd -19 --long=31 --patch-from=old.exe new.exe` with checksum enabled.
+        let old_binary = fill_pseudo_random(16 * 1024 * 1024, 0x9E37_79B9_7F4A_7C15);
+
+        // Mutate 4 KiB near the end (offset 15 MiB) and append 256 bytes.
         let mut new_binary = old_binary.clone();
         let mutated_code = fill_pseudo_random(4 * 1024, 0xBF58_476D_1CE4_E5B9);
-        new_binary[512 * 1024..512 * 1024 + mutated_code.len()].copy_from_slice(&mutated_code);
+        let offset = 15 * 1024 * 1024;
+        new_binary[offset..offset + mutated_code.len()].copy_from_slice(&mutated_code);
         new_binary.extend_from_slice(&fill_pseudo_random(256, 0x94D0_49BB_1331_11EB));
 
-        // Encode a real zstd dictionary + LDM delta patch (mirrors `zstd --long --patch-from`).
-        let mut encoder =
-            zstd::stream::Encoder::with_dictionary(Vec::new(), 11, &old_binary).expect("encoder");
-        encoder.window_log(24).expect("set window_log");
-        encoder
-            .long_distance_matching(true)
-            .expect("enable long_distance_matching");
-        encoder.write_all(&new_binary).expect("write new binary");
-        let patch = encoder.finish().expect("finish zstd delta");
+        let patch = compress_patch_ref_prefix(&old_binary, &new_binary, 26);
 
-        // Must achieve >98% size reduction on incompressible 2 MiB binary data.
+        // Must achieve >99.8% size reduction on incompressible 16 MiB binary data.
         assert!(
             patch.len() < 32_000,
             "expected delta patch < 32000 bytes, got {} bytes",
             patch.len()
         );
 
-        let reconstructed = apply_zstd_patch(&old_binary, &patch).expect("apply delta patch");
+        let reconstructed = apply_zstd_patch(&old_binary, &patch).expect("apply 16 MiB delta patch");
         assert_eq!(reconstructed.len(), new_binary.len());
         assert_eq!(sha256_hex(&reconstructed), sha256_hex(&new_binary));
         assert_eq!(reconstructed, new_binary);
 
-        // Corrupting the patch must fail decompression or produce a different SHA-256.
+        // Corrupting the patch must fail decompression (checksum mismatch) or produce a different SHA-256.
         let mut corrupted = patch.clone();
         let last = corrupted.len() - 1;
         corrupted[last] ^= 0xFF;
         if let Ok(bad) = apply_zstd_patch(&old_binary, &corrupted) {
             assert_ne!(sha256_hex(&bad), sha256_hex(&new_binary));
+        }
+
+        // If the `zstd` CLI is available on PATH, also verify real CLI `--long=31 --patch-from`.
+        if Command::new("zstd").arg("--version").output().is_ok() {
+            let dir = std::env::temp_dir().join(format!("your-ketab-zstd-cli-{}", Uuid::new_v4()));
+            fs::create_dir_all(&dir).expect("create temp dir");
+            let old_path = dir.join("old.bin");
+            let new_path = dir.join("new.bin");
+            let patch_path = dir.join("delta.zst");
+            fs::write(&old_path, &old_binary).expect("write old.bin");
+            fs::write(&new_path, &new_binary).expect("write new.bin");
+
+            let status = Command::new("zstd")
+                .args(["-19", "--long=31", "--force"])
+                .arg(format!("--patch-from={}", old_path.display()))
+                .arg(&new_path)
+                .arg("-o")
+                .arg(&patch_path)
+                .status()
+                .expect("run zstd CLI");
+            assert!(status.success(), "zstd CLI --patch-from failed");
+
+            let cli_patch = fs::read(&patch_path).expect("read cli patch");
+            assert!(
+                cli_patch.len() < 32_000,
+                "expected CLI delta patch < 32000 bytes, got {} bytes",
+                cli_patch.len()
+            );
+            let cli_reconstructed =
+                apply_zstd_patch(&old_binary, &cli_patch).expect("apply CLI zstd patch");
+            assert_eq!(sha256_hex(&cli_reconstructed), sha256_hex(&new_binary));
+
+            let _ = fs::remove_dir_all(&dir);
         }
     }
 
