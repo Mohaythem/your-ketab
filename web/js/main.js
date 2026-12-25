@@ -1366,10 +1366,15 @@ class App {
       (e) => {
         if (e.ctrlKey || e.metaKey) {
           e.preventDefault();
-          if (e.target !== c) this.onWheel(e);
+          if (this.reader.isOpen) {
+            e.stopPropagation();
+            this.reader.wheel(e);
+          } else if (e.target !== c) {
+            this.onWheel(e);
+          }
         }
       },
-      { passive: false },
+      { passive: false, capture: true },
     );
     window.addEventListener('keydown', (e) => this.onKey(e));
     // is Ctrl (⌘) really held? a pinch on a touchpad only says so (see wheelZoom)

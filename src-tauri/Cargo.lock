@@ -4524,7 +4524,7 @@ dependencies = [
 
 [[package]]
 name = "your-ketab"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "futures-util",
  "hex",
@@ -4540,6 +4540,8 @@ dependencies = [
  "tauri-plugin-fs",
  "thiserror 2.0.24",
  "uuid",
+ "webview2-com",
+ "windows-core",
  "zstd",
 ]
 

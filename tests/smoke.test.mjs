@@ -159,22 +159,27 @@ test('the 4 surgical Tauri v2 desktop hooks exist in web/js/main.js', () => {
   assert.match(mainJs, /'sparrr\.'/);
 });
 
-test('v0.2.7 contract: version sync, DESIGN.md, touchpad pinch, smart zoomed arrows, IBM Plex Sans Arabic, bounded 3-zone tap guide, deferred zoom sharpen, and Settings updater UI', () => {
+test('v0.2.8 contract: version sync, DESIGN.md, WebView2 pinch disable, smooth touchpad pinch/pan, every-open 3s #zone-hint, smart zoomed arrows, IBM Plex Sans Arabic, deferred zoom sharpen, and Settings updater UI', () => {
   const designPath = path.join(rootDir, 'DESIGN.md');
   assert.equal(fs.existsSync(designPath), true, 'DESIGN.md must exist');
   assert.ok(fs.readFileSync(designPath, 'utf8').length > 1000, 'DESIGN.md must be populated');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.2.7', 'package.json version should be 0.2.7');
+  assert.equal(pkg.version, '0.2.8', 'package.json version should be 0.2.8');
 
   const tauriConf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri/tauri.conf.json'), 'utf8'));
-  assert.equal(tauriConf.version, '0.2.7', 'src-tauri/tauri.conf.json version should be 0.2.7');
+  assert.equal(tauriConf.version, '0.2.8', 'src-tauri/tauri.conf.json version should be 0.2.8');
   const win = tauriConf.app?.windows?.[0];
   assert.ok(win && typeof win.additionalBrowserArgs === 'string' && win.additionalBrowserArgs.length > 0, 'tauri.conf.json window must define additionalBrowserArgs');
   assert.equal(win.zoomHotkeysEnabled, false, 'tauri.conf.json window must disable zoomHotkeysEnabled for touchpad pinch');
 
   const cargoToml = fs.readFileSync(path.join(rootDir, 'src-tauri/Cargo.toml'), 'utf8');
-  assert.match(cargoToml, /^version\s*=\s*"0\.2\.7"/m, 'src-tauri/Cargo.toml version should be 0.2.7');
+  assert.match(cargoToml, /^version\s*=\s*"0\.2\.8"/m, 'src-tauri/Cargo.toml version should be 0.2.8');
+  assert.match(cargoToml, /\[target\.'cfg\(windows\)'\.dependencies\]/, 'src-tauri/Cargo.toml must declare Windows-only dependencies for WebView2 pinch control');
+  assert.match(cargoToml, /webview2-com\s*=\s*"0\.39"/, 'src-tauri/Cargo.toml must depend on webview2-com 0.39 on Windows');
+
+  const libRs = fs.readFileSync(path.join(rootDir, 'src-tauri/src/lib.rs'), 'utf8');
+  assert.match(libRs, /#\[cfg\(target_os\s*=\s*"windows"\)\][\s\S]*SetIsPinchZoomEnabled\(false\)/, 'src-tauri/src/lib.rs must disable native WebView2 pinch zoom on Windows');
 
   const fontBuf = fs.readFileSync(path.join(webDir, 'fonts/ibm-plex-sans-arabic.woff2'));
   assert.equal(fontBuf.subarray(0, 4).toString('ascii'), 'wOF2', 'ibm-plex-sans-arabic.woff2 must be a valid wOF2 font');
@@ -193,7 +198,7 @@ test('v0.2.7 contract: version sync, DESIGN.md, touchpad pinch, smart zoomed arr
 
   const gesturesJs = fs.readFileSync(path.join(webDir, 'js/gestures.js'), 'utf8');
   assert.match(gesturesJs, /zoomZone\(/, 'web/js/gestures.js must dispatch top/bottom third taps to zoomZone()');
-  assert.match(gesturesJs, /e\.ctrlKey\s*&&\s*!this\.app\.ctrlDown\)\s*return\s+clamp\(d\s*\*\s*0\.012,\s*-0\.3,\s*0\.3\)/, 'web/js/gestures.js must give Windows Precision Touchpad pinch a responsive zoom step');
+  assert.match(gesturesJs, /e\.ctrlKey\s*&&\s*!this\.app\.ctrlDown\)\s*return\s+clamp\(d\s*\*\s*0\.014,\s*-0\.35,\s*0\.35\)/, 'web/js/gestures.js must give Windows Precision Touchpad pinch a responsive zoom step');
 
   const readerViewJs = fs.readFileSync(path.join(webDir, 'js/reader-view.js'), 'utf8');
   assert.match(readerViewJs, /zoomArrow\(dir\)/, 'web/js/reader-view.js must implement zoomArrow(dir)');
@@ -204,6 +209,7 @@ test('v0.2.7 contract: version sync, DESIGN.md, touchpad pinch, smart zoomed arr
   assert.match(mainJs, /window\.addEventListener\('resize',\s*\(\)\s*=>\s*this\.onResize\(\)\)/, 'web/js/main.js must bind window resize to onResize()');
   assert.match(mainJs, /_resizeSettleT\s*=\s*setTimeout/, 'web/js/main.js must debounce heavy resize settlement');
   assert.match(mainJs, /this\._resizing\s*\|\|/, 'web/js/main.js must keep stage rushing during interactive resize');
+  assert.match(mainJs, /\{\s*passive:\s*false,\s*capture:\s*true\s*\}/, 'web/js/main.js must intercept pinch wheel events in capture phase on window');
 
   const readerJs = fs.readFileSync(path.join(webDir, 'js/reader.js'), 'utf8');
   assert.match(readerJs, /e\.code === 'KeyZ'/, 'web/js/reader.js must check e.code === \'KeyZ\' for Arabic-keyboard Ctrl+Z');
@@ -213,6 +219,7 @@ test('v0.2.7 contract: version sync, DESIGN.md, touchpad pinch, smart zoomed arr
   assert.match(readerJs, /resize\(interactive\s*=\s*false\)/, 'web/js/reader.js resize() must support interactive debounced mode');
   assert.match(readerJs, /settleResize\(\)/, 'web/js/reader.js must expose settleResize() for debounced PDF texture re-rasterization');
   assert.match(readerJs, /scheduleZoomSharpen\(/, 'web/js/reader.js must defer post-zoom PDF sharpen via scheduleZoomSharpen()');
+  assert.match(readerJs, /saveSpread\(\{\s*closing:\s*true\s*\}\)/, 'web/js/reader.js close() must pass closing: true to saveSpread() to reset finished books to Page 1');
 
   const uiJs = fs.readFileSync(path.join(webDir, 'js/ui.js'), 'utf8');
   assert.match(uiJs, /sliderToPage/, 'web/js/ui.js must map #goto-range slider values to logical RTL pages');
@@ -223,7 +230,11 @@ test('v0.2.7 contract: version sync, DESIGN.md, touchpad pinch, smart zoomed arr
   assert.doesNotMatch(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*&&\s*!reading/, 'web/js/ui-panel.js must not gate Read right to left on !reading');
 
   // Clean single-row Settings Updater UI inside Storage & Backup section, zero Sparrr Home Screen hint
-  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.2\.7'/, 'web/js/ui-panel.js APP_VERSION should be 0.2.7');
+  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.2\.8'/, 'web/js/ui-panel.js APP_VERSION should be 0.2.8');
+  assert.doesNotMatch(uiPanelJs, /_zoneHintShown/, 'web/js/ui-panel.js must show #zone-hint on every book open (no once-per-session gate)');
+  assert.match(uiPanelJs, /setTimeout\(\(\)\s*=>\s*this\.dismissZoneHint\(false\),\s*3000\)/, 'web/js/ui-panel.js must keep #zone-hint visible for 3000ms');
+  assert.match(uiPanelJs, /addEventListener\('pointerdown',\s*this\._zhDismiss,\s*\{\s*once:\s*true,\s*capture:\s*true\s*\}\)/, 'web/js/ui-panel.js must dismiss #zone-hint on first pointerdown');
+  assert.match(uiPanelJs, /addEventListener\('keydown',\s*this\._zhDismiss,\s*\{\s*once:\s*true,\s*capture:\s*true\s*\}\)/, 'web/js/ui-panel.js must dismiss #zone-hint on first keydown');
   assert.match(uiPanelJs, /Storage[\s\S]*Backup[\s\S]*<div id="st-updates"/, 'web/js/ui-panel.js must place #st-updates inside the Storage & Backup section');
   assert.doesNotMatch(uiPanelJs, /<section id="st-updates">/, 'web/js/ui-panel.js must not render #st-updates as a separate orphaned section');
   assert.doesNotMatch(uiPanelJs, /Add Sparrr to the Home Screen/, 'web/js/ui-panel.js must not contain legacy Sparrr Home Screen hint');

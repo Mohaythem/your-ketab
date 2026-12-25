@@ -516,13 +516,16 @@ export class Gestures {
       e.preventDefault();
       clearTimeout(this._zoomSharpenT);
       this._zoomSharpenT = 0;
+      this.panSoft = 0.08;
       const z0 = this.zoomTarget;
       this.zoomAround(e.clientX, e.clientY, z0, this.zoomStep(Math.exp(-this.wheelZoom(e))), this.panTarget.clone());
       this.app.invalidate();
       return;
     }
     if (this.zoomed) {
-      const wpp = this.worldPerPx(this.zoomTarget) * (e.deltaMode === 1 ? 40 : 1);
+      const scale = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
+      const wpp = this.worldPerPx(this.zoomTarget) * scale;
+      this.panSoft = 0.08;
       this.panTarget.x += e.deltaX * wpp;
       this.panTarget.y -= e.deltaY * wpp;
       this.clampPan();
@@ -555,7 +558,7 @@ export class Gestures {
    */
   wheelZoom(e) {
     const d = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
-    if (e.ctrlKey && !this.app.ctrlDown) return clamp(d * 0.012, -0.3, 0.3);
+    if (e.ctrlKey && !this.app.ctrlDown) return clamp(d * 0.014, -0.35, 0.35);
     if (this.app.ctrlDown) return clamp(d * 0.001, -0.25, 0.25);
     return NOTCH * Math.tanh((d * 0.01) / NOTCH);
   }

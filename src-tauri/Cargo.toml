@@ -1,6 +1,6 @@
 [package]
 name = "your-ketab"
-version = "0.2.7"
+version = "0.2.8"
 description = "Your Ketab — 3D Desktop Bookshelf and Reader"
 authors = ["Your Ketab"]
 edition = "2021"
@@ -27,6 +27,10 @@ hex = "0.4"
 semver = "1"
 zstd = "0.13"
 futures-util = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
 
 [profile.dev]
 debug = "line-tables-only"

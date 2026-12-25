@@ -198,7 +198,10 @@ export class UI {
   // tip stays in view at the foot of the page; a tap on it brings back the tray.
   setReading(on) {
     this.body.dataset.mode = on ? 'reading' : 'shelf';
-    if (!on) delete this.body.dataset.tool;
+    if (!on) {
+      delete this.body.dataset.tool;
+      this.dismissZoneHint && this.dismissZoneHint(true);
+    }
     this.closePopovers();
     $('tray').hidden = !on;
     this.syncName();

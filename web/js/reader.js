@@ -259,7 +259,7 @@ export class Reader {
       this.fan = null;
     }
     clearTimeout(this._saveT);
-    this.saveSpread(); // (as long as it is known where you were)
+    this.saveSpread({ closing: true }); // (as long as it is known where you were)
     if (this.follow) this.followEnd();
     this.ink && this.ink.cancel();
     this.closeText();
@@ -941,19 +941,26 @@ export class Reader {
   }
 
 
-  saveSpread() {
+  saveSpread({ closing = false } = {}) {
     this._saveT = 0;
     if (!this.meta || !this.active || this.held) return;
     // your place is where you were reading: a look elsewhere doesn't move it
     const at = this.finger || this;
-    this.meta.spread = at.s;
-    if (this.solo) this.meta.side = at.side;
-    else delete this.meta.side;
-    // zoomed in, also the spot of the page
-    const spot = this.finger ? at.spot : this.zoomed ? this.spot() : null;
-    const page = spot && this.spreadPages(at.s)[spot.side ? 'right' : 'left'];
-    if (page) this.meta.near = { page, u: +spot.u.toFixed(4), v: +spot.v.toFixed(4), cm: +spot.cm.toFixed(3) };
-    else delete this.meta.near;
+    const finished = closing && this.d && this.d.leaves > 0 && (this.meta.rtl ? at.s === 0 : at.s === this.d.leaves);
+    if (finished) {
+      this.meta.spread = this.meta.rtl ? this.d.leaves : 0;
+      delete this.meta.side;
+      delete this.meta.near;
+    } else {
+      this.meta.spread = at.s;
+      if (this.solo) this.meta.side = at.side;
+      else delete this.meta.side;
+      // zoomed in, also the spot of the page
+      const spot = this.finger ? at.spot : this.zoomed ? this.spot() : null;
+      const page = spot && this.spreadPages(at.s)[spot.side ? 'right' : 'left'];
+      if (page) this.meta.near = { page, u: +spot.u.toFixed(4), v: +spot.v.toFixed(4), cm: +spot.cm.toFixed(3) };
+      else delete this.meta.near;
+    }
     this.meta.openedAt = Date.now();
     store.putBook(this.meta).catch(() => {});
   }

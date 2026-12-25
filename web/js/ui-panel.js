@@ -13,7 +13,7 @@ import { Numbers, fold } from './text.js';
 import { $, choose, esc, field, fill, slider, typing } from './ui-common.js';
 import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 
-const APP_VERSION = '0.2.7';
+const APP_VERSION = '0.2.8';
 const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
 const friendlyUpdateError = (err, fallback) => {
   const raw = (typeof err === 'string' ? err : err?.message || '').trim();
@@ -700,14 +700,35 @@ export class PanelUI {
     if (this.panelMode === 'details') this.openDetails(this.app.currentMeta());
   }
 
+  dismissZoneHint(immediate = false) {
+    clearTimeout(this._zhT1);
+    clearTimeout(this._zhT2);
+    this._zhT1 = this._zhT2 = 0;
+    if (this._zhDismiss) {
+      window.removeEventListener('pointerdown', this._zhDismiss, true);
+      window.removeEventListener('keydown', this._zhDismiss, true);
+      this._zhDismiss = null;
+    }
+    const el = document.getElementById('zone-hint');
+    if (!el) return;
+    el.classList.remove('show');
+    if (immediate) {
+      el.hidden = true;
+    } else if (!el.hidden) {
+      this._zhT2 = setTimeout(() => {
+        el.hidden = true;
+        this._zhT2 = 0;
+      }, 380);
+    }
+  }
+
   onOpened() {
     this.pokeChrome();
-    if (this._zoneHintShown) return;
+    this.dismissZoneHint(true);
     const el = document.getElementById('zone-hint');
     if (!el) return;
     const box = this.app.reader.openBookScreenBounds && this.app.reader.openBookScreenBounds();
     if (!box || box.width < 40 || box.height < 40) return;
-    this._zoneHintShown = true;
     el.style.left = `${Math.round(box.left)}px`;
     el.style.top = `${Math.round(box.top)}px`;
     el.style.width = `${Math.round(box.width)}px`;
@@ -718,17 +739,13 @@ export class PanelUI {
       pages[0].hidden = box.single && box.side === 'right';
       pages[1].hidden = box.single && box.side === 'left';
     }
-    clearTimeout(this._zhT1);
-    clearTimeout(this._zhT2);
     el.hidden = false;
     el.classList.remove('show');
     requestAnimationFrame(() => el.classList.add('show'));
-    this._zhT1 = setTimeout(() => {
-      el.classList.remove('show');
-      this._zhT2 = setTimeout(() => {
-        el.hidden = true;
-      }, 380);
-    }, 1200);
+    this._zhDismiss = () => this.dismissZoneHint(false);
+    window.addEventListener('pointerdown', this._zhDismiss, { once: true, capture: true });
+    window.addEventListener('keydown', this._zhDismiss, { once: true, capture: true });
+    this._zhT1 = setTimeout(() => this.dismissZoneHint(false), 3000);
   }
 }
 
