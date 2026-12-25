@@ -158,12 +158,12 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.with_webview(|webview| unsafe {
-                    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+                    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
                     use windows_core::Interface;
                     if let Ok(core) = webview.controller().CoreWebView2() {
                         if let Ok(settings) = core.Settings() {
-                            if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
-                                let _ = settings3.SetIsPinchZoomEnabled(false);
+                            if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
+                                let _ = settings5.SetIsPinchZoomEnabled(false);
                             }
                         }
                     }
