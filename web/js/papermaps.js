@@ -13,8 +13,6 @@ import { Years } from './years.js';
 
 export const NEAR_CM = 6.4;
 export const FAR_CM = 20.5;
-// Optional paper heightmaps (assets/paper/*.webp) were omitted from the reference archive; flip to true if web/assets/paper/ is added.
-const HAS_PAPER_MAPS = false;
 
 const VERT = 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const NEAR = `uniform highp sampler2D src;
@@ -100,7 +98,6 @@ export class PaperMaps {
 
   /** A type's picture. Offline, a type never fetched before shows book wove for now, and is tried again next time. */
   picture(type) {
-    if (!HAS_PAPER_MAPS) return Promise.resolve(null);
     let p = this.pictures.get(type);
     this.pictures.delete(type);
     p ||= (async () => {
@@ -133,10 +130,6 @@ export class PaperMaps {
   async use(type = 'wove') {
     this.want = type;
     if (this.type === type) return;
-    if (!HAS_PAPER_MAPS) {
-      this.type = type;
-      return;
-    }
     try {
       const own = await this.picture(type);
       if (this.want === type) this.make(own ? type : 'wove', own || (await this.picture('wove')));

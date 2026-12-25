@@ -50,6 +50,9 @@ test('all critical web/ files, assets, fonts, and vendor bundles exist', () => {
     'icons/icon-192.png',
     'icons/icon-512.png',
     'assets/oak.webp',
+    'assets/paper/wove.webp',
+    'assets/type/garamond-r.bin',
+    'assets/type/arabic-r.bin',
     'assets/book/edges.webp',
     'assets/bindings/cloth.webp',
     'assets/bindings/leather.webp',
@@ -73,8 +76,15 @@ test('all critical web/ files, assets, fonts, and vendor bundles exist', () => {
     assert.equal(fs.existsSync(path.join(webDir, rel)), true, `Missing required file: web/${rel}`);
   }
 
+  assert.ok(fs.readdirSync(path.join(webDir, 'assets/paper')).length > 0, 'assets/paper should be populated');
+  assert.ok(fs.readdirSync(path.join(webDir, 'assets/type')).length > 0, 'assets/type should be populated');
   assert.ok(fs.readdirSync(path.join(webDir, 'vendor/pdfjs/cmaps')).length > 0, 'pdfjs cmaps should be populated');
   assert.ok(fs.readdirSync(path.join(webDir, 'vendor/pdfjs/standard_fonts')).length > 0, 'pdfjs standard_fonts should be populated');
+
+  // Verify papermaps.js loads real paper relief & skins (no temporary guard).
+  const papermapsJs = fs.readFileSync(path.join(webDir, 'js/papermaps.js'), 'utf8');
+  assert.doesNotMatch(papermapsJs, /HAS_PAPER_MAPS/, 'web/js/papermaps.js should not have HAS_PAPER_MAPS guard');
+  assert.match(papermapsJs, /assets\/paper\/\$\{name\}\.webp/);
 
   // Verify sw.js precache manifest only lists files that exist in web/.
   const swText = fs.readFileSync(path.join(webDir, 'sw.js'), 'utf8');
@@ -196,6 +206,9 @@ test('scripts/dev.mjs serves web/ with accurate MIME types and Cache-Control: no
       ['/vendor/pdfjs/pdf.min.mjs', 'javascript'],
       ['/manifest.webmanifest', 'application/manifest+json'],
       ['/assets/oak.webp', 'image/webp'],
+      ['/assets/paper/wove.webp', 'image/webp'],
+      ['/assets/type/garamond-r.bin', 'application/octet-stream'],
+      ['/assets/type/hyph-en.txt', 'text/plain; charset=utf-8'],
       ['/fonts/sparrr-serif.woff2', 'font/woff2'],
       ['/icons/icon-192.png', 'image/png'],
     ];

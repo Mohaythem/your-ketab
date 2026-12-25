@@ -38,6 +38,9 @@ const REQUIRED_FILES = [
   'icons/icon-192.png',
   'icons/icon-512.png',
   'assets/oak.webp',
+  'assets/paper/wove.webp',
+  'assets/type/garamond-r.bin',
+  'assets/type/arabic-r.bin',
   'assets/book/edges.webp',
   'assets/bindings/cloth.webp',
   'assets/bindings/leather.webp',
@@ -58,6 +61,8 @@ const REQUIRED_FILES = [
 ];
 
 const REQUIRED_NONEMPTY_DIRS = [
+  'assets/paper',
+  'assets/type',
   'vendor/pdfjs/cmaps',
   'vendor/pdfjs/standard_fonts',
 ];
