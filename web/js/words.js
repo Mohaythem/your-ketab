@@ -121,7 +121,7 @@ export class Words {
     if (this.visit !== visit) return;
     const runs = labels ? null : printedNumbers(text.pages);
     meta.nums = { v: NUMS, ...(labels ? { labels } : runs && runs.length ? { runs } : {}) };
-    store.putBook(meta).catch(() => {});
+    if (!meta.external) store.putBook(meta).catch(() => {});
     this.syncFlags();
     this.updateBar();
   }
@@ -134,7 +134,7 @@ export class Words {
   /** `v` is printed on page n (null: forget what was said about it): the pages after it count on from there. */
   numberPage(n, v) {
     this.nums.set(n, v);
-    store.putBook(this.meta).catch(() => {});
+    if (!this.meta.external) store.putBook(this.meta).catch(() => {});
     this.syncFlags();
     this.updateBar();
   }

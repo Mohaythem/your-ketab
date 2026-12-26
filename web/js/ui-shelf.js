@@ -21,7 +21,9 @@ export class ShelfUI {
     this.confirmDeleteBcId = null;
     const files = () => (this.toggleAddMenu(false), app.pickFiles());
     const folder = () => (this.toggleAddMenu(false), app.pickFolder());
+    const openRead = () => (this.toggleAddMenu(false), app.pickExternalFile());
     $('add-btn').addEventListener('click', () => this.toggleAddMenu());
+    $('open-to-read').addEventListener('click', openRead);
     $('add-files').addEventListener('click', files);
     $('add-folder-btn').addEventListener('click', folder);
     $('empty-add').addEventListener('click', files);

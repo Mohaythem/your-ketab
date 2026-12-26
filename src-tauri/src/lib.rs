@@ -4,11 +4,56 @@ mod models;
 mod updater;
 
 use std::path::Path;
+use std::sync::Mutex;
 
-use tauri::{ipc::Response, Manager, State};
+use tauri::{ipc::Response, Emitter, Manager, State};
 
 use crate::db::Database;
 use crate::models::{AppInfo, Book, BookInput, BookPatch, Bookmark, PageMarks, Shelf};
+
+struct PendingOpenFiles(Mutex<Vec<String>>);
+
+impl PendingOpenFiles {
+    fn new(paths: Vec<String>) -> Self {
+        Self(Mutex::new(paths))
+    }
+
+    fn take(&self) -> Vec<String> {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *guard)
+    }
+}
+
+fn extract_open_file_paths<I, S>(args: I) -> Vec<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .filter_map(|arg| {
+            let s = arg.as_ref();
+            if s.is_empty() || s.starts_with('-') {
+                return None;
+            }
+            let path = Path::new(s);
+            let is_supported = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("pdf") || ext.eq_ignore_ascii_case("epub"))
+                .unwrap_or(false);
+            if is_supported && path.is_file() {
+                Some(s.to_string())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn take_pending_open_files(state: State<'_, PendingOpenFiles>) -> Vec<String> {
+    state.take()
+}
 
 #[tauri::command]
 fn get_app_info(db: State<'_, Database>) -> AppInfo {
@@ -143,10 +188,29 @@ async fn install_update(app: tauri::AppHandle) -> Result<String, String> {
 pub fn run() {
     updater::cleanup_old_binary();
 
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+            let paths = extract_open_file_paths(argv.into_iter().skip(1));
+            if !paths.is_empty() {
+                let _ = app.emit("open-external-files", &paths);
+            }
+        }));
+    }
+
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .setup(|app| {
+            let initial_open_files = extract_open_file_paths(std::env::args().skip(1));
+            app.manage(PendingOpenFiles::new(initial_open_files));
+
             let app_data_dir = app
                 .path()
                 .app_data_dir()
@@ -195,7 +259,78 @@ pub fn run() {
             set_setting,
             check_for_update,
             install_update,
+            take_pending_open_files,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Your Ketab");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn extract_open_file_paths_filters_valid_pdf_and_epub() {
+        let dir = std::env::temp_dir().join(format!(
+            "your_ketab_open_paths_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&dir).expect("create temp test dir");
+
+        let pdf_path = dir.join("book.pdf");
+        let upper_pdf_path = dir.join("UPPER.PDF");
+        let epub_path = dir.join("novel.epub");
+        let mixed_epub_path = dir.join("Story.Epub");
+        let txt_path = dir.join("notes.txt");
+        let missing_pdf_path = dir.join("does-not-exist.pdf");
+        let subdir_pdf = dir.join("folder.pdf");
+
+        fs::write(&pdf_path, b"%PDF-1.4").unwrap();
+        fs::write(&upper_pdf_path, b"%PDF-1.4").unwrap();
+        fs::write(&epub_path, b"PK").unwrap();
+        fs::write(&mixed_epub_path, b"PK").unwrap();
+        fs::write(&txt_path, b"hello").unwrap();
+        fs::create_dir_all(&subdir_pdf).unwrap();
+
+        let args = vec![
+            "--devtools".to_string(),
+            "-v".to_string(),
+            "".to_string(),
+            pdf_path.to_string_lossy().into_owned(),
+            upper_pdf_path.to_string_lossy().into_owned(),
+            epub_path.to_string_lossy().into_owned(),
+            mixed_epub_path.to_string_lossy().into_owned(),
+            txt_path.to_string_lossy().into_owned(),
+            missing_pdf_path.to_string_lossy().into_owned(),
+            subdir_pdf.to_string_lossy().into_owned(),
+        ];
+
+        let extracted = extract_open_file_paths(args);
+        assert_eq!(
+            extracted,
+            vec![
+                pdf_path.to_string_lossy().into_owned(),
+                upper_pdf_path.to_string_lossy().into_owned(),
+                epub_path.to_string_lossy().into_owned(),
+                mixed_epub_path.to_string_lossy().into_owned(),
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pending_open_files_drains_once() {
+        let pending = PendingOpenFiles::new(vec![
+            "/tmp/first.pdf".to_string(),
+            "/tmp/second.epub".to_string(),
+        ]);
+
+        assert_eq!(
+            pending.take(),
+            vec!["/tmp/first.pdf".to_string(), "/tmp/second.epub".to_string()]
+        );
+        assert!(pending.take().is_empty());
+    }
 }

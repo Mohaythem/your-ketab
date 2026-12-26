@@ -197,8 +197,9 @@ const WIDE = 1600;
 const FINE = 2560;
 
 export class InkLayer {
-  constructor(bookId, pageAspect, onTexture, onDirty = null) {
+  constructor(bookId, pageAspect, onTexture, onDirty = null, { ephemeral = false } = {}) {
     this.bookId = bookId;
+    this.ephemeral = !!ephemeral;
     this.aspect = pageAspect; // width / height of the page box
     this.marks = new Map(); // page → strokes[]
     this.layers = new Map(); // page → { canvas, ctx, base, bctx, tex, dirty, baseDirty }; base: the marks without the one being written
@@ -214,6 +215,10 @@ export class InkLayer {
   }
 
   async load() {
+    if (this.ephemeral) {
+      this.marks = new Map();
+      return;
+    }
     this.marks = await store.getMarks(this.bookId);
   }
 
@@ -669,6 +674,7 @@ export class InkLayer {
 
   /** Saved after a short pause, not between two strokes of a word; at once if the app is already out of sight. */
   save(page) {
+    if (this.ephemeral) return;
     clearTimeout(this.saveTimers.get(page));
     this.saveTimers.set(page, setTimeout(() => this.put(page), 350));
     if (document.hidden) this.saveNow();
@@ -676,6 +682,7 @@ export class InkLayer {
 
   put(page) {
     this.saveTimers.delete(page);
+    if (this.ephemeral) return;
     store.putMarks(this.bookId, page, this.marks.get(page) || []).catch((e) => {
       console.warn('save marks', e);
       this.onLost && this.onLost(e);

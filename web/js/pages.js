@@ -34,7 +34,7 @@ export class Pages {
     const of = (odd) => this.innerSamples.filter(([p]) => p % 2 === odd).length;
     if (of(0) < 2 || of(1) < 2) return;
     this.meta.inner = innerOf(this.innerSamples);
-    store.putBook(this.meta).catch(() => {});
+    if (!this.meta.external) store.putBook(this.meta).catch(() => {});
     this.app.invalidate(); // (its fold eases to that: Reader.dive)
   }
 
@@ -54,7 +54,7 @@ export class Pages {
     if (this.scanSamples.length < 3) return;
     this.meta.pageTone = toneOf(this.scanSamples);
     this.meta.toneV = TONE_V;
-    store.putBook(this.meta).catch(() => {});
+    if (!this.meta.external) store.putBook(this.meta).catch(() => {});
     this.applyPaper();
   }
 
@@ -180,6 +180,11 @@ export class Pages {
   /** Which of its pages were kept from another time, as they'd be printed now. */
   async listKept() {
     const { visit } = this;
+    if (this.meta.external) {
+      const kept = new Map();
+      if (this.visit === visit) this.kept = kept;
+      return kept;
+    }
     const kept = await pagestore.list(this.meta.id, this.press ? this.press.key : '', !this.press || this.meta.size / this.d.pages > 24e3);
     if (this.visit === visit) this.kept = kept;
     return kept;
@@ -202,7 +207,7 @@ export class Pages {
         if (this.visit !== visit) throw new Error('stale');
         if (canvas.typed && press !== this.press) throw new Error('stale'); // (on another paper by now: asked for again)
         const took = performance.now() - t;
-        if (took > HEAVY && height <= this.texH && this.kept) {
+        if (!meta.external && took > HEAVY && height <= this.texH && this.kept) {
           this.heavy = true;
           this.moreHands();
           const blob = canvasToBlob(canvas, 'image/jpeg', 0.93); // (as the canvas is now: it may be let go of right after)
@@ -239,7 +244,8 @@ export class Pages {
     this.hiring = true;
     const { visit } = this;
     try {
-      const blob = await store.getFile(this.meta.id);
+      const blob = (this.app.externalBlobs && this.app.externalBlobs.get(this.meta.id)) || (await store.getFile(this.meta.id));
+      if (!blob) return;
       const doc = await openPdf(await blob.arrayBuffer());
       if (this.visit !== visit) return doc.destroy();
       this.docs.push(doc);

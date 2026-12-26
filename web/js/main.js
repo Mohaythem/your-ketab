@@ -15,7 +15,16 @@ import { UI } from './ui.js';
 import { Loupe } from './loupe.js';
 import * as store from './store.js';
 import { makeBackup, openBackup, restoreBackup } from './backup.js';
-import { importFiles, exportAnnotated, folderShelves, filesFromDrop, turnBookRound } from './library.js';
+import { importFiles, inspectExternalFile, exportAnnotated, folderShelves, filesFromDrop, turnBookRound } from './library.js';
+import {
+  basenameOf,
+  findRecentByPath,
+  loadRecent,
+  normalizePath,
+  recordRecent,
+  removeRecent,
+  updateRecentProgress,
+} from './recent.js';
 import { fromFor, fromOf, relay } from './leaves.js';
 import { openPdf, renderPageToCanvas, samplePages, TONE_V } from './pdfdoc.js';
 import { COVER_V, coverCut, judgeCover } from './cover.js';
@@ -128,6 +137,9 @@ class App {
       saveShelves(this.shelves);
     }
     this.marks = new Map();
+    this.externalBlobs = new Map();
+    this.externalFiles = new Map();
+    this.recent = loadRecent();
     this.libraryPaper = loadLibraryPaper(); // the paper of every book that hasn't one of its own
     this.livingWear = loadLivingWear(); // books wear as you read them (an option in Settings)
     this.strongThrough = loadStrongThrough(); // the other side's print shows more than it would (another)
@@ -173,6 +185,7 @@ class App {
     store.persist();
     requestAnimationFrame((t) => this.frame(t));
     setTimeout(() => this.reader.warm(), 1500); // the open book's parts and shaders, before the first one opens
+    this.initExternalOpen();
   }
 
   // ================================================================= renderer & scene
@@ -698,6 +711,7 @@ class App {
 
   /** A leaf turned by hand: remember it and count the turn (saved a moment later). */
   noteTurn(meta, k) {
+    if (meta.external) return;
     const bits = this.handledBits(meta);
     if (k >> 3 < bits.length) bits[k >> 3] |= 1 << (k & 7);
     meta.handled = btoa(String.fromCharCode(...bits));
@@ -925,6 +939,31 @@ class App {
   async onReaderClosed(entry) {
     if (this.magnifier.enabled) this.toggleMagnifier();
     if (this.theme === 'color') this.setTheme(this.shelf.entries[this.shelf.selected]?.look);
+    if (entry && entry.external) {
+      const extId = entry.meta && entry.meta.id;
+      if (extId) {
+        this.externalBlobs.delete(extId);
+        this.externalFiles.delete(extId);
+      }
+      if (this.libraryDirty) {
+        this.libraryDirty = false;
+        const savedId = entry.meta && entry.meta.savedId;
+        await this.loadLibrary(savedId || null);
+      }
+      if (this.pending && this.pending.externalMeta) {
+        const nextMeta = this.pending.externalMeta;
+        this.pending = null;
+        this.ui.closePanel();
+        this.reader.openExternal(nextMeta);
+        return;
+      }
+      if (this.pending && this.pending.id) {
+        const { id, page } = this.pending;
+        this.pending = null;
+        this.openBookById(id, page);
+      }
+      return;
+    }
     if (await this.lay(entry.meta)) await store.putBook(entry.meta).catch(() => {});
     if (this.pending && this.pending.turn) {
       const meta = this.pending.turn;
@@ -957,6 +996,13 @@ class App {
       // books were added or the order changed while reading
       this.libraryDirty = false;
       await this.loadLibrary(entry && entry.meta.id);
+    }
+    if (this.pending && this.pending.externalMeta) {
+      const nextMeta = this.pending.externalMeta;
+      this.pending = null;
+      this.ui.closePanel();
+      this.reader.openExternal(nextMeta);
+      return;
     }
     if (this.pending && this.pending.id) {
       const { id, page } = this.pending;
@@ -1164,6 +1210,220 @@ class App {
     const input = document.getElementById('file-input');
     input.value = '';
     input.click();
+  }
+
+  // ---------------------------------------------------------------- disk-backed external reader
+  async initExternalOpen() {
+    const tauri = window.__TAURI__;
+    if (!tauri) return;
+    const listen = tauri.event && tauri.event.listen;
+    if (typeof listen === 'function') {
+      try {
+        await listen('open-external-files', (ev) => {
+          const paths = Array.isArray(ev && ev.payload) ? ev.payload : typeof ev?.payload === 'string' ? [ev.payload] : [];
+          if (paths.length) this.openExternalFile(paths[0]);
+        });
+      } catch (err) {
+        console.warn('open-external-files listen', err);
+      }
+    }
+    const invoke = tauri.core && tauri.core.invoke;
+    if (typeof invoke === 'function') {
+      try {
+        const pending = await invoke('take_pending_open_files');
+        if (Array.isArray(pending) && pending.length) {
+          await this.openExternalFile(pending[0]);
+        }
+      } catch (err) {
+        console.warn('take_pending_open_files', err);
+      }
+    }
+  }
+
+  async pickExternalFile() {
+    if (window.__TAURI__?.dialog?.open) {
+      try {
+        const selected = await window.__TAURI__.dialog.open({
+          multiple: false,
+          directory: false,
+          filters: [{ name: 'Books', extensions: ['pdf', 'epub', 'txt', 'md'] }],
+        });
+        const filePath = Array.isArray(selected) ? selected[0] : selected;
+        if (filePath) await this.openExternalFile(filePath);
+      } catch (err) {
+        console.warn('pickExternalFile', err);
+        this.ui.toast('Could not open file from disk', 3200);
+      }
+      return;
+    }
+    const input = document.getElementById('open-read-input');
+    if (!input) return;
+    input.value = '';
+    input.click();
+  }
+
+  async openExternalFile(filePath) {
+    const path = typeof filePath === 'string' ? filePath.trim() : '';
+    if (!path) return null;
+    const norm = normalizePath(path);
+    const existing = this.metas.find((m) => m.externalPath && normalizePath(m.externalPath) === norm);
+    if (existing) {
+      this.ui.closePanel();
+      this.openBookById(existing.id);
+      return existing;
+    }
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== 'function') {
+      this.ui.toast('Could not open file from disk', 3200);
+      return null;
+    }
+    try {
+      const raw = await invoke('read_file_bytes', { filePath: path });
+      const bytes = raw instanceof Uint8Array ? raw : raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw);
+      const fileName = basenameOf(path) || 'book.pdf';
+      const ext = (fileName.match(/\.([^.]+)$/)?.[1] || '').toLowerCase();
+      const type =
+        ext === 'pdf'
+          ? 'application/pdf'
+          : ext === 'epub'
+            ? 'application/epub+zip'
+            : ext === 'md' || ext === 'markdown'
+              ? 'text/markdown'
+              : ext === 'txt' || ext === 'text'
+                ? 'text/plain'
+                : 'application/pdf';
+      const file = new File([bytes], fileName, { type });
+      return await this.openExternalBlob(file, path);
+    } catch (err) {
+      console.warn('openExternalFile', path, err);
+      this.ui.toast('Could not open file from disk', 3200);
+      return null;
+    }
+  }
+
+  async openExternalBlob(file, filePath = null) {
+    if (!file) return null;
+    try {
+      const prevRecent = filePath ? findRecentByPath(filePath, this.recent) : null;
+      const { meta, pdfBlob, sourceFile } = await inspectExternalFile(file, { filePath, prevRecent });
+      this.externalBlobs.set(meta.id, pdfBlob);
+      this.externalFiles.set(meta.id, sourceFile);
+      if (filePath) {
+        this.recent = recordRecent({
+          path: filePath,
+          name: file.name,
+          title: meta.title,
+          author: meta.author,
+          pages: meta.pages,
+          spread: meta.spread,
+          rtl: !!meta.rtl,
+          openedAt: Date.now(),
+        });
+        this.ui.setCount(this.metas.length);
+      }
+      this.ui.closePanel();
+      if (this.reader.isOpen) {
+        this.pending = { externalMeta: meta };
+        this.reader.close();
+      } else {
+        this.reader.openExternal(meta);
+      }
+      return meta;
+    } catch (err) {
+      console.warn('openExternalBlob', err);
+      this.ui.toast('Could not open file from disk', 3200);
+      return null;
+    }
+  }
+
+  updateExternalProgress(meta) {
+    if (!meta || !meta.externalPath) return;
+    this.recent = updateRecentProgress(meta.externalPath, {
+      spread: meta.spread || 0,
+      rtl: !!meta.rtl,
+      pages: meta.pages || 0,
+      title: meta.title,
+      author: meta.author || '',
+      openedAt: meta.openedAt || Date.now(),
+    });
+  }
+
+  removeRecentFile(filePath) {
+    this.recent = removeRecent(filePath);
+    this.ui.setCount(this.metas.length);
+    return this.recent;
+  }
+
+  async saveExternalToLibrary(meta) {
+    if (!meta || !meta.external) return null;
+    const pdfBlob = this.externalBlobs.get(meta.id);
+    const sourceFile = this.externalFiles.get(meta.id);
+    if (!pdfBlob && !sourceFile) {
+      this.ui.toast('Could not save book to library', 3200);
+      return null;
+    }
+    try {
+      let saved = null;
+      if (meta.text && sourceFile) {
+        const res = await importFiles([sourceFile], this.metas, null, {
+          order: this.sort === 'manual' ? Math.max(0, ...this.metas.map((m) => m.order || 0)) + 1024 : null,
+        });
+        saved = res.added[0] || (res.known[0] && res.known[0].meta) || null;
+      } else {
+        const existing =
+          (meta.externalPath && this.metas.find((m) => m.externalPath && normalizePath(m.externalPath) === normalizePath(meta.externalPath))) ||
+          (meta.fingerprint && this.metas.find((m) => m.fingerprint === meta.fingerprint)) ||
+          null;
+        if (existing) {
+          saved = existing;
+        } else {
+          const id = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+          const order = this.sort === 'manual' ? Math.max(0, ...this.metas.map((m) => m.order || 0)) + 1024 : null;
+          saved = {
+            ...meta,
+            id,
+            addedAt: Date.now(),
+            openedAt: Date.now(),
+            spread: this.reader.isOpen && this.reader.meta && this.reader.meta.id === meta.id ? this.reader.s : meta.spread || 0,
+            shelf: null,
+            shelfName: null,
+            section: null,
+            ...(order != null ? { order } : {}),
+          };
+          delete saved.external;
+          delete saved.savedId;
+          const blobToStore = pdfBlob || new Blob([await sourceFile.arrayBuffer()], { type: 'application/pdf' });
+          await store.addBook(saved, blobToStore, null);
+        }
+      }
+      if (!saved) {
+        this.ui.toast('Could not save book to library', 3200);
+        return null;
+      }
+      if (meta.externalPath) {
+        saved.externalPath = meta.externalPath;
+        this.recent = removeRecent(meta.externalPath);
+      }
+      if (this.reader.isOpen && this.reader.meta && this.reader.meta.id === meta.id) {
+        saved.spread = this.reader.s;
+        saved.openedAt = Date.now();
+      }
+      await store.putBook(saved).catch(() => {});
+      meta.savedId = saved.id;
+      this.metas = await store.listBooks();
+      this.ui.setCount(this.metas.length);
+      if (this.reader.isOpen) {
+        this.libraryDirty = true;
+      } else {
+        await this.loadLibrary(saved.id);
+      }
+      this.ui.toast('Saved to library', 2600);
+      return saved;
+    } catch (err) {
+      console.error('saveExternalToLibrary', err);
+      this.ui.toast('Could not save book to library', 3200);
+      return null;
+    }
   }
 
   async pickFolder() {
@@ -1428,6 +1688,14 @@ class App {
       input.value = ''; // (so that the same file can be chosen again)
       if (files.length) this.addFiles(files);
     });
+    const openRead = document.getElementById('open-read-input');
+    if (openRead) {
+      openRead.addEventListener('change', () => {
+        const [file] = openRead.files || [];
+        openRead.value = '';
+        if (file) this.openExternalBlob(file);
+      });
+    }
     const back = document.getElementById('backup-input');
     back.addEventListener('change', () => {
       const [file] = back.files || [];

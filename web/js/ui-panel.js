@@ -12,6 +12,22 @@ import { flagsOf } from './markers.js';
 import { Numbers, fold } from './text.js';
 import { $, choose, esc, field, fill, slider, typing } from './ui-common.js';
 import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
+import { folderHintOf, loadRecent } from './recent.js';
+
+const INDEX_CLOSED_KEY = 'sparrr.indexClosed';
+function loadIndexClosed() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(INDEX_CLOSED_KEY) || '[]');
+    return new Set(Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+function saveIndexClosed(set) {
+  try {
+    localStorage.setItem(INDEX_CLOSED_KEY, JSON.stringify([...set]));
+  } catch {}
+}
 
 const APP_VERSION = '0.2.8';
 const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
@@ -100,46 +116,113 @@ export class PanelUI {
     const app = this.app;
     const metas = app.sortedMetas();
     const cur = app.currentMeta();
+    const recent = (app.recent = loadRecent());
+    const closed = loadIndexClosed();
+    const hasShelves = app.shelves.length > 0;
+
+    const bookRow = (m) => {
+      const s = spineSize(app, m);
+      const p = read(m);
+      return `<li><button type="button" data-id="${esc(m.id)}" class="${cur && cur.id === m.id ? 'here' : ''}"><span class="tick" aria-hidden="true">${ICON.check}</span><span class="sp" aria-hidden="true"><i class="cloth" data-kind="${bindingKind(m.look)}" style="--w:${s.w};--h:${s.h};--c:${m.look.cloth}"></i></span><span class="w"><b>${esc(m.title)}</b>${m.author ? `<small>${esc(m.author)}</small>` : ''}</span>${p ? `<span class="ring" style="--p:${p}" role="img" aria-label="${p} percent read"></span>` : ''}</button></li>`;
+    };
+
+    const groupHtml = (key, title, count, innerHtml) => {
+      const isClosed = closed.has(key);
+      return `<div class="tree-group${isClosed ? ' collapsed' : ''}" data-group="${esc(key)}">
+        <button type="button" class="tree-head" aria-expanded="${!isClosed}"><span class="chev" aria-hidden="true">${ICON.right}</span><span class="tree-title">${esc(title)}</span><span class="n">${count}</span></button>
+        <div class="tree-body"><div class="tree-inner">${innerHtml}</div></div>
+      </div>`;
+    };
+
+    let recentHtml = '';
+    if (recent.length > 0) {
+      const items = recent
+        .map((r) => {
+          const hint = folderHintOf(r.path);
+          const label = r.title || r.name;
+          return `<li class="recent-item"><button type="button" class="recent-open" data-recent-path="${esc(r.path)}"><span class="recent-ic" aria-hidden="true">${ICON.file}</span><span class="w"><b>${esc(label)}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</span></button><button type="button" class="recent-rm" data-recent-rm="${esc(r.path)}" aria-label="Remove ${esc(label)} from Recent" title="Remove from Recent">${ICON.close}</button></li>`;
+        })
+        .join('');
+      recentHtml = groupHtml('__recent__', 'Recent', recent.length, `<ul class="rows recent-rows tree-sub">${items}</ul>`);
+    }
+
+    let libraryHtml = '';
+    if (hasShelves) {
+      const shelfIds = new Set(app.shelves.map((s) => s.id));
+      const parts = app.shelves.map((s) => {
+        const list = metas.filter((m) => m.shelf === s.id);
+        return groupHtml(s.id, s.name, list.length, `<ul class="rows books tree-sub">${list.map(bookRow).join('')}</ul>`);
+      });
+      const unshelved = metas.filter((m) => !m.shelf || !shelfIds.has(m.shelf));
+      if (unshelved.length > 0) {
+        parts.push(groupHtml('__unshelved__', 'Unshelved', unshelved.length, `<ul class="rows books tree-sub">${unshelved.map(bookRow).join('')}</ul>`));
+      }
+      libraryHtml = parts.join('');
+    } else if (metas.length > 0) {
+      libraryHtml = `<ul class="rows books">${metas.map(bookRow).join('')}</ul>`;
+    }
+
+    const panelTitle = metas.length ? books(metas.length) : recent.length ? 'Recent' : books(0);
     const body = this.openPanel(
       'index',
-      books(metas.length),
+      panelTitle,
       `<div class="confirm" id="bulk-confirm" style="margin:4px 0 12px" hidden><button type="button" class="btn red" data-act="yes" aria-label="Delete them">${ICON.trash}<b class="count"></b>${ICON.check}</button><button type="button" class="btn" data-act="no" aria-label="Keep them">${ICON.close}</button></div>
-       <ul class="rows books">${metas
-         .map((m) => {
-           const s = spineSize(app, m);
-           const p = read(m);
-           return `<li><button type="button" data-id="${esc(m.id)}" class="${cur && cur.id === m.id ? 'here' : ''}"><span class="tick" aria-hidden="true">${ICON.check}</span><span class="sp" aria-hidden="true"><i class="cloth" data-kind="${bindingKind(m.look)}" style="--w:${s.w};--h:${s.h};--c:${m.look.cloth}"></i></span><span class="w"><b>${esc(m.title)}</b>${m.author ? `<small>${esc(m.author)}</small>` : ''}</span>${p ? `<span class="ring" style="--p:${p}" role="img" aria-label="${p} percent read"></span>` : ''}</button></li>`;
-         })
-         .join('')}</ul>`,
+       <div class="index-tree">${recentHtml}${libraryHtml}</div>`,
       `${field('f-books', 'Search your books')}<button type="button" class="ib" data-act="delete" aria-label="Delete the ticked books" title="Delete the ticked books" hidden>${ICON.trash}<b class="count"></b></button>
        <button type="button" class="ib" data-act="all" aria-label="Tick all" title="Tick all" hidden>${ICON.all}</button>
-       <button type="button" class="ib" data-act="select" aria-label="Tick several" title="Tick several" aria-pressed="false">${ICON.select}</button>`,
+       <button type="button" class="ib" data-act="select" aria-label="Tick several" title="Tick several" aria-pressed="false"${metas.length ? '' : ' hidden'}>${ICON.select}</button>`,
     );
-    const list = body.querySelector('.rows');
-    const here = list.querySelector('.here');
+    const tree = body.querySelector('.index-tree');
+    const here = tree.querySelector('.here');
     if (here) here.scrollIntoView({ block: 'center' });
+
+    const setGroupCollapsed = (groupEl, isClosed) => {
+      groupEl.classList.toggle('collapsed', isClosed);
+      const head = groupEl.querySelector(':scope > .tree-head');
+      if (head) head.setAttribute('aria-expanded', String(!isClosed));
+    };
+
     const find = $('f-books');
     if (find) {
+      const bookSearch = new Map(metas.map((m) => [m.id, fold(`${m.title} ${m.author || ''}`).f]));
+      const recentSearch = new Map(recent.map((r) => [r.path, fold(`${r.title || ''} ${r.name || ''} ${folderHintOf(r.path)}`).f]));
       find.addEventListener('input', () => {
         const words = fold(find.value).f.split(' ').filter(Boolean);
-        const its = new Map(metas.map((m) => [m.id, fold(`${m.title} ${m.author || ''}`).f]));
         let n = 0;
-        for (const b of list.querySelectorAll('[data-id]')) {
-          const hit = words.every((w) => its.get(b.dataset.id).includes(w));
+        for (const b of tree.querySelectorAll('[data-id]')) {
+          const hit = words.every((w) => (bookSearch.get(b.dataset.id) || '').includes(w));
           b.parentElement.hidden = !hit;
           n += hit;
+        }
+        for (const b of tree.querySelectorAll('[data-recent-path]')) {
+          const hit = words.every((w) => (recentSearch.get(b.dataset.recentPath) || '').includes(w));
+          b.closest('li').hidden = !hit;
+          n += hit;
+        }
+        for (const g of tree.querySelectorAll('.tree-group')) {
+          if (words.length) {
+            const vis = g.querySelectorAll('li:not([hidden])').length;
+            g.hidden = vis === 0;
+            if (vis > 0) setGroupCollapsed(g, false);
+          } else {
+            g.hidden = false;
+            setGroupCollapsed(g, closed.has(g.dataset.group));
+          }
         }
         this.panel.querySelector('.find .n').textContent = words.length ? n : '';
       });
       typing(find, () => {
-        const b = [...list.querySelectorAll('[data-id]')].find((x) => !x.parentElement.hidden);
-        if (b && !on()) b.click();
+        const firstBook = [...tree.querySelectorAll('[data-id]')].find((x) => !x.parentElement.hidden && !x.closest('.tree-group[hidden]'));
+        const firstRecent = [...tree.querySelectorAll('[data-recent-path]')].find((x) => !x.closest('li').hidden && !x.closest('.tree-group[hidden]'));
+        const target = firstBook || firstRecent;
+        if (target && !on()) target.click();
         else find.blur();
       });
     }
+
     const picked = new Set();
     const act = (a) => this.panel.querySelector(`[data-act="${a}"]`);
-    const on = () => list.classList.contains('selecting');
+    const on = () => tree.classList.contains('selecting');
     const sync = () => {
       act('select').setAttribute('aria-pressed', String(on()));
       act('all').hidden = !on();
@@ -147,17 +230,20 @@ export class PanelUI {
       $('panel-name').hidden = !!find && !on();
       act('delete').hidden = !on() || !picked.size;
       this.panel.querySelectorAll('.count').forEach((c) => (c.textContent = picked.size || ''));
-      list.querySelectorAll('[data-id]').forEach((b) => b.parentElement.classList.toggle('picked', picked.has(b.dataset.id)));
+      tree.querySelectorAll('[data-id]').forEach((b) => b.parentElement.classList.toggle('picked', picked.has(b.dataset.id)));
       if (!picked.size) $('bulk-confirm').hidden = true;
     };
     act('select').addEventListener('click', () => {
-      list.classList.toggle('selecting');
+      tree.classList.toggle('selecting');
       picked.clear();
       sync();
     });
     act('all').addEventListener('click', () => {
       // (after a search: the ones it left)
-      const seen = metas.filter((m) => !list.querySelector(`[data-id="${CSS.escape(m.id)}"]`).parentElement.hidden);
+      const seen = metas.filter((m) => {
+        const btn = tree.querySelector(`[data-id="${CSS.escape(m.id)}"]`);
+        return btn && !btn.parentElement.hidden && !btn.closest('.tree-group[hidden]');
+      });
       const every = picked.size === seen.length;
       picked.clear();
       if (!every) for (const m of seen) picked.add(m.id);
@@ -173,7 +259,44 @@ export class PanelUI {
       this.closePanel();
       app.removeBooks(gone);
     });
-    list.addEventListener('click', (e) => {
+    tree.addEventListener('click', (e) => {
+      const head = e.target.closest('.tree-head');
+      if (head) {
+        const groupEl = head.closest('.tree-group');
+        if (!groupEl) return;
+        const nextClosed = !groupEl.classList.contains('collapsed');
+        setGroupCollapsed(groupEl, nextClosed);
+        const key = groupEl.dataset.group;
+        if (nextClosed) closed.add(key);
+        else closed.delete(key);
+        saveIndexClosed(closed);
+        return;
+      }
+      const rm = e.target.closest('[data-recent-rm]');
+      if (rm) {
+        e.stopPropagation();
+        const path = rm.dataset.recentRm;
+        const left = app.removeRecentFile(path);
+        const li = rm.closest('li');
+        const groupEl = rm.closest('.tree-group');
+        if (li) li.remove();
+        if (groupEl) {
+          if (!left.length) groupEl.remove();
+          else {
+            const cnt = groupEl.querySelector(':scope > .tree-head .n');
+            if (cnt) cnt.textContent = left.length;
+          }
+        }
+        return;
+      }
+      const rec = e.target.closest('[data-recent-path]');
+      if (rec) {
+        if (on()) return;
+        const path = rec.dataset.recentPath;
+        this.closePanel();
+        app.openExternalFile(path);
+        return;
+      }
       const b = e.target.closest('[data-id]');
       if (!b) return;
       const { id } = b.dataset;
@@ -491,12 +614,50 @@ export class PanelUI {
     const reading = app.reader.isOpen && app.reader.meta && app.reader.meta.id === meta.id;
     const spread = reading ? app.reader.s : meta.spread || 0;
     const page = pageOf(fromOf(meta), meta.pages, spread);
+    const nums = new Numbers(meta);
+
+    if (meta.external) {
+      const saved = !!meta.savedId;
+      const body = this.openPanel(
+        'details',
+        '',
+        `<div class="this-book"><div id="d-cover"></div><div><h1>${esc(meta.title)}</h1>${meta.author ? `<p>${esc(meta.author)}</p>` : ''}</div></div>
+         <div class="goon"><div class="meter"><i style="width:${read({ ...meta, spread })}%"></i></div><span class="quiet">${nums.name(page)} / ${nums.name(meta.rtl ? firstInside(fromOf(meta)) : meta.pages)}</span></div>
+         <section><button type="button" class="btn main" data-act="save-library" style="width:100%"${saved ? ' disabled' : ''}>${saved ? 'Saved to library' : 'Save to Library'}</button></section>
+         <section><p class="quiet" style="overflow-wrap:anywhere">${esc(meta.externalPath || meta.fileName || '')}<br>${bytes(meta.size)}, ${meta.pages} pages</p></section>`,
+      );
+      $('panel-name').textContent = meta.title;
+      const cover = body.querySelector('#d-cover');
+      const still = () => this.panelMode === 'details' && body.contains(cover);
+      coverPic(app, meta, meta.look, 116).then((c) => still() && cover.replaceChildren(c));
+      const saveBtn = body.querySelector('[data-act="save-library"]');
+      if (saveBtn && !saved) {
+        saveBtn.addEventListener('click', async () => {
+          saveBtn.disabled = true;
+          saveBtn.textContent = 'Saving…';
+          let imported = null;
+          try {
+            imported = await app.saveExternalToLibrary(meta);
+          } catch (err) {
+            console.error('save-library', err);
+          }
+          if (!still()) return;
+          if (imported) {
+            saveBtn.textContent = 'Saved to library';
+          } else {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Save to Library';
+          }
+        });
+      }
+      return;
+    }
+
     // (an open book has its contents and notes in a panel of their own: ui-book.js)
     const outline = reading ? [] : (meta.outline || []).slice(0, 400);
     let here = -1;
     outline.forEach((o, i) => o.page && (meta.rtl ? o.page >= page : o.page <= page + 1) && (here = i));
     const flags = reading ? [] : flagsOf(meta);
-    const nums = new Numbers(meta);
     const { look } = meta;
     const cloths = CLOTHS.includes(look.cloth) ? CLOTHS : [look.cloth, ...CLOTHS];
     const go = spread ? `Go on reading at page ${nums.name(page)}` : 'Open the book';

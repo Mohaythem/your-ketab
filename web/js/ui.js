@@ -184,7 +184,13 @@ export class UI {
 
   setCount(n) {
     $('empty').hidden = n > 0;
-    for (const id of ['details-btn', 'now-btn', 'find-btn', 'sort-btn']) $(id).disabled = n === 0;
+    const hasRecent = !!(this.app.recent && this.app.recent.length > 0);
+    if (!this.reading) {
+      $('details-btn').disabled = n === 0;
+      $('now-btn').disabled = n === 0 && !hasRecent;
+      $('find-btn').disabled = n === 0 && !hasRecent;
+      $('sort-btn').disabled = n === 0;
+    }
   }
 
   setTheme(theme) {
@@ -198,9 +204,12 @@ export class UI {
   // tip stays in view at the foot of the page; a tap on it brings back the tray.
   setReading(on) {
     this.body.dataset.mode = on ? 'reading' : 'shelf';
-    if (!on) {
+    if (on) {
+      for (const id of ['details-btn', 'now-btn', 'find-btn']) $(id).disabled = false;
+    } else {
       delete this.body.dataset.tool;
       this.dismissZoneHint && this.dismissZoneHint(true);
+      this.setCount(this.app.metas.length);
     }
     this.closePopovers();
     $('tray').hidden = !on;

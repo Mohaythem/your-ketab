@@ -193,7 +193,8 @@ body[data-mode='reading'] .cap,
   .ib:hover:not(:disabled),
   .btn:hover,
   .menu button:hover,
-  .rows button:hover {
+  .rows button:hover,
+  .tree-head:hover {
     background: var(--fill);
   }
 }
@@ -1372,6 +1373,157 @@ input[type='range']::-moz-range-thumb {
   font-size: 14px;
   color: var(--text2);
 }
+
+/* collapsible shelf & Recent tree inside All Books */
+.index-tree {
+  display: flex;
+  flex-direction: column;
+}
+.tree-group + .tree-group {
+  margin-top: 4px;
+}
+.tree-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 20px);
+  margin: 0 -10px;
+  min-height: 40px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text2);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.tree-head:active {
+  background: var(--fill2);
+}
+.tree-head .chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--text2);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tree-head .chev svg {
+  width: 16px;
+  height: 16px;
+}
+.tree-group:not(.collapsed) > .tree-head .chev {
+  transform: rotate(90deg);
+}
+.tree-head .tree-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tree-head .n {
+  margin-left: auto;
+  color: var(--text2);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.tree-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tree-group.collapsed > .tree-body {
+  grid-template-rows: 0fr;
+}
+.tree-inner {
+  min-height: 0;
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity 0.18s ease;
+}
+.tree-group.collapsed > .tree-body > .tree-inner {
+  opacity: 0;
+}
+.tree-sub > li > button {
+  padding-inline-start: 26px;
+}
+.recent-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.recent-item > .recent-open {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding-inline-end: 38px;
+}
+.recent-ic {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text2);
+}
+.recent-ic svg {
+  width: 19px;
+  height: 19px;
+}
+.recent-open .w {
+  flex: 1;
+  min-width: 0;
+}
+.recent-open .w > * {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.recent-open b {
+  font-weight: 500;
+}
+.recent-open small {
+  font-size: 13px;
+  color: var(--text2);
+}
+.rows .recent-rm {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 15px;
+  justify-content: center;
+  color: var(--text2);
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.rows .recent-rm svg {
+  width: 16px;
+  height: 16px;
+}
+.recent-item:hover .recent-rm,
+.recent-item:focus-within .recent-rm {
+  opacity: 1;
+}
+.rows .recent-rm:hover {
+  background: var(--fill2);
+  color: var(--fg);
+}
+@media (hover: none) {
+  .rows .recent-rm {
+    opacity: 0.72;
+  }
+}
 .ring {
   width: 18px;
   height: 18px;
@@ -1886,6 +2038,11 @@ body[data-mode='reading'] #empty {
   *::after {
     transition-duration: 0.01s !important;
     animation-duration: 0.01s !important;
+  }
+  .tree-body,
+  .tree-inner,
+  .tree-head .chev {
+    transition: none !important;
   }
 }
 

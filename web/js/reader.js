@@ -8,8 +8,10 @@ import { NARC, STATIONS } from './block.js';
 import { BookLight } from './booklight.js';
 import { seedOf } from './years.js';
 import { END_OF_SKIN, END_TINT, dressOpenBook, lightUniforms, openBookMaterials } from './bookmats.js';
+import { bookDims, makeBookMaterials, SHELF_SCALE } from './book3d.js';
+import { spineArt } from './stamping.js';
 import { bindingKind, bindingMaps } from './binding.js';
-import { firstInside, leavesOf, moved, onRight, pageOf, pagesAt, spreadOf } from './leaves.js';
+import { firstInside, fromOf, leavesOf, moved, onRight, pageOf, pagesAt, spreadOf } from './leaves.js';
 import { FLAG, flagsOf, makeFlagMesh, flagMatrix, flagScreenBox, pickBox } from './markers.js';
 import { applyPaper } from './paper.js';
 import { InkLayer } from './ink.js';
@@ -123,6 +125,30 @@ export class Reader {
 
 
   // =============================================================== open / close
+  /** Open a disk-backed external book directly in the reader without adding a 3D volume to the shelf. */
+  async openExternal(meta, opts = {}) {
+    if (this.active || !meta) return;
+    const app = this.app;
+    const pr = app.paperFor(meta);
+    const d = bookDims(meta.pages, meta.aspect, pr.calRel, fromOf(meta));
+    const slot = new THREE.Group();
+    slot.scale.setScalar(SHELF_SCALE);
+    slot.position.set(0, -1.5, -24);
+    const tex = { spine: spineArt(meta, meta.look, d.arc, d.Hc, d.T + 0.35, app.maxAniso) };
+    const mats = makeBookMaterials(meta.look, tex, app.shared, d, pr);
+    const entry = {
+      meta,
+      d,
+      look: meta.look,
+      tex,
+      mats,
+      model: { hurt: { wear: pr.wear, seed: seedOf(meta) } },
+      slot,
+      external: true,
+    };
+    return this.open(entry, opts);
+  }
+
   /** `at`: open at this page instead of where you left off (a flag, the contents); your place is kept. */
   async open(entry, { at = null } = {}) {
     if (this.active) return;
@@ -158,9 +184,11 @@ export class Reader {
     this.outline = null;
 
     // the outside is the shelf book's own: its boards, spine and what's printed on them
-    this.app.shelf.buildModel(entry);
+    if (!entry.external) {
+      this.app.shelf.buildModel(entry);
+      app.shelf.ensureCover(entry);
+    }
     const { cover, back, spine, cloth } = entry.mats;
-    app.shelf.ensureCover(entry);
     this.prepare();
     const book = this.model;
     book.use(d, { cover, back, spine, cloth, hurt: entry.model.hurt });
@@ -191,10 +219,15 @@ export class Reader {
     this.shelfPose(this.poses.out);
     this.applyPose(this.poses.out);
     this.root.visible = true;
-    app.shelf.hiddenEntry = entry;
-    app.shelf.openGapWidth = this.computeGapWidth();
+    if (entry.external) {
+      app.shelf.hiddenEntry = null;
+      app.shelf.openGapWidth = 0;
+    } else {
+      app.shelf.hiddenEntry = entry;
+      app.shelf.openGapWidth = this.computeGapWidth();
+    }
 
-    this.ink = new InkLayer(this.meta.id, d.Wp / d.Hp, (page) => this.onInkChanged(page), () => app.invalidate());
+    this.ink = new InkLayer(this.meta.id, d.Wp / d.Hp, (page) => this.onInkChanged(page), () => app.invalidate(), { ephemeral: !!this.meta.external });
     this.ink.onLost = () => app.ui.toast('No room left: your last marks could not be saved', 6000);
     this.ink.load().then(() => this.refreshAllLeafTextures());
     this.placeLightFrame();
@@ -207,7 +240,8 @@ export class Reader {
       this.heavy = true;
       this.prefetchSpread(this.sTarget, 0); // (those there are, already)
     });
-    Promise.all([store.getFile(this.meta.id), known])
+    const extBlob = app.externalBlobs && app.externalBlobs.get(this.meta.id);
+    Promise.all([extBlob ? Promise.resolve(extBlob) : store.getFile(this.meta.id), known])
       .then(([blob]) => {
         if (!blob) throw new Error('The PDF file for this book is missing.');
         return blob.arrayBuffer();
@@ -238,7 +272,7 @@ export class Reader {
       });
 
     this.meta.openedAt = Date.now();
-    store.putBook(this.meta).catch(() => {});
+    if (!this.meta.external) store.putBook(this.meta).catch(() => {});
     app.ui.setReading(true, this);
     this.updateBar();
     app.invalidate();
@@ -372,8 +406,17 @@ export class Reader {
     for (const leaf of this.ends) this.ageLeaf(leaf); // (its endpapers' stains are given back)
     this.phase = null;
     app.camera.zoom = 1;
-    app.shelf.syncMarkers(this.entry); // its flags as you left them
-    app.shelf.syncPaper(this.entry); // and its page block, a little more read
+    if (this.entry && this.entry.external) {
+      if (this.entry.mats) {
+        for (const k of ['cover', 'back', 'cloth', 'endpaper', 'spine', 'headband', 'edge']) {
+          this.entry.mats[k] && this.entry.mats[k].dispose();
+        }
+      }
+      if (this.entry.tex && this.entry.tex.spine) this.entry.tex.spine.dispose();
+    } else if (this.entry) {
+      app.shelf.syncMarkers(this.entry); // its flags as you left them
+      app.shelf.syncPaper(this.entry); // and its page block, a little more read
+    }
     if (!again && app.onReaderClosed) app.onReaderClosed(this.entry);
     this.entry = null;
     app.invalidate();
@@ -834,7 +877,7 @@ export class Reader {
     if (r.wear > 0 || r.settings.age > 0) this.app.shared.paper.years.scuff();
     this.model.hurt = { wear: r.wear, seed: this.past.seed };
     dressOpenBook(this.model.mats, { cloth: look.cloth, maps: bindingMaps(look), paper: r, book: this.past });
-    if (this.entry) this.app.shelf.syncPaper(this.entry, r); // the page block's colour and edges too
+    if (this.entry && !this.entry.external) this.app.shelf.syncPaper(this.entry, r); // the page block's colour and edges too
     this.quick = quick;
     for (const leaf of this.leafOf.values()) this.ageLeaf(leaf);
     this.ends.forEach((leaf, sd) => {
@@ -962,7 +1005,8 @@ export class Reader {
       else delete this.meta.near;
     }
     this.meta.openedAt = Date.now();
-    store.putBook(this.meta).catch(() => {});
+    if (this.meta.external) this.app.updateExternalProgress && this.app.updateExternalProgress(this.meta);
+    else store.putBook(this.meta).catch(() => {});
   }
 
 
@@ -1059,7 +1103,7 @@ export class Reader {
       if (this.meta.flagNames) delete this.meta.flagNames[this.s];
     } else b.add(this.s);
     this.meta.bookmarks = [...b].sort((a, c) => a - c);
-    store.putBook(this.meta).catch(() => {});
+    if (!this.meta.external) store.putBook(this.meta).catch(() => {});
     this.syncFlags();
     this.updateBar();
   }

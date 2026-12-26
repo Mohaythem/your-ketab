@@ -74,6 +74,7 @@
 <button type="button" id="tray-mini" aria-label="Tools"></button>
 
 <div class="pop menu" id="add-menu" role="menu" hidden>
+  <button type="button" role="menuitem" id="open-to-read"><span data-i="open"></span>Open to read</button>
   <button type="button" role="menuitem" id="add-files"><span data-i="file"></span>Files</button>
   <button type="button" role="menuitem" id="add-folder-btn"><span data-i="folder"></span>A folder, as a shelf</button>
 </div>
@@ -133,6 +134,7 @@
 <div id="toast" role="status" aria-live="polite"><span></span><i></i></div>
 <div id="drop" hidden><span data-i="plus"></span></div>
 <input type="file" id="file-input" accept="application/pdf,.pdf,application/epub+zip,.epub,text/plain,.txt,.md" multiple hidden>
+<input type="file" id="open-read-input" accept="application/pdf,.pdf,application/epub+zip,.epub,text/plain,.txt,.md" hidden>
 <input type="file" id="folder-input" webkitdirectory multiple hidden>
 <input type="file" id="backup-input" accept=".zip,application/zip" hidden>
 

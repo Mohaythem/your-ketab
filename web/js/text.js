@@ -386,7 +386,7 @@ export class BookText {
   /** The PDF is open: read on (at once if it was read another time). */
   async start(doc) {
     this.doc = doc;
-    const kept = await notes.getText(this.meta.id);
+    const kept = this.meta.external ? null : await notes.getText(this.meta.id);
     if (this.over) return;
     if (kept && kept.length === this.meta.pages) {
       this.pages = kept;
@@ -407,7 +407,7 @@ export class BookText {
       this.done = n;
       if (n % 20 === 0) this.tell();
     }
-    notes.putText(this.meta.id, this.pages);
+    if (!this.meta.external) notes.putText(this.meta.id, this.pages);
     this.tell();
   }
 

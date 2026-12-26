@@ -170,6 +170,118 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
 
 const isPdf = (f) => /pdf/i.test(f.type) || /\.pdf$/i.test(f.name);
 
+function hashPathId(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return 'ext:' + (h >>> 0).toString(36) + str.length.toString(36);
+}
+
+/**
+ * Inspect an external PDF/EPUB/text file purely in memory (zero IndexedDB writes)
+ * and return an ephemeral book meta + PDF Blob ready for Reader.openExternal().
+ */
+export async function inspectExternalFile(file, { filePath = null, prevRecent = null } = {}) {
+  const text = isText(file);
+  if (!text && !isPdf(file)) throw new Error('Unsupported file type');
+  const buf = await file.arrayBuffer();
+  const id = hashPathId(filePath || `${file.name}:${file.size}:${file.lastModified || 0}`);
+
+  if (text) {
+    const fp = await printOf(buf);
+    const choice = newChoice();
+    const made = await typeset({ key: id, file: { name: file.name, bytes: buf }, choice, cover: false });
+    const pdfBlob = new Blob([made.pdf], { type: 'application/pdf' });
+    const doc = await openPdf(made.pdf);
+    try {
+      const m = await readMeta(doc, file.name);
+      const title = made.about.title || m.title;
+      const outline = (await readOutline(doc).catch(() => [])).slice(0, 400);
+      const look = chooseLook(id, title, { designed: false, filled: false, text: true });
+      const meta = {
+        id,
+        external: true,
+        externalPath: filePath || null,
+        title,
+        author: made.about.author || '',
+        pages: made.pages,
+        aspect: m.aspect,
+        pageW: m.pageW,
+        pageH: m.pageH,
+        size: pdfBlob.size,
+        fileName: file.name,
+        addedAt: Date.now(),
+        openedAt: Date.now(),
+        spread: 0,
+        bookmarks: [],
+        outline,
+        fingerprint: fp,
+        look,
+        coverV: COVER_V,
+        cut: 1,
+        pageTone: '#ffffff',
+        toneV: TONE_V,
+        inner: 1,
+        text: saidOf(made, choice),
+        ...(made.rtl ? { rtl: true } : {}),
+      };
+      meta.spread = prevRecent && prevRecent.spread != null ? prevRecent.spread : startOf(meta);
+      return { meta, pdfBlob, sourceFile: file };
+    } finally {
+      doc.destroy();
+    }
+  }
+
+  let doc = null;
+  try {
+    doc = await openPdf(buf);
+    const fp = `${(doc.fingerprints && doc.fingerprints[0]) || ''}:${file.size}`;
+    const m = await readMeta(doc, file.name);
+    let outline = await readOutline(doc).catch(() => []);
+    const rtl =
+      prevRecent && prevRecent.rtl != null
+        ? !!prevRecent.rtl
+        : m.pages > 1 && (await readsRightToLeft(doc, [m.title, m.author, file.name, ...outline.map((o) => o.title)].join(' ')).catch(() => false));
+    const look = chooseLook(id, m.title, { designed: false, filled: false, text: true });
+    const meta = {
+      id,
+      external: true,
+      externalPath: filePath || null,
+      title: m.title,
+      author: m.author,
+      pages: m.pages,
+      aspect: m.aspect,
+      pageW: m.pageW,
+      pageH: m.pageH,
+      size: file.size,
+      fileName: file.name,
+      addedAt: Date.now(),
+      openedAt: Date.now(),
+      spread: 0,
+      bookmarks: [],
+      outline: outline.slice(0, 400),
+      fingerprint: fp,
+      look,
+      coverV: COVER_V,
+      cut: 1,
+      ...(rtl ? { rtl: true } : {}),
+    };
+    const kept = rtl ? await turnedRound(buf).catch(() => null) : null;
+    if (rtl && !kept) delete meta.rtl;
+    if (kept) {
+      meta.size = kept.byteLength;
+      meta.outline = meta.outline.map((o) => (o.page ? { ...o, page: m.pages - o.page + 1 } : o));
+    }
+    meta.spread = prevRecent && prevRecent.spread != null ? prevRecent.spread : startOf(meta);
+    const pdfBlob = new Blob([kept || buf], { type: 'application/pdf' });
+    return { meta, pdfBlob, sourceFile: file };
+  } finally {
+    if (doc) doc.destroy();
+  }
+}
+
 /** A text or an EPUB becomes a book: → { meta, pdf, cover (Blobs), made (what it is kept with) }. */
 async function makeBook(file, buf, fingerprint, step) {
   const choice = newChoice();

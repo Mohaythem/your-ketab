@@ -14,9 +14,11 @@ export class Thumbs {
       this.dropThumbs();
       this.thumbVisit = visit;
       this.thumbs = new Map();
-      this.thumbsKept = getThumbs(meta.id).then((all) => {
-        if (this.visit === visit) for (const [n, b] of all) if (!this.thumbs.has(n)) this.thumbs.set(n, URL.createObjectURL(b));
-      });
+      this.thumbsKept = meta.external
+        ? Promise.resolve()
+        : getThumbs(meta.id).then((all) => {
+            if (this.visit === visit) for (const [n, b] of all) if (!this.thumbs.has(n)) this.thumbs.set(n, URL.createObjectURL(b));
+          });
     }
     return this.thumbsKept.then(() => this.thumbs);
   }
@@ -41,7 +43,7 @@ export class Thumbs {
     const blob = await canvasToBlob(small, 'image/jpeg', 0.8);
     if (!blob || this.visit !== visit || all.has(n)) return;
     all.set(n, URL.createObjectURL(blob));
-    putThumb(meta.id, n, blob);
+    if (!meta.external) putThumb(meta.id, n, blob);
   }
 
   /** The address of page n's small picture, made now if need be; null when it isn't wanted any more. */
