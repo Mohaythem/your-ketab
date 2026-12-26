@@ -9,6 +9,7 @@ import { fromFor, fromOf, leavesOf, startOf } from './leaves.js';
 import * as store from './store.js';
 import { COVER_V, analyseCover, coverCut, judgeCover } from './cover.js';
 import { coverOf, isText, newChoice, printOf, saidOf, typeset } from './textbook.js';
+export { matchLibraryBook } from './recent.js';
 
 function newId() {
   return 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -66,7 +67,7 @@ export async function turnBookRound(meta) {
  * @returns {Promise<{added: object[], skipped: string[], failed: string[], known: {meta, file}[]}>}
  *   known: files that were already in the library, with the book they are
  */
-export async function importFiles(files, existing, onProgress, { shelf = null, shelfName = null, order = null, sectionFor = null, onAdded = null } = {}) {
+export async function importFiles(files, existing, onProgress, { shelf = null, shelfName = null, order = null, sectionFor = null, externalPathFor = null, onAdded = null } = {}) {
   const added = [];
   const skipped = [];
   const failed = [];
@@ -76,6 +77,7 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
   const list = [...files];
   for (let i = 0; i < list.length; i++) {
     const file = list[i];
+    const extPath = (externalPathFor && externalPathFor(file)) || (typeof file.externalPath === 'string' && file.externalPath.trim()) || null;
     const text = isText(file);
     if (!text && !isPdf(file)) {
       failed.push(file.name);
@@ -93,7 +95,14 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
           continue;
         }
         const { meta, pdf, cover, made } = await makeBook(file, buf, fp, (x) => onProgress && onProgress(i + x - 0.5, list.length, file.name));
-        Object.assign(meta, { addedAt: Date.now() + i, shelf, shelfName, section: (shelf && sectionFor && sectionFor(file)) || null, ...(order != null ? { order: order + i } : {}) });
+        Object.assign(meta, {
+          addedAt: Date.now() + i,
+          shelf,
+          shelfName,
+          section: (shelf && sectionFor && sectionFor(file)) || null,
+          ...(extPath ? { externalPath: extPath } : {}),
+          ...(order != null ? { order: order + i } : {}),
+        });
         await store.addBook(meta, pdf, cover, made);
         known.add(fp);
         added.push(meta);
@@ -138,6 +147,7 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
         shelf,
         shelfName,
         section: (shelf && sectionFor && sectionFor(file)) || null,
+        ...(extPath ? { externalPath: extPath } : {}),
         ...(order != null ? { order: order + i } : {}),
       };
       if (rtl) {

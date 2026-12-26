@@ -20,6 +20,7 @@ import {
   basenameOf,
   findRecentByPath,
   loadRecent,
+  matchLibraryBook,
   normalizePath,
   recordRecent,
   removeRecent,
@@ -186,6 +187,7 @@ class App {
     requestAnimationFrame((t) => this.frame(t));
     setTimeout(() => this.reader.warm(), 1500); // the open book's parts and shaders, before the first one opens
     this.initExternalOpen();
+    this.initAutoUpdateCheck();
   }
 
   // ================================================================= renderer & scene
@@ -1212,6 +1214,25 @@ class App {
     input.click();
   }
 
+  // ---------------------------------------------------------------- quiet startup update check
+  initAutoUpdateCheck() {
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== 'function') return;
+    setTimeout(async () => {
+      try {
+        const info = await invoke('check_for_update');
+        if (info && (info.status === 'available' || info.update_available === true)) {
+          this.availableUpdate = info;
+          if (this.ui.panelMode !== 'settings') this.ui.setUpdateDot(true);
+          const v = info.latest_version ? `v${String(info.latest_version).replace(/^v/i, '')}` : '';
+          this.ui.toast(`Your Ketab ${v ? `${v} ` : ''}available — open Settings to update`, 4500);
+        }
+      } catch {
+        // Silent background check: never show an error toast
+      }
+    }, 4000);
+  }
+
   // ---------------------------------------------------------------- disk-backed external reader
   async initExternalOpen() {
     const tauri = window.__TAURI__;
@@ -1265,9 +1286,11 @@ class App {
   async openExternalFile(filePath) {
     const path = typeof filePath === 'string' ? filePath.trim() : '';
     if (!path) return null;
-    const norm = normalizePath(path);
-    const existing = this.metas.find((m) => m.externalPath && normalizePath(m.externalPath) === norm);
-    if (existing) {
+    const byPath = matchLibraryBook(this.metas, { filePath: path });
+    if (byPath) {
+      const existing = byPath.meta;
+      this.recent = removeRecent(path);
+      this.ui.setCount(this.metas.length);
       this.ui.closePanel();
       this.openBookById(existing.id);
       return existing;
@@ -1281,6 +1304,17 @@ class App {
       const raw = await invoke('read_file_bytes', { filePath: path });
       const bytes = raw instanceof Uint8Array ? raw : raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw);
       const fileName = basenameOf(path) || 'book.pdf';
+      const byNameSize = matchLibraryBook(this.metas, { fileName, size: bytes.byteLength });
+      if (byNameSize) {
+        const matched = byNameSize.meta;
+        matched.externalPath = path;
+        await store.putBook(matched).catch(() => {});
+        this.recent = removeRecent(path);
+        this.ui.setCount(this.metas.length);
+        this.ui.closePanel();
+        this.openBookById(matched.id);
+        return matched;
+      }
       const ext = (fileName.match(/\.([^.]+)$/)?.[1] || '').toLowerCase();
       const type =
         ext === 'pdf'
@@ -1466,6 +1500,7 @@ class App {
                       ? 'text/plain'
                       : '';
             const file = new File([bytes], fileName, { type });
+            file.externalPath = filePath;
             files.push(file);
             pathMap.set(file, relPath);
           } catch (err) {
@@ -1550,18 +1585,28 @@ class App {
           },
         );
         done += g.files.length;
-        const moved = [];
+        const updated = [];
+        let movedCount = 0;
         for (const { meta, file } of res.known) {
-          if (meta.shelf) continue;
-          meta.shelf = s.id;
-          meta.shelfName = s.name;
-          meta.section = g.sectionOf.get(file) || null;
-          moved.push(meta);
+          let dirty = false;
+          const extPath = typeof file.externalPath === 'string' && file.externalPath.trim() ? file.externalPath.trim() : null;
+          if (extPath && !meta.externalPath) {
+            meta.externalPath = extPath;
+            dirty = true;
+          }
+          if (!meta.shelf) {
+            meta.shelf = s.id;
+            meta.shelfName = s.name;
+            meta.section = g.sectionOf.get(file) || null;
+            movedCount++;
+            dirty = true;
+          }
+          if (dirty) updated.push(meta);
         }
-        if (moved.length) await store.putBooks(moved);
+        if (updated.length) await store.putBooks(updated);
         report.added += res.added.length;
-        report.moved += moved.length;
-        report.skipped += res.skipped.length - moved.length;
+        report.moved += movedCount;
+        report.skipped += res.skipped.length - movedCount;
         report.failed.push(...res.failed);
       }
       // the summary
@@ -1787,14 +1832,18 @@ class App {
       this.ui.pokeChrome(); // a touch at the top or bottom edge brings the bars back (but a page's corner is there to be taken hold of)
       return;
     }
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    // a click/tap outside an open panel dismisses it and swallows the canvas interaction
+    if (this.ui.panelMode) {
+      this.ui.closePanel();
+      this.ui.closePopovers();
+      return;
+    }
     try {
       this.canvas.setPointerCapture?.(e.pointerId);
     } catch {
       /* a pointer the browser no longer tracks: carry on without capture */
     }
-    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-    const beside = this.ui.panelMode && e.pointerType !== 'mouse'; // (a tap beside a panel closes it, and turns nothing)
-    if (beside) this.ui.closePanel();
     // a touch beside a popover closes it, and does nothing else (but a pen that comes down writes at once)
     if (this.ui.closePopovers() && !(this.reader.isOpen && this.reader.tool)) return;
     if (this.lens) {
@@ -1813,7 +1862,6 @@ class App {
     }
     if (this.reader.isOpen) {
       this.reader.pointerDown(e);
-      if (beside && this.reader.gesture) this.reader.gesture.quiet = true;
       return;
     }
     const sp = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: performance.now(), moved: false, lx: e.clientX, ly: e.clientY, lt: performance.now(), vx: 0, vy: 0, type: e.pointerType, axis: null, lift: false };

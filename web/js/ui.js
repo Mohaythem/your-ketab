@@ -198,6 +198,11 @@ export class UI {
     this.syncRoom();
   }
 
+  setUpdateDot(on) {
+    const b = $('settings-btn');
+    if (b) b.classList.toggle('has-update', !!on);
+  }
+
   // ------------------------------------------------------------------ the bars over an open book
   // They fade after a few seconds of reading, at once when you turn a page or begin to write. Back they come for a tap in
   // the middle of the page, a touch at the top or bottom edge, the mouse near either, or a key. With a tool in hand, its

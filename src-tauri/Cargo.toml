@@ -1,6 +1,6 @@
 [package]
 name = "your-ketab"
-version = "0.2.9"
+version = "0.2.92"
 description = "Your Ketab — 3D Desktop Bookshelf and Reader"
 authors = ["Your Ketab"]
 edition = "2021"
@@ -33,6 +33,12 @@ tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+] }
 windows-core = "0.62"
 
 [profile.dev]

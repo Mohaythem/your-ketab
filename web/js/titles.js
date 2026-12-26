@@ -125,18 +125,21 @@ export class Titles {
     for (const t of old.values()) this.drop(t);
     if (!same) this.fresh = Math.max(this.fresh, 0.999);
     this.p = -1;
+    this.layout();
     this.measure();
   }
 
   /** How large they can be and where they stand: between the bar and the books, wherever those are on this screen. */
   layout() {
     const { width: W, height: H, shelf } = this.app;
-    if (!shelf) return;
+    if (!shelf || !W || !H) return;
     const top = shelf.headroom();
     const bar = 16 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--t')) || 0);
     const em = Math.round(clamp(Math.min(W * 0.1, (top - bar) * 0.6), 34, 132));
+    const line = Math.round(top - 18 - em * 0.24 - Math.max(0, top - 190) * 0.12);
+    const changed = em !== this.em || line !== this.shared.line.value;
     this.shared.view.value.set(W / 2, H / 2);
-    this.shared.line.value = Math.round(top - 18 - em * 0.24 - Math.max(0, top - 190) * 0.12);
+    this.shared.line.value = line;
     const z = SHELF_Z - 4;
     this.shared.room.value.set(this.app.cameraBase.x, this.app.cameraBase.y, z, this.app.worldPerPx(z));
     if (em !== this.em) {
@@ -145,6 +148,7 @@ export class Titles {
       this.measure();
     }
     this.p = -1;
+    if (changed && this.app.invalidate) this.app.invalidate();
   }
 
   measure() {

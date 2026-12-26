@@ -29,7 +29,7 @@ function saveIndexClosed(set) {
   } catch {}
 }
 
-const APP_VERSION = '0.2.9';
+const APP_VERSION = '0.2.92';
 const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
 const friendlyUpdateError = (err, fallback) => {
   const raw = (typeof err === 'string' ? err : err?.message || '').trim();
@@ -79,6 +79,14 @@ export class PanelUI {
     // (a book's own head scrolls away: then its name stands beside the ×, on a strip of its own)
     this.panelBody.addEventListener('scroll', () => this.panel.toggleAttribute('data-scrolled', this.panelBody.scrollTop > 12), { passive: true });
     this.panel.addEventListener('keydown', (e) => e.key !== 'Escape' && e.target.matches('input, select') && e.stopPropagation());
+    // light-dismiss #panel on outside click (matching popover behavior, while letting panel-toggle buttons handle toggling cleanly)
+    document.addEventListener('pointerdown', (e) => {
+      if (!this.panelMode) return;
+      const t = e.target;
+      if (!t || this.panel.contains(t)) return;
+      if (t.closest && t.closest('#now-btn, #find-btn, #details-btn, #type-btn, #settings-btn, #bar-name, #find-what, .pop, dialog, [role="dialog"], #toast')) return;
+      this.closePanel();
+    });
   }
 
   openPanel(mode, name, html, tools = '') {
@@ -373,6 +381,7 @@ export class PanelUI {
 
   // ------------------------------------------------------------------ settings
   openSettings(tab = 'app') {
+    this.setUpdateDot(false);
     const app = this.app;
     const tauriInvoke = window.__TAURI__?.core?.invoke;
     const hasTauri = typeof tauriInvoke === 'function';
@@ -451,6 +460,24 @@ export class PanelUI {
       })
       .catch(() => {});
 
+    const showAvailable = (res) => {
+      if (res && res.current_version) verEl.textContent = ver(res.current_version);
+      const size = res.download_size || res.full_size;
+      const summary = [ver(res.latest_version), size ? bytes(size) : ''].filter(Boolean).join(' · ');
+      const tip = res.is_delta && res.download_size && res.full_size && res.full_size > res.download_size
+        ? `${bytes(res.download_size)} delta (full ${bytes(res.full_size)})`
+        : '';
+      setStatus(summary, tip);
+      checkBtn.hidden = true;
+      installBtn.disabled = false;
+      installBtn.textContent = 'Update';
+      installBtn.hidden = false;
+    };
+
+    if (this.app.availableUpdate && (this.app.availableUpdate.status === 'available' || this.app.availableUpdate.update_available === true)) {
+      showAvailable(this.app.availableUpdate);
+    }
+
     let busy = false;
     checkBtn.addEventListener('click', async () => {
       if (busy) return;
@@ -465,18 +492,12 @@ export class PanelUI {
         if (!still()) return;
         if (res && res.current_version) verEl.textContent = ver(res.current_version);
         if (res && res.status === 'up_to_date') {
+          this.app.availableUpdate = null;
+          this.setUpdateDot(false);
           setStatus('Up to date');
-        } else if (res && res.status === 'available') {
-          const size = res.download_size || res.full_size;
-          const summary = [ver(res.latest_version), size ? bytes(size) : ''].filter(Boolean).join(' · ');
-          const tip = res.is_delta && res.download_size && res.full_size && res.full_size > res.download_size
-            ? `${bytes(res.download_size)} delta (full ${bytes(res.full_size)})`
-            : '';
-          setStatus(summary, tip);
-          checkBtn.hidden = true;
-          installBtn.disabled = false;
-          installBtn.textContent = 'Update';
-          installBtn.hidden = false;
+        } else if (res && (res.status === 'available' || res.update_available === true)) {
+          this.app.availableUpdate = res;
+          showAvailable(res);
         } else {
           setStatus(friendlyUpdateError(res && res.message, 'Could not check for updates'));
         }
@@ -491,6 +512,8 @@ export class PanelUI {
     installBtn.addEventListener('click', async () => {
       if (busy) return;
       busy = true;
+      this.setUpdateDot(false);
+      this.app.availableUpdate = null;
       installBtn.disabled = true;
       installBtn.textContent = 'Updating…';
       bar.style.width = '0%';

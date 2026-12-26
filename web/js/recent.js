@@ -155,3 +155,26 @@ export function removeRecent(filePath, storage = defaultStorage()) {
   const filtered = existing.filter((item) => normalizePath(item.path) !== key);
   return saveRecent(filtered, storage);
 }
+
+/**
+ * Match an externally opened file against existing Library book metas:
+ * 1) Exact normalized `externalPath` match.
+ * 2) Fallback: case-insensitive `fileName` + exact `size` (bytes) match.
+ * Returns `{ meta, matchedBy: 'path' | 'fileNameSize' }` or `null`.
+ */
+export function matchLibraryBook(metas, { filePath = null, fileName = null, size = null } = {}) {
+  const list = Array.isArray(metas) ? metas : [];
+  if (filePath) {
+    const norm = normalizePath(filePath);
+    if (norm) {
+      const byPath = list.find((m) => m && m.externalPath && normalizePath(m.externalPath) === norm);
+      if (byPath) return { meta: byPath, matchedBy: 'path' };
+    }
+  }
+  if (fileName && Number.isFinite(size)) {
+    const lower = String(fileName).toLowerCase();
+    const byNameSize = list.find((m) => m && typeof m.fileName === 'string' && m.fileName.toLowerCase() === lower && m.size === size);
+    if (byNameSize) return { meta: byNameSize, matchedBy: 'fileNameSize' };
+  }
+  return null;
+}

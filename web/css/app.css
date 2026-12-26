@@ -198,6 +198,21 @@ body[data-mode='reading'] .cap,
     background: var(--fill);
   }
 }
+#settings-btn {
+  position: relative;
+}
+#settings-btn.has-update::after {
+  content: '';
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fg);
+  box-shadow: 0 0 0 1.5px var(--panel);
+  pointer-events: none;
+}
 #rb-bookmark[aria-pressed='true'] {
   color: var(--flag);
 }
@@ -463,71 +478,11 @@ body[data-mode='reading'][data-chrome='hidden'][data-tool] #tray-mini {
 }
 #ap-shelves {
   margin-top: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.bc-group {
-  padding-top: 8px;
-  border-top: 1px solid var(--fill2);
-}
-.bc-head {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-.bc-name {
-  flex: 1;
-  min-width: 0;
-  height: 36px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  font: 600 14px/1.2 var(--ui);
-}
-.bc-name:hover,
-.bc-name:focus {
-  background: var(--fill);
-  outline: none;
-}
-.bc-frames {
-  gap: 7px;
-  padding: 0 8px 2px;
-}
-.bc-frames .pic {
-  width: 34px;
-  height: 24px;
-  border-radius: 7px;
-}
-.bc-confirm {
-  gap: 4px;
-}
-.bc-confirm .btn {
-  height: 36px;
-  padding: 0 10px;
-  border-radius: 12px;
-}
-.bc-move {
-  max-width: 110px;
-  height: 34px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--fill);
-  color: var(--text2);
-  font-size: 13px;
-}
-.bc-add-shelf {
-  margin-top: 4px;
-}
-.bc-new {
   padding-top: 8px;
   border-top: 1px solid var(--fill2);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 /* light and room */

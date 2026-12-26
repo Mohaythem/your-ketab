@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   BOOKCASE_FRAMES,
@@ -463,4 +466,25 @@ test('backup & restore round-trip for LEGACY backups (no bookcases field) preser
   assert.equal(mergedFinal.bookcases[0].id, 'bc-existing');
   assert.equal(mergedFinal.shelves.length, 4);
   assert.ok(mergedFinal.shelves.every((s) => s.bookcaseId === 'bc-existing'));
+});
+
+test('Arrange popover UI renders shelves only (no bookcase headers, new bookcase row, or frame swatches)', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const uiShelfJs = fs.readFileSync(path.join(rootDir, 'web/js/ui-shelf.js'), 'utf8');
+  const appCss = fs.readFileSync(path.join(rootDir, 'web/css/app.css'), 'utf8');
+
+  // Bookcase UI chrome removed from Arrange popover
+  assert.doesNotMatch(uiShelfJs, /New bookcase/);
+  assert.doesNotMatch(uiShelfJs, /ap-new-bc/);
+  assert.doesNotMatch(uiShelfJs, /data-bc-frame/);
+  assert.doesNotMatch(uiShelfJs, /data-bc-rename/);
+  assert.doesNotMatch(uiShelfJs, /bc-frames/);
+  assert.doesNotMatch(appCss, /\.bc-frames/);
+
+  // Shelves-only UI intact: shelf list, counts, up/down reorder, New shelf row
+  assert.match(uiShelfJs, /id="ap-new-shelf"/);
+  assert.match(uiShelfJs, /placeholder="New shelf"/);
+  assert.match(uiShelfJs, /data-shelf="/);
+  assert.match(uiShelfJs, /data-up="/);
+  assert.match(uiShelfJs, /data-down="/);
 });

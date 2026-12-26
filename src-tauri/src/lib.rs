@@ -1,4 +1,6 @@
 mod db;
+#[cfg(any(target_os = "windows", test))]
+mod file_assoc;
 mod library;
 mod models;
 mod updater;
@@ -220,18 +222,22 @@ pub fn run() {
             app.manage(database);
 
             #[cfg(target_os = "windows")]
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.with_webview(|webview| unsafe {
-                    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
-                    use windows_core::Interface;
-                    if let Ok(core) = webview.controller().CoreWebView2() {
-                        if let Ok(settings) = core.Settings() {
-                            if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
-                                let _ = settings5.SetIsPinchZoomEnabled(false);
+            {
+                file_assoc::register_windows_file_associations();
+
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.with_webview(|webview| unsafe {
+                        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
+                        use windows_core::Interface;
+                        if let Ok(core) = webview.controller().CoreWebView2() {
+                            if let Ok(settings) = core.Settings() {
+                                if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
+                                    let _ = settings5.SetIsPinchZoomEnabled(false);
+                                }
                             }
                         }
-                    }
-                });
+                    });
+                }
             }
 
             Ok(())

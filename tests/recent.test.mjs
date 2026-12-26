@@ -8,6 +8,7 @@ import {
   findRecentByPath,
   folderHintOf,
   loadRecent,
+  matchLibraryBook,
   normalizePath,
   recordRecent,
   removeRecent,
@@ -190,4 +191,59 @@ test('loadRecent gracefully handles corrupt JSON or invalid entries', () => {
   assert.equal(loaded[0].path, '/valid/book.pdf');
   assert.equal(loaded[0].name, 'book.pdf');
   assert.equal(loaded[0].title, 'book');
+});
+
+test('matchLibraryBook matches by normalized externalPath first, then case-insensitive fileName + exact size', () => {
+  const metas = [
+    {
+      id: 'b-1',
+      title: 'Linear Algebra',
+      fileName: 'Linear_Algebra.PDF',
+      size: 543210,
+      externalPath: 'C:\\Books\\Math\\Linear_Algebra.PDF',
+      spread: 12,
+    },
+    {
+      id: 'b-2',
+      title: 'Slides Deck',
+      fileName: 'Lecture01.pdf',
+      size: 98765,
+      spread: 4,
+    },
+  ];
+
+  // 1) Exact path match (cross-platform normalized Windows path)
+  const byPath = matchLibraryBook(metas, { filePath: 'c:/books/math/linear_algebra.pdf' });
+  assert.ok(byPath);
+  assert.equal(byPath.matchedBy, 'path');
+  assert.equal(byPath.meta.id, 'b-1');
+
+  // 2) Fallback case-insensitive fileName + exact size match when externalPath not yet stored
+  const byNameSize = matchLibraryBook(metas, {
+    filePath: '/home/user/Downloads/LECTURE01.PDF',
+    fileName: 'LECTURE01.PDF',
+    size: 98765,
+  });
+  assert.ok(byNameSize);
+  assert.equal(byNameSize.matchedBy, 'fileNameSize');
+  assert.equal(byNameSize.meta.id, 'b-2');
+
+  // Persist externalPath & remove from Recent -> next open matches immediately by path
+  const storage = makeMemoryStorage();
+  recordRecent({ path: '/home/user/Downloads/LECTURE01.PDF', title: 'Lecture 01', openedAt: 1000 }, storage);
+  byNameSize.meta.externalPath = '/home/user/Downloads/LECTURE01.PDF';
+  removeRecent('/home/user/Downloads/LECTURE01.PDF', storage);
+  assert.deepEqual(loadRecent(storage), []);
+
+  const secondOpen = matchLibraryBook(metas, { filePath: '/home/user/Downloads/LECTURE01.PDF' });
+  assert.ok(secondOpen);
+  assert.equal(secondOpen.matchedBy, 'path');
+  assert.equal(secondOpen.meta.id, 'b-2');
+
+  // 3) Same fileName with different size must NOT match
+  const wrongSize = matchLibraryBook(metas, { fileName: 'lecture01.pdf', size: 11111 });
+  assert.equal(wrongSize, null);
+
+  // 4) Unrelated file must NOT match
+  assert.equal(matchLibraryBook(metas, { filePath: '/tmp/other.pdf', fileName: 'other.pdf', size: 98765 }), null);
 });
