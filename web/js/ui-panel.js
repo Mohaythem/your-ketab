@@ -29,7 +29,7 @@ function saveIndexClosed(set) {
   } catch {}
 }
 
-const APP_VERSION = '0.2.8';
+const APP_VERSION = '0.2.9';
 const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
 const friendlyUpdateError = (err, fallback) => {
   const raw = (typeof err === 'string' ? err : err?.message || '').trim();
