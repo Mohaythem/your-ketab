@@ -1,0 +1,83 @@
+// The render queue: what is no longer waited for is stopped where it is, and the lane goes to what is.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { RenderQueue } from '../web/js/renderqueue.js';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const queue = () => {
+  const q = new RenderQueue();
+  q.lanes = 1;
+  return q;
+};
+
+test('a render at work that is no longer wanted is stopped, and its lane goes to the page in view', async () => {
+  const q = queue();
+  let stopped = 0;
+  const pSlow = q.push({
+    key: 'b:5:1600:',
+    page: 5,
+    priority: 1,
+    run: async (lane, job) => {
+      job.stop = () => stopped++;
+      await sleep(60);
+      return 'slow';
+    },
+  });
+  const pQuick = q.push({ key: 'b:6:1600:', page: 6, priority: 0, run: async () => 'quick' });
+  await sleep(10);
+  assert.equal(q.running.size, 1);
+  q.cancelWhere((j) => j.page === 5);
+  await assert.rejects(pSlow, /cancelled/);
+  assert.equal(stopped, 1, 'the one at work was told to stop');
+  // (not left to the queue behind it: the lane is given up as soon as the stopped one lets go)
+  assert.equal(await pQuick, 'quick');
+  // and asked for again, the page is made anew: the stopped one is not handed over
+  let ran = 0;
+  const again = await q.push({ key: 'b:5:1600:', page: 5, priority: 1, run: async () => (ran++, 'again') });
+  assert.equal(again, 'again');
+  assert.equal(ran, 1);
+  await sleep(80);
+  assert.equal(q.running.size, 0);
+});
+
+test('a render at work that is still wanted is left alone', async () => {
+  const q = queue();
+  let stopped = 0;
+  const p = q.push({
+    key: 'b:7:1600:',
+    page: 7,
+    priority: 1,
+    run: async (lane, job) => {
+      job.stop = () => stopped++;
+      await sleep(30);
+      return 'kept';
+    },
+  });
+  await sleep(5);
+  q.cancelWhere((j) => j.page !== 7);
+  assert.equal(await p, 'kept');
+  assert.equal(stopped, 0);
+});
+
+test('one that never started is dropped without being run', async () => {
+  const q = queue();
+  const pFirst = q.push({ key: 'b:8:1600:', page: 8, priority: 0, run: async () => (await sleep(30), 'first') });
+  let ran = 0;
+  const pDropped = q.push({ key: 'b:9:1600:', page: 9, priority: 1, run: async () => (ran++, 'dropped') });
+  q.cancelWhere((j) => j.page === 9);
+  await assert.rejects(pDropped, /cancelled/);
+  assert.equal(await pFirst, 'first');
+  await sleep(10);
+  assert.equal(ran, 0);
+});
+
+test('asked for again while it is at work, a render is not made twice', async () => {
+  const q = queue();
+  let runs = 0;
+  const job = () => ({ key: 'b:10:1600:', page: 10, priority: 1, run: async () => (runs++, await sleep(30), 'once') });
+  const a = q.push(job());
+  const b = q.push(job());
+  assert.equal(a, b, 'the same promise');
+  assert.deepEqual([await a, await b], ['once', 'once']);
+  assert.equal(runs, 1);
+});

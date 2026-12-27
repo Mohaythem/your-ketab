@@ -152,6 +152,10 @@ class App {
     this.dirty = 3;
     this.lastT = performance.now() / 1000;
     this.pending = null;
+    this._loop = false; // the frame loop, once init has everything in place
+    this._raf = 0; // a frame asked for and not yet come
+    this._nap = 0; // the timer that looks round while the loop sleeps (frame)
+    this._awakeUntil = 0; // frames kept going a little past a press (init)
     this.clock = 0; // app time in seconds (scaled), drives every animation
     this.timeScale = 1; // debugging: < 1 for slow motion
     this.tapMs = 450; // longest press that still counts as a tap
@@ -189,7 +193,11 @@ class App {
     this.lighting.restore(); // the room light left on last time
     this.ui.syncLight(this.lighting);
     store.persist();
-    requestAnimationFrame((t) => this.frame(t));
+    // (what a press sets in motion may start a moment after it: the loop goes on a little past the last of it)
+    for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart']) window.addEventListener(type, () => this.wake(), { capture: true, passive: true });
+    window.addEventListener('pointerdown', () => (this._awakeUntil = performance.now() + 600), { capture: true, passive: true });
+    this._loop = true;
+    this.wake();
     setTimeout(() => this.reader.warm(), 1500); // the open book's parts and shaders, before the first one opens
     this.initExternalOpen();
     this.initAutoUpdateCheck();
@@ -311,6 +319,7 @@ class App {
 
   invalidate() {
     this.dirty = Math.max(this.dirty, 2);
+    this.wake();
   }
 
   // ================================================================= library
@@ -2135,9 +2144,39 @@ class App {
   }
 
   // ================================================================= loop
+  /** A frame asked for, to come when the browser has one. */
+  arm() {
+    this._raf = requestAnimationFrame((t) => this.frame(t));
+  }
+
+  /** Something is to be seen: the frame now (not at the next look round), and after it only what asks for it. */
+  wake() {
+    if (!this._loop) return;
+    clearTimeout(this._nap);
+    this._nap = 0;
+    if (this._raf) return;
+    this.lastT = performance.now() / 1000 - 1 / 60; // (as though a frame had just gone by: nothing leaps as it starts)
+    this.arm();
+  }
+
   frame(tms) {
-    requestAnimationFrame((t) => this.frame(t));
-    if (document.hidden) return;
+    let again = true; // (a frame that fails is not the last: the error is left to the browser, as before)
+    try {
+      if (!document.hidden) again = this.tick(tms);
+    } finally {
+      if (again) this.arm();
+      // else nothing needs the frame after this one: the loop sleeps until something does (wake: what moves calls
+      // invalidate, a touch wakes it), or looks round four times a second. A room where nothing happens is then not
+      // gone over frame by frame, which a battery notices over a long sitting.
+      else if (!this._nap) {
+        this._raf = 0;
+        this._nap = setTimeout(() => this.wake(), 250);
+      }
+    }
+  }
+
+  /** One frame's work. → whether the frame after it is wanted straight away. */
+  tick(tms) {
     const t = tms / 1000;
     const gap = t - this.lastT;
     const dt = Math.min(0.05, Math.max(0, gap)) * this.timeScale;
@@ -2202,6 +2241,10 @@ class App {
       this.dirty--;
       this.draw();
     }
+    // what wants the frame after this one: something in motion, something left to draw, a light that is never still
+    // (a candle keeps the light controls in step too), the window settling, a peek to keep in place, a book to open
+    // once the shelf has, or a press not long past
+    return !!(busy || this.dirty > 0 || lightFps || this.lighting.candleLit || this._resizing || this.peek || this.pending || performance.now() < this._awakeUntil);
   }
 
   /** What there is to see, onto the canvas. */

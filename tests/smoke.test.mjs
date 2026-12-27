@@ -32,6 +32,7 @@ test('all critical web/ files, assets, fonts, and vendor bundles exist', () => {
     'css/app.css',
     'js/main.js',
     'js/legacy.js',
+    'js/renderqueue.js',
     'js/shelf.js',
     'js/reader.js',
     'js/library.js',

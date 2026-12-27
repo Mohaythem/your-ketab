@@ -200,10 +200,10 @@ export class Pages {
       page: n,
       priority,
       ahead,
-      run: async (lane) => {
+      run: async (lane, job) => {
         if (this.visit !== visit || !this.doc) throw new Error('stale');
         const t = performance.now();
-        const canvas = await renderPageToCanvas(this.docs[lane] || this.doc, n, Math.round(height * aspect), height, { press: press && { ...press, perCm: height / this.d.Hp } });
+        const canvas = await renderPageToCanvas(this.docs[lane] || this.doc, n, Math.round(height * aspect), height, { press: press && { ...press, perCm: height / this.d.Hp }, job });
         if (this.visit !== visit) throw new Error('stale');
         if (canvas.typed && press !== this.press) throw new Error('stale'); // (on another paper by now: asked for again)
         const took = performance.now() - t;

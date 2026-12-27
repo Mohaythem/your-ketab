@@ -17,11 +17,25 @@ const SAME = 13; // colours this near (in Lab) are the same paper: older leaves 
 const LINES = 0.2; // the share of a page's height that lines of print must fill
 
 // ------------------------------------------------------------------ looking at a page
+// What a canvas holds, read back once however often it is looked at: the same cover is looked at four times over, and
+// to read a canvas the graphics chip drew is to wait for it (the browser warns of it too).
+const held = new WeakMap(); // canvas → { w, h, px }
+function pixels(canvas) {
+  const W = canvas.width;
+  const H = canvas.height;
+  let r = held.get(canvas);
+  if (!r || r.w !== W || r.h !== H) {
+    r = { w: W, h: H, px: canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data };
+    held.set(canvas, r);
+  }
+  return r.px;
+}
+
 /** A canvas made small, each pixel the mean of what it covers: { w, h, px: Float32 r g b … } */
 function shrunk(canvas, w) {
   const W = canvas.width;
   const H = canvas.height;
-  const src = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  const src = pixels(canvas);
   w = Math.min(w, W);
   const h = Math.max(8, Math.round((H / W) * w));
   const px = new Float32Array(w * h * 3);

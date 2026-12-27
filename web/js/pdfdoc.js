@@ -146,72 +146,15 @@ export async function readOutline(doc) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The render queue. Every page render goes through here, one at a time, so only one big canvas exists at once; for a scan
-// whose pages take long to unpack, two at a time (`lanes`), each in a worker of its own (pages.js).
-
-class RenderQueue {
-  constructor() {
-    this.jobs = [];
-    this.lanes = 1;
-    this.running = new Map(); // lane → job
-  }
-  push(job) {
-    // job: { key, priority, ahead?, run: async (lane) => any }
-    const existing = this.jobs.find((j) => j.key === job.key);
-    if (existing) {
-      existing.priority = Math.min(existing.priority, job.priority);
-      existing.ahead = existing.ahead && job.ahead;
-      return existing.promise;
-    }
-    for (const j of this.running.values()) if (j.key === job.key) return j.promise;
-    job.promise = new Promise((res, rej) => {
-      job.resolve = res;
-      job.reject = rej;
-    });
-    this.jobs.push(job);
-    this.pump();
-    return job.promise;
-  }
-  cancelWhere(pred) {
-    this.jobs = this.jobs.filter((j) => {
-      if (pred(j)) {
-        j.reject(new Error('cancelled'));
-        return false;
-      }
-      return true;
-    });
-  }
-  pump() {
-    while (this.jobs.length && this.running.size < this.lanes) {
-      this.jobs.sort((a, b) => a.priority - b.priority);
-      const job = this.jobs.shift();
-      let lane = 0;
-      while (this.running.has(lane)) lane++;
-      this.running.set(lane, job);
-      this.work(job, lane);
-    }
-  }
-  async work(job, lane) {
-    try {
-      job.resolve(await job.run(lane));
-    } catch (e) {
-      job.reject(e);
-    }
-    // yield to the frame loop between renders
-    await new Promise((r) => setTimeout(r, 0));
-    this.running.delete(lane);
-    this.pump();
-  }
-}
-
-export const renderQueue = new RenderQueue();
+// The queue every page render goes through, one at a time, is in renderqueue.js of its own; it is had from here too.
+export { renderQueue } from './renderqueue.js';
 
 /**
  * Render a page into a canvas whose size fits `boxW × boxH` (the book's page box, so pages of
  * other sizes are letterboxed on paper instead of stretched). press: its type as printed on this paper (press.js); the
- * canvas then says how many letters that were (`typed`).
+ * canvas then says how many letters that were (`typed`). job: the queue's, that the render can be stopped through.
  */
-export async function renderPageToCanvas(doc, pageNum, boxW, boxH, { background = '#ffffff', press = null } = {}) {
+export async function renderPageToCanvas(doc, pageNum, boxW, boxH, { background = '#ffffff', press = null, job = null } = {}) {
   const page = await doc.getPage(pageNum);
   const vp1 = page.getViewport({ scale: 1 });
   const scale = Math.min(boxW / vp1.width, boxH / vp1.height);
@@ -226,11 +169,26 @@ export async function renderPageToCanvas(doc, pageNum, boxW, boxH, { background 
   const oy = Math.round((canvas.height - vp.height) / 2);
   ctx.save();
   ctx.translate(ox, oy);
-  const draw = () => page.render({ canvasContext: ctx, viewport: vp, intent: 'display', annotationMode: pdfjsLib.AnnotationMode.ENABLE }).promise;
-  if (press) canvas.typed = await printing(doc, ctx, press, pageNum, draw);
-  else await draw();
+  let task = null;
+  const draw = () => {
+    task = page.render({ canvasContext: ctx, viewport: vp, intent: 'display', annotationMode: pdfjsLib.AnnotationMode.ENABLE });
+    if (job) {
+      if (job.gone) task.cancel(); // (given up while the page was being got)
+      job.stop = () => task.cancel();
+    }
+    return task.promise;
+  };
+  try {
+    if (press) canvas.typed = await printing(doc, ctx, press, pageNum, draw);
+    else await draw();
+  } catch (e) {
+    canvas.width = canvas.height = 0; // (not finished: its paper is given back at once)
+    throw e;
+  } finally {
+    if (job) job.stop = null;
+    page.cleanup(); // (what the page had for the drawing, whether it was finished or stopped)
+  }
   ctx.restore();
-  page.cleanup();
   if (canvas.width - vp.width >= 2) paperBeyond(canvas, ox, vp.width, true);
   if (canvas.height - vp.height >= 2) paperBeyond(canvas, oy, vp.height, false);
   return canvas;

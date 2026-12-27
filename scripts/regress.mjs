@@ -69,8 +69,8 @@ function quiet(page, when) {
   const said = page.chromiumLog().split('\n').filter((l) => /webgl/i.test(l) && !ENVIRONMENT.some((re) => re.test(l)));
   assert.deepEqual(said, [], `${when}: Chromium's own log speaks of WebGL`);
 }
-const open = async (theme, before = '') => {
-  const page = await launch();
+const open = async (theme, before = '', size = {}) => {
+  const page = await launch(size);
   if (before || theme === 'dark') await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `${before}${theme === 'dark' && !before.includes("'folio.theme'") ? "localStorage.setItem('folio.theme','dark');" : ''}` });
   await page.goto(`${server.url}/index.html?dev`);
   await page.ready();
@@ -189,6 +189,184 @@ test('m1: what the old version kept is carried over whole, read as it was, and l
     assert.deepEqual(await page.evaluate(COUNTS), now, 'a second run leaves everything as it is');
     assert.equal((await state(page)).books, 1);
     quiet(page, 'second run');
+  } finally {
+    await page.close();
+    fs.rmSync(file, { force: true });
+  }
+});
+
+// ------------------------------------------------------------------ Mission 2: what the performance audit set right (PERF_AUDIT.md)
+// (a software frame is slow here: the opening is stepped by hand — advance — rather than frame by frame; where it
+// ends is the same. A small window: these look at what the loop does, not at what it draws.)
+const SMALL = { width: 640, height: 400 };
+const STILL = `(async () => { const q = (await import('./js/renderqueue.js')).renderQueue; return !!folio._nap && !q.jobs.length && !q.running.size; })()`; // asleep, and no page still being made
+const SPREAD = `(() => { const r = folio.reader; if (!r.isOpen || r.phase !== 'reading' || r.flights.length) return false; const l = 2 * r.s + r.d.from - 1; return [l, l + 1].every((n) => n < 1 || !!(r.pages.get(n) && r.pages.get(n).tex)); })()`;
+const COUNT = `(() => { const M = (window.__count = { frames: 0, draws: 0 }); const f = folio.frame.bind(folio), d = folio.draw.bind(folio); folio.frame = (t) => { M.frames++; return f(t); }; folio.draw = (...a) => { M.draws++; return d(...a); }; return true; })()`;
+async function opened(page, i = 0) {
+  await page.evaluate(`(() => { folio.openBookById(folio.metas[${i}].id); return true; })()`);
+  for (let n = 0; n < 80 && !(await page.evaluate('folio.reader.isOpen && folio.reader.phase === "reading"')); n++) {
+    await sleep(250);
+    await page.evaluate('folio.advance(0.5)');
+  }
+  await page.wait(SPREAD, 180000);
+}
+// An eye on the loop: every frame that finds something in motion, having woken with nothing having called for it since
+// the frame before (no invalidate, no touch), is a start nobody woke.
+const EYE = `(() => {
+  const A = folio; const M = (window.__eye = { miss: [], frames: 0 });
+  for (const e of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'touchstart']) window.addEventListener(e, () => { M.input = (M.input || 0) + 1; }, { capture: true, passive: true });
+  const inv = A.invalidate.bind(A); A.invalidate = function () { M.inv = (M.inv || 0) + 1; return inv(); };
+  const busy = {}; M.busy = busy;
+  for (const k of ['shelf', 'reader', 'palette', 'titles']) { const o = A[k].update; A[k].update = function (...a) { const r = o.apply(this, a); busy[k] = !!r; return r; }; }
+  const frame = A.frame.bind(A);
+  A.frame = function (t) {
+    const woke = !M.armed, quiet = (M.inv || 0) === (M.invAtEnd || 0) && (M.input || 0) === (M.inputAtEnd || 0);
+    for (const k in busy) delete busy[k];
+    const r = frame(t);
+    M.frames++;
+    if (woke && quiet && Object.values(busy).some(Boolean)) M.miss.push(Object.keys(busy).filter((k) => busy[k]).join('+'));
+    M.invAtEnd = M.inv || 0; M.inputAtEnd = M.input || 0;
+    M.armed = !A._nap;
+    return r;
+  };
+  return true;
+})()`;
+
+test('m2: a room where nothing happens is not gone over frame by frame — on the shelf, and in a book lying open', async () => {
+  const file = path.join(os.tmpdir(), 'yk-still.pdf');
+  await makePdf(file, 12);
+  const page = await open('light', '', SMALL);
+  try {
+    // (the open book's parts are warmed, and their shaders made, a moment after the room comes up: that is work, not rest)
+    await page.wait('!!folio.reader.model', 30000);
+    await sleep(1500);
+    await page.wait(STILL, 60000);
+    await page.evaluate(COUNT);
+    await sleep(3000);
+    const shelf = await page.evaluate('window.__count');
+    assert.ok(shelf.frames <= 20, `the shelf at rest, 3 s: ${shelf.frames} frames (a loop that never slept would be 180)`);
+    assert.equal(shelf.draws, 0, 'nothing drawn');
+    await page.files('#file-input', [file]);
+    await page.wait('folio.metas.length === 1');
+    await opened(page);
+    await page.wait(STILL, 60000);
+    await page.evaluate(COUNT);
+    await sleep(3000);
+    const book = await page.evaluate('window.__count');
+    assert.ok(book.frames <= 20, `a book open and still, 3 s: ${book.frames} frames`);
+    assert.equal(book.draws, 0, 'nothing drawn');
+    assert.ok(await page.evaluate('folio.reader.isOpen'), 'and the book is still open');
+    quiet(page, 'm2, at rest');
+  } finally {
+    await page.close();
+    fs.rmSync(file, { force: true });
+  }
+});
+
+test('m2: nothing starts moving while the loop sleeps: a touch wakes it, and what moves calls for it', async () => {
+  const file = path.join(os.tmpdir(), 'yk-awake.pdf');
+  await makePdf(file, 24);
+  const page = await open('light', '', SMALL);
+  const { width: W, height: H } = SMALL;
+  const mouse = (type, x, y, extra = {}) => page.send('Input.dispatchMouseEvent', { type, x: Math.round(x), y: Math.round(y), ...extra });
+  const wheel = (n, extra = {}) => {
+    for (let i = 0; i < n; i++) mouse('mouseWheel', W / 2, H / 2, { deltaX: 0, deltaY: 80, ...extra });
+    return sleep(400);
+  };
+  const arrow = async (k, code) => {
+    await page.key(k, { code, windowsVirtualKeyCode: code === 'ArrowRight' ? 39 : 37 });
+    return sleep(300);
+  };
+  const onPage = (front) => page.evaluate(`(() => { const r = folio.reader; for (let y = 16; y < folio.height - 16; y += 6) for (let x = 16; x < folio.width - 16; x += 6) { const h = r.hitPage(x, y); if (h && ${front ? 'h.front' : '!h.front'} && h.uvy > 0.4 && h.uvy < 0.6) return [x, y]; } return null; })()`);
+  try {
+    await page.files('#file-input', [file]);
+    await page.wait('folio.metas.length === 1');
+    await sleep(1500);
+    await page.evaluate(EYE);
+    const tour = [
+      ['the pointer passes along the shelf', async () => {
+        for (let i = 0; i <= 8; i++) {
+          await mouse('mouseMoved', (W * (1 + i)) / 10, H * 0.6);
+          await sleep(80);
+        }
+      }],
+      ['the wheel', () => wheel(4)],
+      ['a book opened', () => opened(page)],
+      ['ArrowRight', () => arrow('ArrowRight', 'ArrowRight')],
+      ['ArrowLeft', () => arrow('ArrowLeft', 'ArrowLeft')],
+      ['a tap on the front page', async () => {
+        const p = await onPage(true);
+        assert.ok(p, 'a front page under the pointer');
+        await mouse('mouseMoved', p[0], p[1]);
+        await page.click(p[0], p[1]);
+      }],
+      ['a pinch, as a trackpad sends it', () => wheel(4, { deltaY: -40, modifiers: 2 })],
+      ['the zoom put back', () => page.evaluate('folio.reader.setZoom(1)')],
+      ['the index opened', async () => {
+        await page.evaluate('folio.ui.openIndex()');
+        await sleep(600);
+      }],
+      ['… and put away by a click outside it', async () => {
+        await page.click(W - 60, H / 2); // (the index stands on the left, 392 px wide: this is beside it)
+        assert.equal(await page.evaluate(vis('panel')), false, 'the panel is put away by a click outside it');
+      }],
+      ["the banker's lamp", () => page.evaluate("folio.lighting.toggle('desk')")],
+      ['the lamp off', () => page.evaluate("folio.lighting.toggle('desk', false)")],
+      ['the window resized', async () => {
+        await page.send('Emulation.setDeviceMetricsOverride', { width: W - 40, height: H - 20, deviceScaleFactor: 1, mobile: false });
+        await sleep(300);
+        await page.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+      }],
+      ['dark', () => page.evaluate("folio.setTheme('dark')")],
+      ['light', () => page.evaluate("folio.setTheme('light')")],
+      ['Esc closes the book', () => page.key('Escape', { code: 'Escape', windowsVirtualKeyCode: 27 })],
+    ];
+    for (const [name, step] of tour) {
+      await step();
+      await page.wait('!!folio._nap', 120000); // left alone until it sleeps
+      const miss = await page.evaluate('window.__eye.miss');
+      assert.deepEqual(miss, [], `${name}: something began to move with nobody having asked for a frame`);
+    }
+    assert.ok((await page.evaluate('window.__eye.frames')) > 60, 'the loop did run when there was something to see');
+    assert.equal(await page.evaluate('folio.reader.isOpen'), false, 'and the book is closed at the end');
+    quiet(page, 'm2, the tour');
+  } finally {
+    await page.close();
+    fs.rmSync(file, { force: true });
+  }
+});
+
+test('m2: a page no longer waited for is let go where it is, in the pdf.js at work, and what is in view is made after it', async () => {
+  const file = path.join(os.tmpdir(), 'yk-let-go.pdf');
+  await makePdf(file, 12);
+  const page = await open('light', '', SMALL);
+  try {
+    await page.files('#file-input', [file]);
+    await page.wait('folio.metas.length === 1');
+    await opened(page);
+    await page.wait(STILL, 60000);
+    const gone = await page.evaluate(`(async () => {
+      const q = (await import('./js/renderqueue.js')).renderQueue;
+      const { renderPageToCanvas } = await import('./js/pdfdoc.js');
+      const doc = folio.reader.doc;
+      const p = q.push({ key: 'probe:1', page: 3, priority: 0, run: (lane, job) => renderPageToCanvas(doc, 3, 1200, 1700, { job }) });
+      const atWork = q.running.size;
+      q.cancelWhere((j) => j.key === 'probe:1');
+      let message = null;
+      try { await p; } catch (e) { message = e.message; }
+      for (let i = 0; i < 400 && q.running.size; i++) await new Promise((ok) => setTimeout(ok, 5));
+      return { atWork, message, lanes: q.running.size, jobs: q.jobs.length };
+    })()`);
+    assert.equal(gone.atWork, 1, 'the render was at work');
+    assert.equal(gone.message, 'cancelled');
+    assert.equal(gone.lanes, 0, 'and its lane was let go at once');
+    assert.equal(gone.jobs, 0);
+    // the pdf.js is as it was: the next page is made and put on its leaf
+    const n = await page.evaluate('folio.reader.d.from + 2');
+    await page.evaluate(`folio.reader.requestPage(${n}, 1)`);
+    await page.wait(`!!(folio.reader.pages.get(${n}) && folio.reader.pages.get(${n}).tex)`, 120000);
+    assert.ok(await page.evaluate('folio.reader.isOpen && folio.reader.phase === "reading"'), 'the book is open as before');
+    quiet(page, 'm2, let go');
   } finally {
     await page.close();
     fs.rmSync(file, { force: true });
