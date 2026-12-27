@@ -199,7 +199,9 @@ test('m1: what the old version kept is carried over whole, read as it was, and l
 // (a software frame is slow here: the opening is stepped by hand — advance — rather than frame by frame; where it
 // ends is the same. A small window: these look at what the loop does, not at what it draws.)
 const SMALL = { width: 640, height: 400 };
-const STILL = `(async () => { const q = (await import('./js/renderqueue.js')).renderQueue; return !!folio._nap && !q.jobs.length && !q.running.size; })()`; // asleep, and no page still being made
+// asleep, no page still being made, and the pages named: reading the printed numbers is work that goes on after the text
+// is in, and a room taken for still while it runs is the timing flake a slower machine hits (Coda, 2026-12-27)
+const STILL = `(async () => { const q = (await import('./js/renderqueue.js')).renderQueue; const r = folio.reader; const named = !r.isOpen || !!(r.meta && r.meta.nums && r.meta.nums.v); return !!folio._nap && !q.jobs.length && !q.running.size && named; })()`;
 const SPREAD = `(() => { const r = folio.reader; if (!r.isOpen || r.phase !== 'reading' || r.flights.length) return false; const l = 2 * r.s + r.d.from - 1; return [l, l + 1].every((n) => n < 1 || !!(r.pages.get(n) && r.pages.get(n).tex)); })()`;
 const COUNT = `(() => { const M = (window.__count = { frames: 0, draws: 0 }); const f = folio.frame.bind(folio), d = folio.draw.bind(folio); folio.frame = (t) => { M.frames++; return f(t); }; folio.draw = (...a) => { M.draws++; return d(...a); }; return true; })()`;
 async function opened(page, i = 0) {

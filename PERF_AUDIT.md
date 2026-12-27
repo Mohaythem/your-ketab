@@ -96,9 +96,9 @@ Closing run, 2026-12-28, on this copy (Linux, Node, no GPU):
     finishes *after* the test's `STILL` condition (asleep + render queue empty) is already true, invalidates once,
     and the loop draws its two frames and sleeps again; a second 5 s window immediately after was clean
     (0 draws, 0 invalidations). So the nap works; the test's stillness condition does not wait for that async
-    read, and on a fast machine the read simply lands earlier. A harness fix would wait for
-    `folio.reader.meta.nums` (set just before `syncFlags`) as part of `STILL` — noted here, not applied, since
-    it changes what the test asserts and belongs to whoever approves this closing diff.
+    read, and on a fast machine the read simply lands earlier. The harness fix — waiting for
+    `folio.reader.meta.nums` (set just before `syncFlags`) as part of `STILL`, for an open book — was applied
+    after this closing diff was approved, on the approver's instruction.
   - Drawing here runs at roughly one frame a second (two consecutive draws measured 1.1 s apart), and `tick()`
     caps `dt` at 0.05 s, so every transition stretches ~20× in wall-clock time: toggling the desk lamp on, then
     off, then dark each failed to reach a nap within 30 s in the probe, and light took 16 s. That, not a stuck
