@@ -10,13 +10,13 @@ import { FAR_CM, NEAR_CM } from './papermaps.js';
 import { CLEAN, LEAF_YEARS_GLSL, NOISE_GLSL, RUB_GLSL, scuffs, SCUFF_CM, YEARS_GLSL } from './years.js';
 import { LAMP_GLSL, PAST_RIMS_GLSL, roomLight } from './roomlight.js';
 
-// Day on a flat open page gives the paper exactly the tone it has always had in Sparrr.
+// Day on a flat open page gives the paper exactly the tone it has always had in Folio.
 const EXPO = 'vec3(1.081, 1.061, 1.056)';
 
 /** Shared by every book shader. */
 export const COMMON = /* glsl */ `
 ${NOISE_GLSL}// bright paper eases into white instead of clipping; in a coloured light it keeps its hue, all three going by the brightest
-vec3 sparrrEase(vec3 c) {
+vec3 folioEase(vec3 c) {
   vec3 a = min(c, vec3(0.84)) + 0.16 * (1.0 - exp(-max(vec3(0.0), c - 0.84) / 0.16));
   float m = max(c.r, max(c.g, c.b));
   if (m <= 0.84) return a;
@@ -27,7 +27,7 @@ vec3 sparrrEase(vec3 c) {
 }
 // the eye gets used to a strong light: past full day a page grows only a little brighter, so that beside a lamp the
 // finest strokes stay as dark against the paper as they are by day
-vec3 sparrrAdapt(vec3 E) {
+vec3 folioAdapt(vec3 E) {
   float m = max(E.r, max(E.g, E.b));
   if (m <= 1.0) return E;
   float t = 1.0 + 0.1 * (1.0 - exp(-(m - 1.0) / 0.1));
@@ -35,10 +35,10 @@ vec3 sparrrAdapt(vec3 E) {
   return b + (t - b) * 0.35 * (1.0 - t / m);
 }
 // light to screen
-vec3 sparrrOut(vec3 c) {
-  c = sparrrEase(c * ${EXPO});
+vec3 folioOut(vec3 c) {
+  c = folioEase(c * ${EXPO});
   c = mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
-  return c + (sparrrHash(gl_FragCoord.xy) - 0.5) / 255.0; // half a step of dither, so dim gradients don't band
+  return c + (folioHash(gl_FragCoord.xy) - 0.5) / 255.0; // half a step of dither, so dim gradients don't band
 }
 `;
 
@@ -117,7 +117,7 @@ uniform float keyNear;
 // the window is not far off: nearer to it there is a little more of its light
 float nearer(vec3 p) { return clamp(1.0 + keyNear * dot(p, keyDir), 0.6, 1.3); }
 // what the two flames give together, as the eye takes it (a window's light it takes as it is)
-vec3 bothLamps(vec3 a, vec3 b) { return beamOn > 0.5 ? sparrrLamp(a) + b : sparrrLamp(a + b); }
+vec3 bothLamps(vec3 a, vec3 b) { return beamOn > 0.5 ? folioLamp(a) + b : folioLamp(a + b); }
 `;
 
 const VERT_LIT = /* glsl */ `
@@ -614,7 +614,7 @@ void main() {
   if (st.r + st.g + st.b + st.a > 0.001) {
     float lie = 1.0 + 0.8 * (pulp.b - 0.5) + 0.3 * (fibres.b - 0.5);
     float dirt = (front ? st.b : st.a) * (1.0 + 1.1 * (0.5 - fibres.b)) + 0.3 * bend.a;
-    sheet *= sparrrStain(st.r * lie, st.g * lie, dirt);
+    sheet *= folioStain(st.r * lie, st.g * lie, dirt);
   }
   // laid paper: laid lines ≈ 1 mm apart across the sheet, chain lines ≈ 2.5 cm apart along it: the pulp is thinner
   // over the wires. Lines finer than the screen can draw fade out rather than shimmer.
@@ -664,7 +664,7 @@ void main() {
     E = mix(E, er * rel, wr);
     open = mix(open, op, wr);
   }
-  vec3 c = col * sparrrAdapt(E);
+  vec3 c = col * folioAdapt(E);
   // light on the far face comes through the sheet, past the print on both sides
   vec3 Eo = airLight(chart + (front ? 1.0 : 0.0), -n0, -n0) * (1.0 - wr);
   vec3 thru = sheet * pg * far * mix(vec3(1.0), ink.rgb, ink.a) * mix(1.0, thin, 0.3);
@@ -672,7 +672,7 @@ void main() {
 #else
   vec3 E = restLight(side, V, open);
   float rel = clamp(dot(n, V) / max(0.08, dot(n0, V)), 0.4, 1.7);
-  vec3 c = col * sparrrAdapt(E * rel);
+  vec3 c = col * folioAdapt(E * rel);
 #endif
   // a glossy (coated) paper mirrors the room a little, a matte one (book wove) not at all; dried ink does, on any
   float roomGloss = smoothstep(0.7, 0.3, paperRough);
@@ -683,14 +683,14 @@ void main() {
     float nv = clamp(dot(n, w), 0.02, 1.0);
     vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
     vec2 fab = vec2(-1.04, 1.04) * (min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y) + r.zw;
-    c += roomGloss * open * sparrrRoomEnv(toWorld * reflect(-w, n), rough) * (0.04 * fab.x + fab.y);
+    c += roomGloss * open * folioRoomEnv(toWorld * reflect(-w, n), rough) * (0.04 * fab.x + fab.y);
   }
   if (gold > 0.01) {
     vec3 w = normalize(eye - vP);
     vec3 m = normalize(n0 + 1.6 * (n - n0)); // (it lies on the fibres, and so do its glints)
-    c += gold * open * sparrrRoomEnv(toWorld * reflect(-w, m), 0.36 - 0.12 * fibres.b) * vec3(1.0, 0.70, 0.29) * 0.85;
+    c += gold * open * folioRoomEnv(toWorld * reflect(-w, m), 0.36 - 0.12 * fibres.b) * vec3(1.0, 0.70, 0.29) * 0.85;
   }
-  gl_FragColor = vec4(sparrrOut(c), 1.0);
+  gl_FragColor = vec4(folioOut(c), 1.0);
 }`,
     side: THREE.DoubleSide,
     // (a leaf just lifted is all but touching the page under it: it's the one you see)
@@ -733,17 +733,17 @@ vec3 glint(vec3 at, vec3 light, vec3 n, vec3 w, vec3 along) {
 }
 void main() {
   // the stack's lines wander a little, and no stretch of it looks like the last
-  float v = vEdge.y + 41.0 * floor(mod(vEdge.z, 4.0)) + 1.6 * (sparrrNoise(vec2(vEdge.x * 0.21, vEdge.y * 0.05)) - 0.5);
+  float v = vEdge.y + 41.0 * floor(mod(vEdge.z, 4.0)) + 1.6 * (folioNoise(vec2(vEdge.x * 0.21, vEdge.y * 0.05)) - 0.5);
   vec2 uv = vec2(vEdge.x / 12.0 + floor(v / 128.0) * 0.37, v / 128.0);
   float l = texture2D(map, uv).r / 0.74;
   // sections, and leaves handled more or less
-  l *= 0.94 + 0.12 * sparrrNoise(vec2(vEdge.x * 0.09, vEdge.y * 0.13 + 7.0));
+  l *= 0.94 + 0.12 * folioNoise(vec2(vEdge.x * 0.09, vEdge.y * 0.13 + 7.0));
   // where the leaves part a little, near the spine, dark shows between them
   float open = clamp(vEdge.w - 1.0, 0.0, 1.6);
-  l *= 1.0 - open * 0.45 * smoothstep(0.35, 0.75, sparrrNoise(vec2(vEdge.y * 0.55 + 3.0, vEdge.x * 0.4)));
+  l *= 1.0 - open * 0.45 * smoothstep(0.35, 0.75, folioNoise(vec2(vEdge.y * 0.55 + 3.0, vEdge.x * 0.4)));
   vec3 past = vec3(1.0);
   if (years.x + years.y + years.z > 0.0) {
-    past = sparrrEdges(vEdge.x, vEdge.y, mod(vEdge.z, 4.0), pageSize, years, bookSeed, l);
+    past = folioEdges(vEdge.x, vEdge.y, mod(vEdge.z, 4.0), pageSize, years, bookSeed, l);
   }
   // (a block of leaves in the air doesn't stand in its own shadow: jump.js)
   vec3 s = vEdge.z > 3.5 ? vec3(1.0) : leafShade(vP);
@@ -755,18 +755,18 @@ void main() {
   if (gilt > 0.0) {
     // gold leaf over the cut edges, burnished: a mirror in which every section and every leaf lies a little
     // differently, so that the room and a flame show in it as streaks
-    float lie = 0.75 * (sparrrNoise(vec2(vEdge.x * 0.045, v * 0.08 + 3.0)) - 0.5) + 0.8 * (sparrrNoise(vec2(vEdge.x * 0.11, v * 0.55)) - 0.5) + 0.6 * (l - 1.0);
+    float lie = 0.75 * (folioNoise(vec2(vEdge.x * 0.045, v * 0.08 + 3.0)) - 0.5) + 0.8 * (folioNoise(vec2(vEdge.x * 0.11, v * 0.55)) - 0.5) + 0.6 * (l - 1.0);
     vec3 n = normalize(normalize(vN) + vec3(0.0, 0.0, lie));
     vec3 w = normalize(eye - vP);
     vec3 along = vEdge.z > 1.5 && vEdge.z < 2.5 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-    vec3 m = sparrrRoomEnv(toWorld * reflect(-w, n), 0.28) * 0.68 + 0.08 * e;
+    vec3 m = folioRoomEnv(toWorld * reflect(-w, n), 0.28) * 0.68 + 0.08 * e;
     m += glint(flameP0.xyz, vF.x * s.y * flame0, n, w, along) + glint(flameP1.xyz, vF.y * s.z * beamAt(vP) * flame1, n, w, along);
     m *= vec3(0.93, 0.66, 0.28) * (0.6 + 0.4 * l);
     // (rubbed thin where it was held, the paper shows through)
-    float bare = smoothstep(0.35, 1.0, years.z * (0.35 + sparrrNoise(vec2(vEdge.x * 0.9, v * 0.11))) * (0.5 + sparrrNoise(vec2(vEdge.x * 7.0, v * 0.9))));
+    float bare = smoothstep(0.35, 1.0, years.z * (0.35 + folioNoise(vec2(vEdge.x * 0.9, v * 0.11))) * (0.5 + folioNoise(vec2(vEdge.x * 7.0, v * 0.9))));
     c = mix(c, m * mix(vec3(1.0), past, 0.6), gilt * (1.0 - 0.8 * bare));
   }
-  gl_FragColor = vec4(sparrrOut(c), 1.0);
+  gl_FragColor = vec4(folioOut(c), 1.0);
 }`,
       { ...roomUniforms, map: { value: map }, color: { value: new THREE.Color(color) }, gilt: { value: 0 }, years: { value: new THREE.Vector4() }, bookSeed: { value: 0 }, pageSize: { value: new THREE.Vector2(15, 22.6) } },
       'attribute vec4 aEdge;\nvarying vec4 vEdge;',
@@ -801,19 +801,19 @@ void main() {
   if (years.x + years.y > 0.0) {
     vec4 z = texture2D(tScuff, vCloth.xy / ${SCUFF_CM.toFixed(1)} + years.z * vec2(3.7, 8.1));
     // the outer rim is what the book stands and slides on
-    vec2 rub = vCloth.z < -0.5 ? vec2(0.0) : sparrrRub(years.x, max(0.0, min(vCloth.z, vCloth.w)), length(max(vec2(0.0), vCloth.zw)), 0.0, s.a, z);
-    c = sparrrSunned(c, 0.3 * years.y);
-    c = mix(c, sparrrUnder(color, years.w) * (0.72 + 0.4 * z.a + 0.3 * (s.a - 0.5)), rub.x * (0.62 + 0.3 * z.a));
-    c = mix(c, SPARRR_BOARD * (0.75 + 0.5 * z.a), rub.y);
-    ends *= sparrrStain(paperPast.x * (0.8 + 0.5 * z.r), 0.0, 0.5 * years.x * z.r);
+    vec2 rub = vCloth.z < -0.5 ? vec2(0.0) : folioRub(years.x, max(0.0, min(vCloth.z, vCloth.w)), length(max(vec2(0.0), vCloth.zw)), 0.0, s.a, z);
+    c = folioSunned(c, 0.3 * years.y);
+    c = mix(c, folioUnder(color, years.w) * (0.72 + 0.4 * z.a + 0.3 * (s.a - 0.5)), rub.x * (0.62 + 0.3 * z.a));
+    c = mix(c, FOLIO_BOARD * (0.75 + 0.5 * z.a), rub.y);
+    ends *= folioStain(paperPast.x * (0.8 + 0.5 * z.r), 0.0, 0.5 * years.x * z.r);
   }
   c *= (1.0 + (s.b - 0.5) * 3.0) * rel;
   // the cloth is turned in over the board; the endpaper is pasted down on it, a little in from the edge
-  float inn = min(vCloth.z, vCloth.w) + 0.02 * (sparrrNoise(vCloth.xy * 0.9) - 0.5);
+  float inn = min(vCloth.z, vCloth.w) + 0.02 * (folioNoise(vCloth.xy * 0.9) - 0.5);
   float e = smoothstep(0.29, 0.29 + max(0.008, fwidth(inn)), inn);
   float lip = 1.0 - 0.3 * smoothstep(0.24, 0.29, inn) * (1.0 - e);
-  c = mix(c * lip, ends * mix(1.0, 0.1, dusk) * (0.96 + 0.08 * sparrrNoise(vCloth.xy * 9.0)), e);
-  gl_FragColor = vec4(sparrrOut(c * litE()), 1.0);
+  c = mix(c * lip, ends * mix(1.0, 0.1, dusk) * (0.96 + 0.08 * folioNoise(vCloth.xy * 9.0)), e);
+  gl_FragColor = vec4(folioOut(c * litE()), 1.0);
 }`,
       { color: { value: new THREE.Color(color) }, endColor: { value: new THREE.Color(end) }, skin: { value: dark }, tile: { value: 1 }, years: { value: new THREE.Vector4() }, paperPast: { value: new THREE.Vector2() }, tScuff: scuffs },
       'attribute vec4 aCloth;\nvarying vec4 vCloth;',
@@ -840,7 +840,7 @@ void main() {
   float round = 1.0 - (1.0 - smoothstep(0.4, 1.2, w)) * 0.55 * pow(abs(bead * 2.0 - 1.0), 3.0);
   vec3 N = normalize(vN);
   float gl = pow(max(0.0, dot(N, normalize(keyDir + vec3(0.0, -0.3, 0.8)))), 18.0) * 0.25;
-  gl_FragColor = vec4(sparrrOut((c * round + gl) * litE()), 1.0);
+  gl_FragColor = vec4(folioOut((c * round + gl) * litE()), 1.0);
 }`,
       { silkA: { value: new THREE.Color(light) }, silkB: { value: new THREE.Color(deep) } },
       'attribute vec4 aEdge;\nvarying vec4 vEdge;',
@@ -852,7 +852,7 @@ void main() {
 
 export function makeHollowMaterial(color = '#8d8372') {
   return new THREE.ShaderMaterial({
-    ...lit('uniform vec3 color;\nvoid main() { gl_FragColor = vec4(sparrrOut(color * litE()), 1.0); }', { color: { value: new THREE.Color(color) } }),
+    ...lit('uniform vec3 color;\nvoid main() { gl_FragColor = vec4(folioOut(color * litE()), 1.0); }', { color: { value: new THREE.Color(color) } }),
     side: THREE.DoubleSide,
   });
 }
@@ -920,12 +920,12 @@ void main() {
   float soft = shadeOf(vP.xy, -keyDir.xy / keyDir.z * up, 5.5);
   // (the window's light is a little warm, the room's a little cool: together the wall's own colour)
   vec3 day = (vec3(0.48, 0.5, 0.526) * gets.x * domeK * (1.0 - 0.16 * soft) + vec3(0.52, 0.5, 0.474) * gets.w * s.x * nearer(vP * 1.5) * keyK * (1.0 - 0.42 * soft)) * ring;
-  vec3 want = sparrrEase(mix(paint * (day + lamps), vec3(0.03, 0.027, 0.023) * lamps, black));
+  vec3 want = folioEase(mix(paint * (day + lamps), vec3(0.03, 0.027, 0.023) * lamps, black));
   want = mix(want * 12.92, 1.055 * pow(max(want, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, want));
   vec3 r = mix(vec3(1.0), want / max(under, vec3(1e-3)), step(1e-3, under));
   float m = min(1.0, min(r.r, min(r.g, r.b)));
   vec3 add = max(vec3(0.0), want - under * m);
-  float dither = (sparrrHash(gl_FragCoord.xy) - 0.5) / 255.0;
+  float dither = (folioHash(gl_FragCoord.xy) - 0.5) / 255.0;
   float veil = 1.0 - m;
   gl_FragColor = vec4(add + step(0.002, dot(add, vec3(1.0))) * dither, veil + step(0.002, veil) * dither) * strength;
 }`,

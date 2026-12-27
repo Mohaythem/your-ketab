@@ -186,7 +186,7 @@ export function sortBooks(list, order, reverse = false, marks = new Map()) {
 }
 
 // ------------------------------------------------------------------ your shelves
-const SHELVES_KEY = 'sparrr.shelves';
+const SHELVES_KEY = 'folio.shelves';
 function defaultStorage() {
   try {
     return typeof localStorage !== 'undefined' ? localStorage : null;

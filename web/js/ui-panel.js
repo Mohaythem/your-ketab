@@ -14,7 +14,7 @@ import { $, choose, esc, field, fill, slider, typing } from './ui-common.js';
 import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 import { folderHintOf, loadRecent } from './recent.js';
 
-const INDEX_CLOSED_KEY = 'sparrr.indexClosed';
+const INDEX_CLOSED_KEY = 'folio.indexClosed';
 function loadIndexClosed() {
   try {
     const raw = JSON.parse(localStorage.getItem(INDEX_CLOSED_KEY) || '[]');

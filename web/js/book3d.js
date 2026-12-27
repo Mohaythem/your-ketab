@@ -20,7 +20,7 @@ import { bandPicture } from './textures.js';
 
 export const SHELF_SCALE = 0.8;
 
-/** calRel: the paper's thickness relative to Sparrr's own book wove (1), see paper.js; from: the page its leaves begin with (leaves.js). */
+/** calRel: the paper's thickness relative to Folio's own book wove (1), see paper.js; from: the page its leaves begin with (leaves.js). */
 export function bookDims(pages, aspect, calRel = 1, from = 1) {
   aspect = clamp(aspect || 0.7, 0.42, 2.2);
   let Hp = 22.6;
@@ -38,7 +38,7 @@ export function bookDims(pages, aspect, calRel = 1, from = 1) {
   const Wc = Wp + ov - jb;
   const T = tp + 2 * bt;
   // the block is rounded and backed: its spine bulges out and its fore-edge is hollow by as much (as modelled
-  // in tools/blender/old/sparrr_book.py), more for a thicker book
+  // in tools/blender/old/folio_book.py), more for a thicker book
   const rd = clamp(0.11 * tp + 0.1, 0.1, 0.5);
   const d = { pages, from, aspect, calRel, Hp, Wp, ov, bt, jb, tp, leaves, Hc, Wc, T, rd };
   // the shut spine: its outer extent and its arc (the spine's artwork is laid out for that width)
@@ -214,7 +214,7 @@ export class SpineMesh {
     const ua = new THREE.BufferAttribute(this.uv, 2);
     ua.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('uv', ua);
-    g.setAttribute('sparrrOcc', new THREE.BufferAttribute(this.occ, 1));
+    g.setAttribute('folioOcc', new THREE.BufferAttribute(this.occ, 1));
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     // the outer side of the loop carries the artwork; the inside and the turned-under half of each cap, cloth
     const outerSideT = (r) => r.kind === 'out' || (r.kind === 'head' && r.th <= Math.PI / 2 + 1e-6) || (r.kind === 'tail' && r.th >= Math.PI / 2 - 1e-6);
@@ -314,7 +314,7 @@ export class SpineMesh {
     const g = this.geometry;
     g.attributes.position.needsUpdate = true;
     g.attributes.uv.needsUpdate = true;
-    g.attributes.sparrrOcc.needsUpdate = true;
+    g.attributes.folioOcc.needsUpdate = true;
     g.computeVertexNormals();
     if (this.band) this.band.update(pts, tans, arc, L, half, Hp);
   }
@@ -322,7 +322,7 @@ export class SpineMesh {
 
 /**
  * How much of the room's light a point of the spine loses to its own folds (0 none … 1 all), fitted to an
- * ambient-occlusion bake of this very geometry in Blender (tools/blender/old/sparrr_book.py, bake_spine_ao; rays
+ * ambient-occlusion bake of this very geometry in Blender (tools/blender/old/folio_book.py, bake_spine_ao; rays
  * out to 1.2 cm, Walden's size, shut):
  *   outer face   ≈ 0.09 on the floor of the French groove, nothing elsewhere
  *   rolled caps  ≈ 0.10 on their inner side, where they turn under into the hollow

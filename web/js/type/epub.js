@@ -319,7 +319,7 @@ async function contents(zip, opf, opfAt, items, docs, ids) {
   return out;
 }
 
-/** A page that only lists the chapters: Sparrr makes its own. */
+/** A page that only lists the chapters: Folio makes its own. */
 function isList(d, ids) {
   const links = all(d.body, 'a').filter((a) => a.a.href && !/^\w+:/.test(a.a.href) && !NOTE.test(textOf(a)));
   if (links.length < 4) return false;
@@ -334,14 +334,14 @@ function isRights(d) {
   if (all(d.body, 'p').concat(all(d.body, 'div'), all(d.body, 'li')).filter((p) => textOf(p).trim() && !p.kids.some((k) => k.tag && BLOCK.has(k.tag))).length > 20) return false;
   return text.length < 1300 && /©|\(c\)\s*(?:19|20)\d\d|\bISBN\b|all rights reserved|alle rechte vorbehalten|tous droits réservés/i.test(text) && !one(d.body, 'img') && !all(d.body, 'p').some((p) => textOf(p).length > 700);
 }
-/** Its cover once more, or its title page, both of which Sparrr makes. */
+/** Its cover once more, or its title page, both of which Folio makes. */
 function isCover(d, meta, docs) {
   const i = docs.indexOf(d);
   if (i > 5) return false;
   const text = textOf(d.body).replace(/\s+/g, ' ').trim();
   if (/cover/i.test((d.body.a['epub:type'] || '') + d.href.replace(/^.*\//, '')) && text.length < 80) return true;
   if (text.length < 40 && (one(d.body, 'img') || one(d.body, 'image')) && i < 2) return true;
-  // a leaf with nothing on it but what Sparrr's title page says: its name, whose it is, who printed it
+  // a leaf with nothing on it but what Folio's title page says: its name, whose it is, who printed it
   if (text.length < 160) {
     const own = flat([meta.title, meta.subtitle, meta.author, meta.publisher, ...meta.others.map(([, n]) => n), 'by von par di de a novel roman'].join(' '));
     const words = text.split(/[^\p{L}\p{N}]+/u).map(flat).filter(Boolean);
@@ -866,7 +866,7 @@ function tidyUp(story) {
     const tags = [...new Set(heads.map((b) => b.tag))].sort();
     for (const b of heads) b.depth = tags.indexOf(b.tag);
   } else {
-    // one the contents don't name belongs under the one before it, and isn't in Sparrr's either
+    // one the contents don't name belongs under the one before it, and isn't in Folio's either
     let d = 0;
     for (const b of heads) {
       if (b.depth !== null && b.toc) d = b.depth;

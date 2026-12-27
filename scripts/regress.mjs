@@ -1,0 +1,221 @@
+// What must never break, tried in a real Chromium at 1280×800, in both themes: the room, what was kept under the old
+// name, the reading of an Arabic book, … (one block per mission). Nothing outside Node and a Chromium is needed.
+//
+//   node scripts/regress.mjs                 everything
+//   node scripts/regress.mjs --only=m1       those whose name starts with "m1"
+//   node scripts/regress.mjs --shots=/tmp/x  screenshots of every scene, to look at
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launch, sleep, until } from './cdp.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const arg = (name, fallback = null) => (process.argv.find((a) => a.startsWith(`--${name}=`)) || '').slice(name.length + 3) || fallback;
+const ONLY = arg('only');
+const SHOTS = arg('shots');
+if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+
+// ------------------------------------------------------------------ the room, served
+async function freePort() {
+  return new Promise((done, no) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close((e) => (e ? no(e) : done(port)));
+    });
+  });
+}
+async function serve() {
+  const port = await freePort();
+  const proc = spawn(process.execPath, [path.join(root, 'scripts/dev.mjs'), '--port', String(port)], { stdio: ['ignore', 'ignore', 'inherit'] });
+  await until(async () => {
+    try {
+      return (await fetch(`http://localhost:${port}/index.html`)).ok ? true : undefined;
+    } catch {}
+  }, 'the dev server');
+  return { url: `http://localhost:${port}`, close: () => proc.kill() };
+}
+
+// ------------------------------------------------------------------ what the tests say
+const tests = [];
+const test = (name, fn) => tests.push({ name, fn });
+const VISIBLE = `(id) => { const e = document.getElementById(id); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'; }`;
+
+// What Chromium and three.js say on a machine without a GPU (software WebGL, and what is not to be had there): the
+// machine's own words, set aside, and said once at the end so that nothing is hidden.
+const ENVIRONMENT = [/GL Driver Message/, /KHR_parallel_shader_compile extension not supported/, /SwiftShader/];
+const setAside = new Map();
+
+/** Nothing in the console that should not be there: no error, nothing said about WebGL but the machine's own words. */
+function quiet(page, when) {
+  const bad = [];
+  for (const m of page.console) {
+    if (m.kind === 'error' || /webgl|three\.|shader|\bgl_/i.test(m.text)) {
+      if (!ENVIRONMENT.some((re) => re.test(m.text))) {
+        bad.push(`${m.kind}: ${m.text.slice(0, 300)} ${m.where}`);
+        continue;
+      }
+    }
+    if (m.kind !== 'log') {
+      const said = m.text.replace(/\[\.WebGL-0x[0-9a-f]+\]/, '').replace(/ \(this message will no longer repeat\)/, '');
+      setAside.set(said, (setAside.get(said) || 0) + 1);
+    }
+  }
+  assert.deepEqual(bad, [], `${when}: errors in the console, or WebGL with something to say`);
+  const said = page.chromiumLog().split('\n').filter((l) => /webgl/i.test(l) && !ENVIRONMENT.some((re) => re.test(l)));
+  assert.deepEqual(said, [], `${when}: Chromium's own log speaks of WebGL`);
+}
+const open = async (theme, before = '') => {
+  const page = await launch();
+  if (before || theme === 'dark') await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `${before}${theme === 'dark' && !before.includes("'folio.theme'") ? "localStorage.setItem('folio.theme','dark');" : ''}` });
+  await page.goto(`${server.url}/index.html?dev`);
+  await page.ready();
+  return page;
+};
+const vis = (id) => `(${VISIBLE})(${JSON.stringify(id)})`;
+const state = (page) =>
+  page.evaluate(`({
+    books: folio.metas.length,
+    empty: ${vis('empty')},
+    theme: document.body.dataset.theme,
+    fonts: ['Folio Serif', 'Folio Display', 'Folio Caps', 'IBM Plex Sans Arabic'].map((f) => document.fonts.check('400 40px "' + f + '"')),
+    drawn: document.querySelectorAll('canvas').length && document.getElementById('stage') instanceof HTMLCanvasElement,
+  })`);
+const shot = (page, name) => SHOTS && page.shot(path.join(SHOTS, `${name}.png`));
+
+// ------------------------------------------------------------------ Mission 1: the room, and what the old version kept
+for (const theme of ['light', 'dark'])
+  test(`m1: the room comes up empty, ${theme}, with the three faces of its type`, async () => {
+    const page = await open(theme);
+    try {
+      await sleep(800);
+      const s = await state(page);
+      assert.equal(s.books, 0);
+      assert.equal(s.empty, true);
+      assert.equal(s.theme, theme);
+      assert.deepEqual(s.fonts, [true, true, true, true], 'Folio Serif, Display, Caps and IBM Plex Sans Arabic are all there');
+      assert.ok(s.drawn > 0, 'the canvas is on the page');
+      quiet(page, theme);
+      await shot(page, `m1-room-${theme}`);
+    } finally {
+      await page.close();
+    }
+  });
+
+/** A book to import: `pages` pages of a few lines. */
+async function makePdf(file, pages = 3) {
+  const { PDFDocument, StandardFonts } = await import(new URL('web/vendor/pdf-lib/pdf-lib.esm.min.js', `file://${root}/`).href);
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  for (let i = 0; i < pages; i++) {
+    const p = doc.addPage([595, 842]);
+    p.drawText(`Page ${i + 1}`, { x: 72, y: 760, size: 24, font });
+    p.drawText('A book brought in to see that the library comes over from where it was kept.', { x: 72, y: 720, size: 11, font });
+  }
+  fs.writeFileSync(file, await doc.save());
+}
+
+const KEY = { books: 'id', files: 'id', covers: 'id', marks: 'key', pages: 'key', text: 'id', thumbs: 'key' };
+const COUNTS = `(async () => { const out = {}; for (const { name } of await indexedDB.databases()) { const db = await new Promise((done, no) => { const r = indexedDB.open(name); r.onsuccess = () => done(r.result); r.onerror = () => no(r.error); }); out[name] = {}; for (const s of db.objectStoreNames) out[name][s] = await new Promise((done, no) => { const q = db.transaction(s).objectStore(s).count(); q.onsuccess = () => done(q.result); q.onerror = () => no(q.error); }); db.close(); } return out; })()`;
+/** The library and its caches as an earlier version would have left them: under the old names, and no setting under the new. */
+const AS_IT_WAS = `(async () => {
+  const OLD = { 'folio-library': 'sparrr-library', 'folio-pages': 'sparrr-pages', 'folio-text': 'sparrr-text' };
+  const data = {};
+  for (const { name } of await indexedDB.databases()) {
+    if (!OLD[name]) continue;
+    const db = await new Promise((done, no) => { const r = indexedDB.open(name); r.onsuccess = () => done(r.result); r.onerror = () => no(r.error); });
+    data[name] = {};
+    for (const s of db.objectStoreNames) data[name][s] = await new Promise((done, no) => { const q = db.transaction(s).objectStore(s).getAll(); q.onsuccess = () => done(q.result); q.onerror = () => no(q.error); });
+    db.close();
+    await new Promise((done) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = done; });
+  }
+  for (const [name, stores] of Object.entries(data)) {
+    const db = await new Promise((done, no) => {
+      const r = indexedDB.open(OLD[name], 1);
+      r.onupgradeneeded = () => { for (const s of Object.keys(stores)) { const st = r.result.createObjectStore(s, { keyPath: ${JSON.stringify(KEY)}[s] }); if (s === 'marks') st.createIndex('bookId', 'bookId'); if (s === 'pages') st.createIndex('at', 'at'); } };
+      r.onsuccess = () => done(r.result);
+      r.onerror = () => no(r.error);
+    });
+    for (const [s, rows] of Object.entries(stores)) await new Promise((done, no) => { const t = db.transaction(s, 'readwrite'); for (const row of rows) t.objectStore(s).put(row); t.oncomplete = done; t.onerror = () => no(t.error); });
+    db.close();
+  }
+  for (const k of Object.keys(localStorage)) if (k.startsWith('folio.')) { localStorage.setItem('sparrr.' + k.slice(6), localStorage.getItem(k)); localStorage.removeItem(k); }
+  localStorage.setItem('sparrr.theme', 'dark');
+  localStorage.setItem('sparrr.ink.v1', JSON.stringify({ pen: { size: 2.5 } }));
+  return Object.fromEntries(Object.entries(data).map(([n, s]) => [OLD[n], Object.fromEntries(Object.entries(s).map(([k, rows]) => [k, rows.length]))]));
+})()`;
+
+test('m1: what the old version kept is carried over whole, read as it was, and left where it was', async () => {
+  const file = path.join(os.tmpdir(), 'yk-a-book.pdf');
+  await makePdf(file);
+  let page = await open('light');
+  try {
+    // a library made as it is made now
+    await page.files('#file-input', [file]);
+    await page.wait('folio.metas.length === 1');
+    await page.wait(`${vis('empty')} === false`);
+    await sleep(1200);
+    // …left as the old version leaves it when it is closed: on a page of the same origin where the app is not running
+    // (with its connections open, a database could not be deleted from under it)
+    await page.goto(`${server.url}/nothing-here`);
+    const was = await page.evaluate(AS_IT_WAS);
+    page.console.length = 0; // (that page's own 404s are not the app's)
+    assert.ok(was['sparrr-library'].books === 1, 'the book is where the old version kept it');
+    // loaded as the new version, on what the old one left
+    await page.goto(`${server.url}/index.html?dev`);
+    await page.ready();
+    await sleep(800);
+    const now = await page.evaluate(COUNTS);
+    assert.deepEqual(now['folio-library'], was['sparrr-library'], 'every record came over');
+    assert.deepEqual(now['sparrr-library'], was['sparrr-library'], 'and the old library is as it was');
+    const seen = await state(page);
+    assert.equal(seen.books, 1, 'the book is on the shelf');
+    assert.equal(seen.empty, false);
+    assert.equal(seen.theme, 'dark', 'the setting saved under the old name is the one in use');
+    const settings = await page.evaluate(`({ ink: localStorage.getItem('folio.ink.v1'), oldInk: localStorage.getItem('sparrr.ink.v1'), sort: [localStorage.getItem('folio.sort'), localStorage.getItem('sparrr.sort')] })`);
+    assert.equal(settings.ink, settings.oldInk, 'a setting read as a module loads (ink.js) was carried over first');
+    assert.equal(await page.evaluate(`import('./js/ink.js').then((m) => m.inkSettings.v.pen.size)`), 2.5, 'and read from under the new name');
+    if (settings.sort[1] !== null) assert.equal(settings.sort[0], settings.sort[1]);
+    quiet(page, 'light, after the carry-over');
+    await shot(page, 'm1-carried-dark');
+    // and again: nothing changes
+    await page.goto(`${server.url}/index.html?dev`);
+    await page.ready();
+    await sleep(500);
+    assert.deepEqual(await page.evaluate(COUNTS), now, 'a second run leaves everything as it is');
+    assert.equal((await state(page)).books, 1);
+    quiet(page, 'second run');
+  } finally {
+    await page.close();
+    fs.rmSync(file, { force: true });
+  }
+});
+
+// ------------------------------------------------------------------ run
+const server = await serve();
+let failed = 0;
+try {
+  for (const t of tests) {
+    if (ONLY && !t.name.startsWith(ONLY)) continue;
+    const began = Date.now();
+    try {
+      await t.fn();
+      console.log(`ok   ${t.name} (${Date.now() - began} ms)`);
+    } catch (e) {
+      failed++;
+      console.log(`FAIL ${t.name}: ${String(e.message).split('\n').slice(0, 12).join('\n     ')}`);
+    }
+  }
+} finally {
+  server.close();
+}
+if (setAside.size) {
+  console.log('\nset aside, as the machine\'s own words (no GPU here):');
+  for (const [text, n] of setAside) console.log(`  ×${n}  ${text.slice(0, 200)}`);
+}
+console.log(failed ? `\n${failed} of ${tests.length} failed` : `\nall ${tests.length} passed`);
+process.exit(failed ? 1 : 0);

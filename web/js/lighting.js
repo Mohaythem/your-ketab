@@ -28,7 +28,7 @@ export const LIGHTS = {
   rain: { label: 'Rainy window', warmth: [5600, 7500, 6500], brightness: [0.5, 1.3, 1], liveliness: [0, 1.5, 0.8], side: -1, on: 'Open the curtains', off: 'Draw the curtains' },
 };
 
-const LS_KEY = 'sparrr.light.v1';
+const LS_KEY = 'folio.light.v1';
 function defaults() {
   const s = {};
   for (const [id, L] of Object.entries(LIGHTS)) {

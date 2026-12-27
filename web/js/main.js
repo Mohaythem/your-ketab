@@ -1,5 +1,8 @@
-// Sparrr — app bootstrap: renderer, scene, lights, camera framing, input routing, library state.
+// Folio — app bootstrap: renderer, scene, lights, camera framing, input routing, library state.
 
+// First, always: what an earlier version kept under another name is put under the names used now, before any module
+// reads a setting (some do, as they load).
+import { fixLook, onCarry } from './legacy.js';
 import * as THREE from 'three';
 import { Shelf, SHELF_Z } from './shelf.js';
 import { Reader } from './reader.js';
@@ -67,7 +70,7 @@ const near = (a, b) => hexToRgb(a).every((v, i) => Math.abs(v - hexToRgb(b)[i]) 
 
 function pref(key, fallback) {
   try {
-    const v = localStorage.getItem('sparrr.' + key);
+    const v = localStorage.getItem('folio.' + key);
     return v ?? fallback;
   } catch {
     return fallback;
@@ -75,7 +78,7 @@ function pref(key, fallback) {
 }
 function setPref(key, value) {
   try {
-    localStorage.setItem('sparrr.' + key, value);
+    localStorage.setItem('folio.' + key, value);
   } catch {}
 }
 
@@ -157,11 +160,11 @@ class App {
   async init() {
     // canvas text needs the faces loaded before any spine / cover is drawn
     await Promise.all([
-      document.fonts.load('400 40px "Sparrr Serif"'),
-      document.fonts.load('italic 400 40px "Sparrr Serif"'),
-      document.fonts.load('400 40px "Sparrr Caps"'),
-      document.fonts.load('400 40px "Sparrr Display"'),
-      document.fonts.load('italic 400 40px "Sparrr Display"'),
+      document.fonts.load('400 40px "Folio Serif"'),
+      document.fonts.load('italic 400 40px "Folio Serif"'),
+      document.fonts.load('400 40px "Folio Caps"'),
+      document.fonts.load('400 40px "Folio Display"'),
+      document.fonts.load('italic 400 40px "Folio Display"'),
       document.fonts.load('400 40px "IBM Plex Sans Arabic"'),
     ]).catch(() => {});
     await retryFailedFonts();
@@ -180,6 +183,8 @@ class App {
     this.shelf.setPlank(this.plank, this.theme === 'dark');
     this.resize();
     this.bindInput();
+    // (a library kept under the old name, the first time it is read: how far along its copy is)
+    onCarry((done, total) => total > 20 && this.ui.toast('Setting your library in order…', 1500, done / total));
     await this.loadLibrary();
     this.lighting.restore(); // the room light left on last time
     this.ui.syncLight(this.lighting);
@@ -188,6 +193,7 @@ class App {
     setTimeout(() => this.reader.warm(), 1500); // the open book's parts and shaders, before the first one opens
     this.initExternalOpen();
     this.initAutoUpdateCheck();
+    this.ready = true; // (the room is up and the library is in it: what a test waits for)
   }
 
   // ================================================================= renderer & scene
@@ -318,6 +324,8 @@ class App {
       // and the foils that stood apart from the rest (coral, mint) become gold
       if (['#e58a6a', '#9fd0c0'].includes(m.look.accent)) m.look.accent = '#d9ab5f';
     }
+    // looks set under the app's old name: under the names they have now (legacy.js)
+    for (const m of this.metas) if (m.look && fixLook(m.look) && !retype.includes(m)) retype.push(m);
     if (retype.length) store.putBooks(retype).catch((e) => console.warn('retype', e));
     this.marks = await store.countMarks().catch(() => new Map());
     const laid = [];
@@ -2213,7 +2221,7 @@ class App {
 }
 
 const app = new App();
-window.sparrr = app;
+window.folio = app;
 app.init().catch((err) => {
   console.error(err);
   document.body.insertAdjacentHTML('beforeend', `<p style="position:fixed;left:16px;bottom:60px;font:12px monospace">Could not start: ${String(err.message || err)}</p>`);
@@ -2223,7 +2231,7 @@ app.init().catch((err) => {
 // while editing the app so a cached copy never shadows your changes.
 if (!window.__TAURI__ && !window.__TAURI_INTERNALS__ && 'serviceWorker' in navigator && window.isSecureContext) {
   if (!new URLSearchParams(location.search).has('dev')) {
-    // a newer Sparrr has taken over from the one this page was loaded by: load it, once
+    // a newer Folio has taken over from the one this page was loaded by: load it, once
     const had = !!navigator.serviceWorker.controller;
     let reloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {

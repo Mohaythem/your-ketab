@@ -1,4 +1,4 @@
-// How a turning leaf is bent: Sparrr's own page turn.
+// How a turning leaf is bent: Folio's own page turn.
 //
 // The leaf's cross-section is a chain hinged in the gutter. All along it, its angle goes over from the one it has lying
 // on the right-hand stack (t 0) to the one it has on the left (t 1): the whole page swings from the spine. `bend` lets

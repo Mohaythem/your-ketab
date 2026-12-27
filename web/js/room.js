@@ -13,16 +13,16 @@ export const roomUniforms = {
   roomGlow: { value: new THREE.Vector3() }, // what the lamps' own light makes of the ground round them
 };
 
-/** GLSL: `sparrrRoomEnv(r, rough)`: the light from direction r (in the room's space), as a surface of that roughness mirrors it. */
+/** GLSL: `folioRoomEnv(r, rough)`: the light from direction r (in the room's space), as a surface of that roughness mirrors it. */
 export const ROOM_GLSL = /* glsl */ `
 uniform vec3 roomDome;
 uniform vec3 roomKeyDir;
 uniform vec3 roomKey;
 uniform vec3 roomGlow;
-vec2 sparrrPast(vec2 q, vec2 h, float b) { // a strip 2h wide, blurred by b
+vec2 folioPast(vec2 q, vec2 h, float b) { // a strip 2h wide, blurred by b
   return smoothstep(-b, b, q + h) - smoothstep(-b, b, q - h);
 }
-vec3 sparrrRoomEnv(vec3 r, float rough) {
+vec3 folioRoomEnv(vec3 r, float rough) {
   vec3 d = normalize(r);
   float b = 0.04 + 1.1 * rough * rough;
   float up = smoothstep(-0.1 - b, 0.1 + b, d.y + 0.04);
@@ -31,8 +31,8 @@ vec3 sparrrRoomEnv(vec3 r, float rough) {
   if (w > 0.05) {
     vec3 across = normalize(vec3(roomKeyDir.z, 0.0, -roomKeyDir.x));
     vec2 q = vec2(dot(d, across), dot(d, cross(roomKeyDir, across))) / w;
-    vec2 pane = sparrrPast(q, vec2(0.33, 0.42), b);
-    vec2 bar = 1.0 - sparrrPast(vec2(q.x, q.y - 0.12), vec2(0.016), b);
+    vec2 pane = folioPast(q, vec2(0.33, 0.42), b);
+    vec2 bar = 1.0 - folioPast(vec2(q.x, q.y - 0.12), vec2(0.016), b);
     c += roomKey * (5.7 * pane.x * pane.y * bar.x * bar.y);
   }
   return c;

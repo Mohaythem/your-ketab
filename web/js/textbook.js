@@ -119,7 +119,7 @@ async function canvasOf(bytes, type, large, drawn = 0) {
 export const coverOf = (made) => (made.cover ? canvasOf(made.cover.bytes, made.cover.type, 1500, 1400).catch(() => null) : Promise.resolve(null));
 
 // ------------------------------------------------------------------ how it is set
-const KEY = 'sparrr.type.v1';
+const KEY = 'folio.type.v1';
 /** How new books are set: {} lets each have what suits it best. */
 export function newChoice() {
   try {

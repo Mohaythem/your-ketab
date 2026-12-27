@@ -31,6 +31,7 @@ test('all critical web/ files, assets, fonts, and vendor bundles exist', () => {
     'sw.js',
     'css/app.css',
     'js/main.js',
+    'js/legacy.js',
     'js/shelf.js',
     'js/reader.js',
     'js/library.js',
@@ -43,11 +44,11 @@ test('all critical web/ files, assets, fonts, and vendor bundles exist', () => {
     'vendor/pdf-lib/pdf-lib.esm.min.js',
     'vendor/pdfjs/pdf.min.mjs',
     'vendor/pdfjs/pdf.worker.min.mjs',
-    'fonts/sparrr-serif.woff2',
-    'fonts/sparrr-serif-italic.woff2',
-    'fonts/sparrr-display.woff2',
-    'fonts/sparrr-display-italic.woff2',
-    'fonts/sparrr-caps.woff2',
+    'fonts/folio-serif.woff2',
+    'fonts/folio-serif-italic.woff2',
+    'fonts/folio-display.woff2',
+    'fonts/folio-display-italic.woff2',
+    'fonts/folio-caps.woff2',
     'fonts/ibm-plex-sans-arabic.woff2',
     'icons/icon-180.png',
     'icons/icon-192.png',
@@ -155,8 +156,8 @@ test('the 4 surgical Tauri v2 desktop hooks exist in web/js/main.js', () => {
   // 4) Your Ketab backup branding while preserving font names & localStorage keys
   assert.match(mainJs, /giveFile\(file,\s*'Your Ketab'\)/);
   assert.match(mainJs, /That is not a Your Ketab backup/);
-  assert.match(mainJs, /"Sparrr Serif"/);
-  assert.match(mainJs, /'sparrr\.'/);
+  assert.match(mainJs, /"Folio Serif"/);
+  assert.match(mainJs, /'folio\.'/);
 });
 
 test('v0.2.9 contract: version sync, DESIGN.md, WebView2 pinch disable, smooth touchpad pinch/pan, every-open 3s #zone-hint, smart zoomed arrows, IBM Plex Sans Arabic, deferred zoom sharpen, and Settings updater UI', () => {
@@ -229,7 +230,7 @@ test('v0.2.9 contract: version sync, DESIGN.md, WebView2 pinch disable, smooth t
   assert.match(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*\?.*Read right to left/, 'web/js/ui-panel.js must expose Read right to left without !reading block');
   assert.doesNotMatch(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*&&\s*!reading/, 'web/js/ui-panel.js must not gate Read right to left on !reading');
 
-  // Clean single-row Settings Updater UI inside Storage & Backup section, zero Sparrr Home Screen hint
+  // Clean single-row Settings Updater UI inside Storage & Backup section, no Home Screen hint under any name
   assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.2\.92'/, 'web/js/ui-panel.js APP_VERSION should be 0.2.92');
   assert.doesNotMatch(uiPanelJs, /_zoneHintShown/, 'web/js/ui-panel.js must show #zone-hint on every book open (no once-per-session gate)');
   assert.match(uiPanelJs, /setTimeout\(\(\)\s*=>\s*this\.dismissZoneHint\(false\),\s*3000\)/, 'web/js/ui-panel.js must keep #zone-hint visible for 3000ms');
@@ -237,7 +238,7 @@ test('v0.2.9 contract: version sync, DESIGN.md, WebView2 pinch disable, smooth t
   assert.match(uiPanelJs, /addEventListener\('keydown',\s*this\._zhDismiss,\s*\{\s*once:\s*true,\s*capture:\s*true\s*\}\)/, 'web/js/ui-panel.js must dismiss #zone-hint on first keydown');
   assert.match(uiPanelJs, /Storage[\s\S]*Backup[\s\S]*<div id="st-updates"/, 'web/js/ui-panel.js must place #st-updates inside the Storage & Backup section');
   assert.doesNotMatch(uiPanelJs, /<section id="st-updates">/, 'web/js/ui-panel.js must not render #st-updates as a separate orphaned section');
-  assert.doesNotMatch(uiPanelJs, /Add Sparrr to the Home Screen/, 'web/js/ui-panel.js must not contain legacy Sparrr Home Screen hint');
+  assert.doesNotMatch(uiPanelJs, /Add (Folio|Your Ketab) to the Home Screen/, 'web/js/ui-panel.js must not contain a Home Screen install hint, under any name');
   assert.match(uiPanelJs, /class="ib"\s+id="up-check"[^>]*>\$\{ICON\.reset\}/, 'web/js/ui-panel.js should render sleek .ib icon Check button');
   assert.match(uiPanelJs, /id="up-install"\s+hidden/, 'web/js/ui-panel.js should keep Update button hidden until update is available');
   assert.doesNotMatch(uiPanelJs, /id="up-avail"/, 'web/js/ui-panel.js must not render a second stacked update row');
@@ -483,7 +484,7 @@ test('scripts/dev.mjs serves web/ with accurate MIME types and Cache-Control: no
       ['/assets/paper/wove.webp', 'image/webp'],
       ['/assets/type/garamond-r.bin', 'application/octet-stream'],
       ['/assets/type/hyph-en.txt', 'text/plain; charset=utf-8'],
-      ['/fonts/sparrr-serif.woff2', 'font/woff2'],
+      ['/fonts/folio-serif.woff2', 'font/woff2'],
       ['/icons/icon-192.png', 'image/png'],
     ];
 

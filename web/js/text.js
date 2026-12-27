@@ -69,7 +69,7 @@ const FACE = 100;
 /** How far each letter of a run reaches (0 … 1 of the run), measured in a type like its own. */
 function reach(str, family) {
   ruler ||= document.createElement('canvas').getContext('2d');
-  const font = `${FACE}px ${/mono/.test(family) ? 'monospace' : /sans/.test(family) ? 'sans-serif' : "'Sparrr Serif', serif"}`;
+  const font = `${FACE}px ${/mono/.test(family) ? 'monospace' : /sans/.test(family) ? 'sans-serif' : "'Folio Serif', serif"}`;
   if (ruler.font !== font) ruler.font = font;
   const all = ruler.measureText(str).width || 1;
   const out = new Float32Array(str.length + 1);

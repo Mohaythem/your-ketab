@@ -1333,15 +1333,15 @@ export class Book {
     return as(words.join(' ').replace(/[\s,;:.–—’'"“”„»«-]+$/, ''));
   }
 
-  runningHead(pdf, n, sparrr, left, right) {
+  runningHead(pdf, n, folio, left, right) {
     const { look } = this;
     const M = this.F;
     const h = look.headStyle;
     if (look.head === 'none') {
-      if (look.numbers) this.putWords(pdf, this.one(look.numbers === 'dash' ? `- ${sparrr} -` : sparrr, LNUM, this.S), this.leftOf(n) + M / 2, this.top - 1.6 * this.S, 'c');
+      if (look.numbers) this.putWords(pdf, this.one(look.numbers === 'dash' ? `- ${folio} -` : folio, LNUM, this.S), this.leftOf(n) + M / 2, this.top - 1.6 * this.S, 'c');
       return;
     }
-    if (look.head === 'sparrr') return this.footSparrr(pdf, n, sparrr);
+    if (look.head === 'folio') return this.footFolio(pdf, n, folio);
     const x = this.leftOf(n);
     const size = this.S * h.size;
     const y = this.headY;
@@ -1355,17 +1355,17 @@ export class Book {
       if (h.side) this.putWords(pdf, t, odd ? x + M - (h.foot ? 0 : 2.6 * this.S) : x + (h.foot ? 0 : 2.6 * this.S), y, odd ? 'r' : 'l');
       else this.putWords(pdf, t, x + M / 2, y, 'c');
     }
-    if (h.foot) return this.footSparrr(pdf, n, sparrr);
-    const f = this.one(sparrr, (look.sparrrLining ? LNUM : 0) | (h.d ? DISP : 0), this.S * (h.sparrr || 0.96));
+    if (h.foot) return this.footFolio(pdf, n, folio);
+    const f = this.one(folio, (look.folioLining ? LNUM : 0) | (h.d ? DISP : 0), this.S * (h.folio || 0.96));
     this.putWords(pdf, f, odd ? x + M : x, y, odd ? 'r' : 'l');
     if (h.rule) rule(pdf, x, y + 0.42 * this.S, M, 0.4);
     if (h.bar) bar(pdf, x, y - 1.7 * this.S, M, 0.42 * this.S);
   }
 
-  footSparrr(pdf, n, sparrr) {
+  footFolio(pdf, n, folio) {
     const h = this.look.headStyle;
     if (this.look.head === 'none') return;
-    const f = this.one(sparrr, (this.look.sparrrLining ? LNUM : 0) | (h.d ? DISP : 0), this.S * (h.d ? 0.84 : 0.92));
+    const f = this.one(folio, (this.look.folioLining ? LNUM : 0) | (h.d ? DISP : 0), this.S * (h.d ? 0.84 : 0.92));
     const right = this.isRight(n);
     if (h.side) return this.putWords(pdf, f, this.leftOf(n) + (right ? this.F : 0), this.top + this.N * this.L + 1.5 * this.L, right ? 'r' : 'l');
     this.putWords(pdf, f, this.leftOf(n) + this.F / 2, this.top + this.N * this.L + 1.5 * this.L, 'c');
@@ -1463,14 +1463,14 @@ export class Book {
       pdf.textBegin();
       const x = this.leftOf(at);
       let top = this.top;
-      const sparrr = String(n + 1);
+      const folio = String(n + 1);
       if (p.first) {
         this.printOpening(pdf, p.first, x, top);
         top += p.first.lines * this.L;
-        if (!look.quietOpening) this.footSparrr(pdf, at, sparrr);
+        if (!look.quietOpening) this.footFolio(pdf, at, folio);
       } else {
         const ch = chapters[p.chapter];
-        this.runningHead(pdf, at, sparrr, look.headLeft === 'author' ? story.author || story.title : story.short || story.title, ch.short || story.title);
+        this.runningHead(pdf, at, folio, look.headLeft === 'author' ? story.author || story.title : story.short || story.title, ch.short || story.title);
       }
       const s = p.side ? p.side.flatMap((c, q) => this.printRows(pdf, c, x + q * (this.M + this.gutter), top)) : this.printRows(pdf, p, x, top);
       if (look.catchword) {
@@ -1729,7 +1729,7 @@ export class Book {
         y += r.gap * L * pace;
         const [a, b] = this.putLine(pdf, { ...r, x: this.rtl ? x + numW + 1.4 * S : x + r.x, y, last: true, justify: false, end: this.rtl });
         if (r.page) {
-          const f = this.one(String(r.page), look.sparrrLining ? LNUM : 0, S * 0.98);
+          const f = this.one(String(r.page), look.folioLining ? LNUM : 0, S * 0.98);
           this.putWords(pdf, f, this.rtl ? x : x + M, y, this.rtl ? 'l' : 'r');
           if (look.leaders) {
             const dot = this.type.shape('.', 0).runs[0];
@@ -1749,7 +1749,7 @@ export class Book {
         }
         y += L * pace;
       }
-      if (first) this.footSparrr(pdf, n, roman(n + 1));
+      if (first) this.footFolio(pdf, n, roman(n + 1));
       pdf.textEnd();
       first = false;
     }

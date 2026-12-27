@@ -295,7 +295,7 @@ vec3 stageLamps(vec4 s, vec3 p) {
   vec3 a = flameC[0] * (s.g / 400.0);
   vec3 b = flameC[1].x + flameC[1].z > 0.0 ? flameC[1] * (s.b / 400.0) * lampWay(p) : vec3(0.0);
   // (a wall in the sun is darker than a page in it)
-  return beamOn > 0.5 ? sparrrLamp(a) + b * 0.74 : sparrrLamp(a + b);
+  return beamOn > 0.5 ? folioLamp(a) + b * 0.74 : folioLamp(a + b);
 }
 `;
 
@@ -381,13 +381,13 @@ void main() {
   vec3 lamps = stageLamps(s, p);
   vec3 day = levels * s.r * mix(vec3(0.95, 1.0, 1.06), vec3(1.0), smoothstep(0.35, 1.0, s.r)); // (cooler where the window's light doesn't reach)
   vec3 want = mix(paint * (day + lamps), vec3(0.03, 0.027, 0.023) * lamps, black) * (1.0 - s.a) + texture(tMirror, uv).rgb * (day + lamps) * s.a;
-  want = sparrrEase(want);
+  want = folioEase(want);
   want = mix(want * 12.92, 1.055 * pow(max(want, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, want));
   // as a veil over the page: what it darkens, and what it adds
   vec3 r = mix(vec3(1.0), want / max(under, vec3(1e-3)), step(1e-3, under));
   float m = min(1.0, min(r.r, min(r.g, r.b)));
   vec3 add = max(vec3(0.0), want - under * m);
-  float dither = (sparrrHash(gl_FragCoord.xy) - 0.5) / 255.0;
+  float dither = (folioHash(gl_FragCoord.xy) - 0.5) / 255.0;
   float veil = 1.0 - m;
   outColor = vec4(add + step(0.002, dot(add, vec3(1.0))) * dither, veil + step(0.002, veil) * dither) * strength;
 }`,
