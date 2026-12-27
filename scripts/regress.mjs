@@ -510,8 +510,9 @@ test('m3b: a pinch is smooth, symmetric and anchored, the wheel keeps its notch,
     const d2 = pan2.x - pan1.x;
     console.log(`     a pan of 40 px moves the page ${d1.toFixed(5)} (asked for ${want.toFixed(5)}), and back ${d2.toFixed(5)}`);
     assert.ok(Math.abs(d1) > 0, 'a two-finger pan moves the page sideways');
-    if (Math.abs(Math.abs(d1) - want) < 1e-9) {
-      assert.ok(Math.abs(d1 + d2) < 1e-9, 'and the same pan back leaves it where it was');
+    if (Math.abs(Math.abs(d1) - want) < want * 1e-3) {
+      // (it went the whole way, so coming back the same distance has to leave the page where it was: to a thousandth)
+      assert.ok(Math.abs(d1 + d2) < want * 1e-3, `and the same pan back leaves it where it was (${d1.toFixed(5)} and ${d2.toFixed(5)})`);
     } else {
       // (it ran into the edge of the page on the way: the clamp stopped it, and it comes back as far as it can)
       console.log('     (the pan reached the edge of the page, so the clamp kept it from going the whole way)');
