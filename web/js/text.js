@@ -1,14 +1,19 @@
 // The words of a book: read once, page by page, from the PDF (a scan has them if it was put through text recognition),
 // kept, and searched the way a reader of old books looks for a word: Greek without its accents and breathings, ς as σ, v
-// as u and j as i, a word broken at the line's end as the whole word. For the pages you can see, also where every letter
-// stands, so that words can be marked, picked up and highlighted (words.js). And from the numbers printed at the heads
-// and feet of the pages, which page is called what.
+// as u and j as i, Arabic as it is said rather than as it is written (ة as ه, ى as ي, the Persian letters as their Arabic
+// twins, a tatweel as nothing at all, the hamzas of أ إ آ ؤ ئ off with the accents), a word broken at the line's end as
+// the whole word. For the pages you can see, also where every letter stands, so that words can be marked, picked up and
+// highlighted (words.js). And from the numbers printed at the heads and feet of the pages, which page is called what.
 
 import { Util } from '../vendor/pdfjs/pdf.min.mjs';
 import * as notes from './textstore.js';
 
 // ------------------------------------------------------------------ the way words are compared
-const LIKE = { ς: 'σ', v: 'u', j: 'i', ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ı: 'i' };
+const LIKE = {
+  ς: 'σ', v: 'u', j: 'i', ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ı: 'i',
+  // (Arabic: what is written one way and said another; NFKD takes أ إ آ to ا and ؤ ئ to و ي, these it leaves alone)
+  ة: 'ه', ى: 'ي', ی: 'ي', ک: 'ك', ٱ: 'ا', ـ: '',
+};
 const GONE = /[\p{M}\p{Sk}\p{Cf}\u00ad\u2010\u2011¬\-'’‘ʼʹ′`´"“”„«»]/u;
 const folded = new Map();
 /** One character as it is compared: '' for what doesn't count. */

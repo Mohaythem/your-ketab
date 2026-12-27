@@ -122,6 +122,9 @@ async function retryFailedFonts() {
 
 // with these you read on, or look closer: they don't call the bars over the text
 const READING_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' ', 'PageUp', 'PageDown', '+', '=', '-', '0', 'Control', 'Shift', 'Alt', 'AltGraph', 'Meta', 'CapsLock']);
+// Inputs that are not typed into: a slider, a switch, a picker. Esc closes what they stand in; in a field of type the
+// field lets go of the caret first and keeps the key to itself (typing() in ui-common.js).
+const PLAIN_INPUT = new Set(['range', 'checkbox', 'radio', 'color', 'file', 'button', 'submit', 'reset', 'image']);
 
 class App {
   constructor() {
@@ -2057,12 +2060,16 @@ class App {
 
   onKey(e) {
     const tag = (e.target && e.target.tagName) || '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    if (this.reader.isOpen && !READING_KEYS.has(e.key)) this.ui.pokeChrome();
-    if (e.key === 'Escape') {
+    const typed = tag === 'TEXTAREA' || (tag === 'INPUT' && !PLAIN_INPUT.has(String(e.target.type || '').toLowerCase()));
+    if (!typed && this.reader.isOpen && !READING_KEYS.has(e.key)) this.ui.pokeChrome();
+    // Esc unwinds one layer wherever it is pressed: a popover, the panel, then the reader's own layers, the book last.
+    // In a field of type the field lets go of the caret first (typing() blurs it and stops the key there), so it never
+    // reaches this far; a slider or a switch has nothing to let go of, and Esc used to do nothing at all on one.
+    if (e.key === 'Escape' && !typed) {
       if (this.ui.escape()) return;
       if (this.peek) return this.clearPeek();
     }
+    if (typed) return;
     if (e.key === '/' || ((e.ctrlKey || e.metaKey) && ((e.key || '').toLowerCase() === 'f' || e.code === 'KeyF'))) {
       if (this.metas.length) this.ui.openSearch();
       e.preventDefault();
