@@ -2060,16 +2060,16 @@ class App {
 
   onKey(e) {
     const tag = (e.target && e.target.tagName) || '';
+    const inField = tag === 'INPUT' || tag === 'TEXTAREA'; // (any control: its keys are its own, and the bars stay as they are)
     const typed = tag === 'TEXTAREA' || (tag === 'INPUT' && !PLAIN_INPUT.has(String(e.target.type || '').toLowerCase()));
-    if (!typed && this.reader.isOpen && !READING_KEYS.has(e.key)) this.ui.pokeChrome();
+    if (!inField && this.reader.isOpen && !READING_KEYS.has(e.key)) this.ui.pokeChrome();
     // Esc unwinds one layer wherever it is pressed: a popover, the panel, then the reader's own layers, the book last.
     // In a field of type the field lets go of the caret first (typing() blurs it and stops the key there), so it never
     // reaches this far; a slider or a switch has nothing to let go of, and Esc used to do nothing at all on one.
     if (e.key === 'Escape' && !typed) {
       if (this.ui.escape()) return;
       if (this.peek) return this.clearPeek();
-    }
-    if (typed) return;
+    } else if (inField) return;
     if (e.key === '/' || ((e.ctrlKey || e.metaKey) && ((e.key || '').toLowerCase() === 'f' || e.code === 'KeyF'))) {
       if (this.metas.length) this.ui.openSearch();
       e.preventDefault();

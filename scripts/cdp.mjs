@@ -144,8 +144,15 @@ export async function launch({ width = 1280, height = 800, args = [], profile } 
     } catch {}
     ws.close();
     proc.kill();
-    // (Chromium goes on writing its profile for a moment after it is told to go: give it that moment)
-    if (!profile) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 });
+    // (Chromium goes on writing its profile for a moment after it is told to go: give it that moment, and if it is
+    // still writing when that is up, leave the directory to the system rather than fail a test over a leftover)
+    if (!profile) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 });
+      } catch (e) {
+        if (e.code !== 'ENOTEMPTY') throw e;
+      }
+    }
   };
 
   return { send, on, evaluate, goto, wait, ready, key, click, shot, files, close, console: console_, chromiumLog: () => stderr, dir, width, height };

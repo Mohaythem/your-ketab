@@ -373,6 +373,159 @@ test('m2: a page no longer waited for is let go where it is, in the pdf.js at wo
   }
 });
 
+// ------------------------------------------------------------------ Mission 3: Esc, and the touchpad
+test('m3b: Esc closes the panel from a slider, and a key pressed in a control leaves the bars alone', async () => {
+  const file = path.join(os.tmpdir(), 'yk-esc-slider.pdf');
+  await makePdf(file, 6);
+  const page = await open('light');
+  try {
+    await page.files('#file-input', [file]);
+    await page.wait('folio.metas.length === 1');
+    await opened(page);
+    await page.evaluate(`(() => { const u = folio.ui; window.__pokes = 0; const p = u.pokeChrome.bind(u); u.pokeChrome = (...a) => { window.__pokes++; return p(...a); }; return true; })()`);
+
+    // a key pressed with a slider focused is the slider's: the bars stay as they were, and the panel stays open
+    await page.evaluate('document.getElementById("settings-btn").click()');
+    await sleep(500);
+    assert.equal(await page.evaluate(vis('panel')), true, 'the settings panel is open');
+    assert.equal(
+      await page.evaluate(`(() => { const r = document.querySelector('#panel input[type=range]'); if (!r) return 'no-slider'; r.focus(); return document.activeElement === r; })()`),
+      true,
+      'a slider has the focus',
+    );
+    await page.evaluate('window.__pokes = 0');
+    await page.key('a', { code: 'KeyA', windowsVirtualKeyCode: 65 });
+    await sleep(200);
+    assert.equal(await page.evaluate('window.__pokes'), 0, 'a key pressed in a control does not wake the bars');
+    assert.equal(await page.evaluate(vis('panel')), true, 'and it does not close the panel');
+
+    // Esc, though, closes what the slider stands in
+    await page.key('Escape', { code: 'Escape', windowsVirtualKeyCode: 27 });
+    await sleep(300);
+    assert.equal(await page.evaluate(vis('panel')), false, 'Esc closes the panel with the focus on a slider');
+
+    // (out of a control, a key does wake the bars over an open book)
+    await page.evaluate('document.activeElement && document.activeElement.blur()');
+    await page.evaluate('window.__pokes = 0');
+    await page.key('a', { code: 'KeyA', windowsVirtualKeyCode: 65 });
+    await sleep(200);
+    assert.ok((await page.evaluate('window.__pokes')) > 0, 'a key pressed out of a control wakes the bars');
+    quiet(page, 'm3b, Esc');
+    await shot(page, 'm3b-esc-slider');
+  } finally {
+    await page.close();
+    fs.rmSync(file, { force: true });
+  }
+});
+
+test('m3b: a pinch is smooth, symmetric and anchored, the wheel keeps its notch, and a pan comes back', async () => {
+  const file = path.join(os.tmpdir(), 'yk-pinch.pdf');
+  await makePdf(file, 6);
+  const page = await open('light');
+  const W = 1280;
+  const H = 800;
+  const wheelAt = (x, y, deltaY, deltaX = 0, modifiers = 0) => page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(x), y: Math.round(y), deltaX, deltaY, modifiers });
+  // the page, and the place on it, under a place on the screen
+  const under = (x, y) => page.evaluate(`(() => { const h = folio.reader.hitPage(${x}, ${y}); return h ? { n: h.n, u: h.uvx, v: h.uvy } : null; })()`);
+  try {
+    await page.files('#file-input', [file]);
+    await page.wait('folio.metas.length === 1');
+    await opened(page);
+
+    // the step each kind of event asks for, from the reader itself (no page turned, nothing to settle)
+    const pure = await page.evaluate(`(() => {
+      const r = folio.reader;
+      const at = (deltaY, ctrlKey) => r.wheelZoom({ deltaY, deltaMode: 0, ctrlKey });
+      const notch = at(-100, false);
+      return {
+        notch,
+        pinchSmall: at(-4, true),
+        pinchBig: at(-100, true),
+        wheelSmall: at(-4, false),
+        symmetricNotch: Math.abs(notch + at(100, false)) < 1e-12,
+        symmetricPinch: Math.abs(at(-4, true) + at(4, true)) < 1e-12,
+        bounded: [[-1000, false], [-1000, true], [1000, true], [1000, false]].every(([d, c]) => Math.abs(at(d, c)) <= 0.35 + 1e-12),
+      };
+    })()`);
+    const size = (x) => Math.abs(x).toFixed(4);
+    console.log(
+      `     one wheel notch: ${size(pure.notch)}; a pinch of 4: ${size(pure.pinchSmall)}; of 100: ${size(pure.pinchBig)}; the wheel at 4: ${size(pure.wheelSmall)}`,
+    );
+    assert.ok(pure.symmetricNotch, 'a notch in is the size of a notch out');
+    assert.ok(pure.symmetricPinch, 'a pinch in is the size of the same pinch out');
+    assert.ok(pure.bounded, 'no single event moves the zoom more than a third');
+    assert.ok(Math.abs(pure.notch) > 0.1 && Math.abs(pure.notch) < 0.13, `the mouse wheel keeps its notch (${size(pure.notch)})`);
+    assert.ok(Math.abs(pure.pinchSmall) < Math.abs(pure.notch), 'a small pinch moves the zoom less than a wheel notch');
+
+    // ten small pinches in, at a place off the middle of the page: each moves the same way, and what is under the
+    // fingers stays under them
+    // (the reader writes down the zoom each step leads to, so the page is not asked between one event and the next)
+    await page.evaluate(`(() => { const r = folio.reader; window.__z = []; const go = r.zoomAround.bind(r); r.zoomAround = (...a) => { const out = go(...a); window.__z.push(r.zoomTarget); return out; }; return true; })()`);
+    const at = [W * 0.62, H * 0.4];
+    await page.evaluate('folio.reader.setZoom(1)');
+    await sleep(250);
+    const before = await under(at[0], at[1]);
+    const z0 = await page.evaluate('({ z: folio.reader.zoomTarget, seen: (window.__z = []).length })');
+    for (let i = 0; i < 6; i++) {
+      await wheelAt(at[0], at[1], -4, 0, 2);
+      await sleep(30);
+    }
+    const steps = await page.evaluate('window.__z');
+    const after = await under(at[0], at[1]);
+    const z1 = steps[steps.length - 1];
+    const ratios = steps.map((z, i) => z / (i ? steps[i - 1] : z0.z));
+    console.log(`     six pinches in: zoom ${z0.z.toFixed(3)} -> ${z1.toFixed(3)}; largest single step ${(Math.max(...ratios) - 1).toFixed(4)}`);
+    assert.equal(steps.length, 6, 'one step of the zoom for each pinch');
+    assert.ok(z1 > z0.z * 1.2, `six small pinches do zoom in (${z0.z.toFixed(3)} -> ${z1.toFixed(3)})`);
+    assert.ok(ratios.every((k) => k >= 1 - 1e-12), 'a pinch in never zooms out on the way');
+    assert.ok(Math.max(...ratios) < 1.12, `no single pinch event jumps the zoom (largest step ${(Math.max(...ratios) - 1).toFixed(4)})`);
+    assert.ok(before && after, 'a page under the fingers, before and after');
+    assert.equal(after.n, before.n, 'the same page stays under the fingers');
+    assert.ok(Math.abs(after.u - before.u) < 0.02 && Math.abs(after.v - before.v) < 0.02, `what is under the fingers stays under them (${JSON.stringify(before)} -> ${JSON.stringify(after)})`);
+
+    // the same pinches back out: the zoom it started from
+    await page.evaluate('window.__z = []');
+    for (let i = 0; i < 6; i++) {
+      await wheelAt(at[0], at[1], 4, 0, 2);
+      await sleep(30);
+    }
+    const zBack = await page.evaluate('folio.reader.zoomTarget');
+    console.log(`     six pinches out: ${z1.toFixed(3)} -> ${zBack.toFixed(3)}`);
+    assert.ok(Math.abs(zBack - z0.z) < 1e-6, `the same pinches out come back to the zoom they left (${z0.z.toFixed(4)} -> ${zBack.toFixed(4)})`);
+
+    // two fingers on a zoomed page: a pan one way and back is where it started
+    await page.evaluate('folio.reader.setZoom(2)');
+    await sleep(300);
+    assert.equal(await page.evaluate('folio.reader.zoomed'), true, 'the page is zoomed in');
+    const pan0 = await page.evaluate('({ x: folio.reader.panTarget.x, y: folio.reader.panTarget.y })');
+    await wheelAt(W / 2, H / 2, 0, 40);
+    await sleep(200);
+    const pan1 = await page.evaluate('({ x: folio.reader.panTarget.x, y: folio.reader.panTarget.y })');
+    await wheelAt(W / 2, H / 2, 0, -40);
+    await sleep(200);
+    const pan2 = await page.evaluate('({ x: folio.reader.panTarget.x, y: folio.reader.panTarget.y })');
+    const wpp = await page.evaluate('folio.reader.worldPerPx(folio.reader.zoomTarget)');
+    const want = 40 * wpp;
+    const d1 = pan1.x - pan0.x;
+    const d2 = pan2.x - pan1.x;
+    console.log(`     a pan of 40 px moves the page ${d1.toFixed(5)} (asked for ${want.toFixed(5)}), and back ${d2.toFixed(5)}`);
+    assert.ok(Math.abs(d1) > 0, 'a two-finger pan moves the page sideways');
+    if (Math.abs(Math.abs(d1) - want) < 1e-9) {
+      assert.ok(Math.abs(d1 + d2) < 1e-9, 'and the same pan back leaves it where it was');
+    } else {
+      // (it ran into the edge of the page on the way: the clamp stopped it, and it comes back as far as it can)
+      console.log('     (the pan reached the edge of the page, so the clamp kept it from going the whole way)');
+      assert.ok(Math.abs(d2) > 0, 'a pan back still moves the page');
+    }
+    await page.evaluate('folio.reader.setZoom(1)');
+    quiet(page, 'm3b, the touchpad');
+    await shot(page, 'm3b-pinch');
+  } finally {
+    await page.close();
+    fs.rmSync(file, { force: true });
+  }
+});
+
 // ------------------------------------------------------------------ run
 const server = await serve();
 let failed = 0;

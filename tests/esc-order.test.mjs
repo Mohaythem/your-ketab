@@ -28,13 +28,15 @@ test('the reader takes off one layer per Esc, and the book last', () => {
 test('the popover and the panel go before the reader, and a slider does not swallow Esc', () => {
   const src = read('main.js');
   const esc = src.indexOf("if (e.key === 'Escape' && !typed) {");
-  const guard = src.indexOf('if (typed) return;');
-  assert.ok(esc > 0 && guard > esc, 'Esc is answered before a field of type is let through');
+  const guard = src.indexOf('} else if (inField) return;');
+  assert.ok(esc > 0 && guard > esc, 'Esc is answered before a control is let through');
 
   const branch = src.slice(esc, guard);
   assert.ok(branch.indexOf('this.ui.escape()') < branch.indexOf('this.clearPeek()'), 'the popover and the panel go before the reading glass');
   assert.match(src, /const PLAIN_INPUT = new Set\(\[[^\]]*'range'[^\]]*\]\)/, 'a slider is not a field of type, so Esc still closes what it stands in');
   assert.match(src, /const typed = tag === 'TEXTAREA' \|\| \(tag === 'INPUT' && !PLAIN_INPUT\.has/, 'a field of type keeps the key to itself (typing() blurs it first)');
+  assert.match(src, /const inField = tag === 'INPUT' \|\| tag === 'TEXTAREA'/, 'a control still counts as a field for everything but Esc');
+  assert.match(src, /if \(!inField && this\.reader\.isOpen && !READING_KEYS\.has\(e\.key\)\) this\.ui\.pokeChrome\(\);/, 'a key pressed in any control leaves the bars as they are');
 });
 
 test('the panel closes only once the popovers over it are gone', () => {
