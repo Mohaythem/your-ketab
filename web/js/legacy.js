@@ -10,6 +10,11 @@ const OLD_LIBRARY = OLD + '-library';
 const OLD_PAGES = OLD + '-pages';
 const OLD_TEXT = OLD + '-text';
 const BATCH = 100;
+const FILE_BATCH = 10; // (a book's file can be hundreds of megabytes: a few at a time, never all of them at once)
+/** The records that make the library itself: small, and read before the room is shown. */
+export const LIBRARY_STORES = ['books', 'covers', 'marks'];
+/** The books' own files: what takes the time, copied once the library is already in place. */
+export const FILE_STORES = ['files'];
 const TRANSIENT = /^folio\.(hint\.|test)/; // not worth carrying in a backup
 
 // ------------------------------------------------------------------ settings
@@ -121,14 +126,14 @@ export const onCarry = (fn) => (told = fn);
  * the new one; or, with nothing in it yet and the old one not to be read in time, the old one itself, so that the
  * library is never seen empty.
  */
-export async function carryLibrary(db) {
+export async function carryLibrary(db, stores = [...LIBRARY_STORES, ...FILE_STORES]) {
   const old = await oldDatabase(OLD_LIBRARY);
   if (!old) return db;
   let empty = true;
   try {
     empty = (await settled(db.transaction('books', 'readonly').objectStore('books').count())) === 0;
     const missing = [];
-    for (const s of ['books', 'files', 'covers', 'marks']) {
+    for (const s of stores) {
       if (!old.objectStoreNames.contains(s) || !db.objectStoreNames.contains(s)) continue;
       const have = new Set(await keysOf(db, s));
       for (const k of await keysOf(old, s)) if (!have.has(k)) missing.push([s, k]);
@@ -150,6 +155,32 @@ export async function carryLibrary(db) {
     return old;
   }
   return db;
+}
+
+/**
+ * The books' files, carried over behind the library (which is already in place when this runs), a few at a time. A file
+ * that has not been copied yet is read where it was kept (oldFile), so a book opens while its copy is still to come.
+ */
+export async function carryFiles(db, told) {
+  const old = await oldDatabase(OLD_LIBRARY);
+  if (!old || !old.objectStoreNames.contains('files') || !db.objectStoreNames.contains('files')) return;
+  try {
+    const have = new Set(await keysOf(db, 'files'));
+    const missing = (await keysOf(old, 'files')).filter((k) => !have.has(k));
+    for (let i = 0; i < missing.length; i += FILE_BATCH) {
+      await put(db, 'files', await rowsOf(old, 'files', missing.slice(i, i + FILE_BATCH)));
+      if (told) told(Math.min(i + FILE_BATCH, missing.length), missing.length);
+    }
+  } catch (e) {
+    console.warn('A book kept before could not be copied; it is read where it was kept.', e);
+  }
+}
+
+/** A book's file as an earlier version kept it, for a copy that has not reached it yet; null if there is none. */
+export async function oldFile(id) {
+  const db = await oldDatabase(OLD_LIBRARY);
+  if (!db || !db.objectStoreNames.contains('files')) return null;
+  return settled(db.transaction('files', 'readonly').objectStore('files').get(id)).catch(() => null);
 }
 
 function gone(db, store, keys) {

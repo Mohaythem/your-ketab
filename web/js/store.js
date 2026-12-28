@@ -8,16 +8,22 @@
 //   covers { id, blob }                 — JPEG of page 1, rendered once at import
 //   marks  { key:"<id>|<page>", bookId, page, strokes[] }
 
-import { carryLibrary, forget } from './legacy.js';
+import { carryFiles, carryLibrary, forget, LIBRARY_STORES, oldFile } from './legacy.js';
 import { drop } from './pagestore.js';
 import { drop as dropText } from './textstore.js';
 
 const DB_NAME = 'folio-library';
 const DB_VERSION = 1;
 let dbp = null;
+let copying = Promise.resolve(); // the books' files being carried over behind the library (legacy.js)
+
+/** When the books' files kept under the old name have all been copied (the library itself is up before that). */
+export const copied = () => copying;
 
 function open() {
   if (dbp) return dbp;
+  // (what an earlier version kept under another name is carried over before anything reads it: the library's own
+  // records first, which is quick, and the books' files after, which is not: see legacy.js)
   dbp = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
@@ -30,8 +36,7 @@ function open() {
         s.createIndex('bookId', 'bookId', { unique: false });
       }
     };
-    // (what an earlier version kept under another name is carried over first; see legacy.js)
-    req.onsuccess = () => resolve(carryLibrary(req.result));
+    req.onsuccess = () => resolve(req.result);
     req.onerror = () => {
       // a newer version of the database (from a newer Folio) still opens, at its own version
       if (req.error && req.error.name === 'VersionError') {
@@ -40,7 +45,13 @@ function open() {
         again.onerror = () => reject(again.error);
       } else reject(req.error);
     };
-  });
+  })
+    .then((db) => carryLibrary(db, LIBRARY_STORES))
+    .then((db) => {
+      // (the books' files are copied behind the library, not in front of it: the room is up while they come)
+      copying = carryFiles(db).catch(() => {});
+      return db;
+    });
   return dbp;
 }
 
@@ -104,12 +115,14 @@ export async function addBook(book, fileBlob, coverBlob, made = null) {
 }
 
 export function getFile(id) {
-  return tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id))).then((r) => r && r.blob);
+  return tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id)))
+    .then(async (r) => (r && r.blob) || (await oldFile(id))?.blob || undefined); // (one still being copied: read where it was kept)
 }
 
 /** … with what it was made from, if it was made here. */
 export function getMade(id) {
-  return tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id)));
+  return tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id)))
+    .then(async (r) => r || (await oldFile(id))); // (one still being copied: read where it was kept)
 }
 
 /** The same book, set anew: its PDF, its places and all its marks (Map(page → strokes), or null: as they are) at once. */

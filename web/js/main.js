@@ -338,6 +338,15 @@ class App {
     }
     // looks set under the app's old name: under the names they have now (legacy.js)
     for (const m of this.metas) if (m.look && fixLook(m.look) && !retype.includes(m)) retype.push(m);
+    // (a look that lost a colour somewhere along the way keeps the rest of itself, and gets the colour back: one book
+    // that cannot be drawn must not keep the whole library off the shelf)
+    for (const m of this.metas) {
+      if (m.look && m.look.cloth && m.look.ink && m.look.accent) continue;
+      const base = chooseLook(m.id, m.title || '', null);
+      m.look = { ...base, ...(m.look || {}) };
+      for (const k of ['cloth', 'ink', 'accent']) if (!m.look[k]) m.look[k] = base[k];
+      if (!retype.includes(m)) retype.push(m);
+    }
     if (retype.length) store.putBooks(retype).catch((e) => console.warn('retype', e));
     this.marks = await store.countMarks().catch(() => new Map());
     const laid = [];
@@ -355,7 +364,12 @@ class App {
       const recent = [...this.metas].sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0))[0];
       selectId = recent ? recent.id : null;
     }
-    this.arrange(selectId, { animate });
+    try {
+      this.arrange(selectId, { animate });
+    } catch (e) {
+      // (a book that cannot be put on the shelf is left out of it: the rest of the library is still there)
+      console.error('arrange', e);
+    }
     this.ui.setCount(this.metas.length);
     this.invalidate();
     this.backfillPaperTone();

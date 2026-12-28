@@ -60,7 +60,7 @@ test('with nothing here yet and the copy not to be made, the library is read fro
   const said = [];
   const warn = console.warn;
   console.warn = (m) => said.push(String(m));
-  fake.failPuts('folio-library', 'files', 1);
+  fake.failPuts('folio-library', 'books', 1);
   try {
     const store = await session();
     assert.deepEqual((await store.listBooks()).map((b) => b.id), ['a', 'b'], 'the library is there, all of it');
@@ -77,10 +77,14 @@ test('loaded again, the library kept under the old name is carried over whole; t
   legacy.onCarry((done, total) => progress.push([done, total]));
   const store = await session();
   assert.deepEqual((await store.listBooks()).map((b) => b.id), ['a', 'b']);
+  // (the library's own records come before the room is shown; the books' files follow behind it)
+  assert.deepEqual(Object.keys(dump(fake, 'folio-library').files), [], 'the files are not in front of the library');
+  assert.equal(await (await store.getFile('a')).text(), 'pdf-a', 'and one not yet copied is read where it was kept');
+  await store.copied();
   assert.deepEqual(dump(fake, 'folio-library'), before, 'every record of every store, as it was');
   assert.deepEqual(dump(fake, 'sparrr-library'), before, 'and the old library is still there, as it was');
   // what the copy could not make before is the rest: files, covers and marks, a batch at a time
-  assert.equal(progress.at(-1)[1], 2 + 1 + MARKS.length);
+  assert.equal(progress.at(-1)[1], 2 + 1 + MARKS.length); // (books, covers and marks: the files follow, uncounted here)
   assert.ok(progress.length >= Math.ceil((2 + 1 + MARKS.length) / 100), 'more than one batch');
   assert.equal(progress.at(-1)[0], progress.at(-1)[1], 'and it got to the end');
   // read as the app reads it
@@ -115,6 +119,7 @@ test('what an older version added since turns up too; its changes to what is her
   assert.deepEqual(books.map((b) => b.id), ['a', 'b', 'c']);
   assert.equal(books.find((b) => b.id === 'a').title, 'One, named again', 'saved since, by this version');
   assert.equal(await (await store.getFile('c')).text(), 'pdf-c');
+  await store.copied();
   assert.deepEqual(await store.getMarks('a'), new Map([[3, [[9, 9]]], [8, [[4]]]]));
 });
 
