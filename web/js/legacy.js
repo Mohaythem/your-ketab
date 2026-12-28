@@ -9,7 +9,7 @@ const NOW = 'folio.';
 const OLD_LIBRARY = OLD + '-library';
 const OLD_PAGES = OLD + '-pages';
 const OLD_TEXT = OLD + '-text';
-const BATCH = 100;
+const BATCH = 25; // (small enough that the bar at the foot of the screen moves with the work, not in leaps)
 const FILE_BATCH = 10; // (a book's file can be hundreds of megabytes: a few at a time, never all of them at once)
 /** The records that make the library itself: small, and read before the room is shown. */
 export const LIBRARY_STORES = ['books', 'covers', 'marks'];
@@ -138,6 +138,9 @@ export async function carryLibrary(db, stores = [...LIBRARY_STORES, ...FILE_STOR
       const have = new Set(await keysOf(db, s));
       for (const k of await keysOf(old, s)) if (!have.has(k)) missing.push([s, k]);
     }
+    // (how much there is to copy is known before the copying: the bar can show it from the first moment, not from
+    // the end of the first batch)
+    if (missing.length && told) told(0, missing.length);
     for (let i = 0; i < missing.length; i += BATCH) {
       const part = missing.slice(i, i + BATCH);
       const by = new Map();

@@ -529,6 +529,37 @@ test('m3b: a pinch is smooth, symmetric and anchored, the wheel keeps its notch,
   }
 });
 
+// ------------------------------------------------------------------ Mission 3: the first frames
+// A cold start watched from the outside: the frame gaps the room makes while it comes up, and the ones it must not make.
+const GAPS = `(() => {
+  window.__gaps = [];
+  let last = 0;
+  const tick = (t) => { if (last && t - last > 40) window.__gaps.push([Math.round(t), Math.round(t - last)]); last = t; requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  return true;
+})()`;
+
+test('m3c: the room comes up without freezing for a second at a time', async () => {
+  const page = await launch();
+  try {
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: GAPS });
+    const began = Date.now();
+    await page.goto(`${server.url}/index.html?dev`);
+    await page.ready(120000);
+    const ready = Date.now() - began;
+    await sleep(3000);
+    const gaps = await page.evaluate('window.__gaps');
+    console.log(`     ready in ${ready} ms; gaps over 40 ms: ${gaps.map(([t, g]) => `${g}ms@${t}`).join(', ') || 'none'}`);
+    const frozen = gaps.filter(([, g]) => g >= 1000);
+    assert.deepEqual(frozen, [], 'no freeze of a second or more on the way up');
+    assert.ok(gaps.length <= 8, `and not a stutter every other frame (${gaps.length} gaps over 40 ms)`);
+    quiet(page, 'm3c, the first frames');
+    await shot(page, 'm3c-first-frames');
+  } finally {
+    await page.close();
+  }
+});
+
 // ------------------------------------------------------------------ run
 const server = await serve();
 let failed = 0;

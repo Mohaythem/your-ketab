@@ -198,8 +198,22 @@ class App {
     // apparently empty shelf for as long as the reading took, then everything arrived at once.
     this._loop = true;
     this.wake();
-    // (a library kept under the old name, the first time it is read: how far along its copy is)
-    onCarry((done, total) => total > 20 && this.ui.toast('Setting your library in order…', 1500, done / total));
+    // (a library kept under the old name, the first time it is read: one message whose bar moves with the copy, not a
+    // new message for every batch of it, which started its own countdown again and jumped a batch at a time)
+    let carrying = false;
+    onCarry((done, total) => {
+      if (total <= 20) return;
+      if (done >= total) {
+        if (carrying) this.ui.hideToast();
+        carrying = false;
+        return;
+      }
+      if (carrying) this.ui.progressToast(done / total);
+      else {
+        carrying = true;
+        this.ui.toast('Setting your library in order…', 300000, done / total);
+      }
+    });
     await this.loadLibrary();
     this.lighting.restore(); // the room light left on last time
     this.ui.syncLight(this.lighting);

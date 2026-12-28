@@ -361,6 +361,13 @@ export class UI {
     this.toastT = setTimeout(() => t.classList.remove('on'), ms);
   }
 
+  /** How far along the words at the foot of the screen are: the bar moves, and the time they have left is not put back. */
+  progressToast(done) {
+    const t = $('toast');
+    if (!t.classList.contains('on')) return;
+    t.style.setProperty('--p', clamp(done, 0, 1).toFixed(3));
+  }
+
   hideToast() {
     clearTimeout(this.toastT);
     this.taken && this.taken(false);

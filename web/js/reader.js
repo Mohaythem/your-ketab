@@ -112,15 +112,19 @@ export class Reader {
     });
   }
 
-  /** … and its shaders compiled, while nothing else is going on: the first book then opens without a hitch. */
+  /** … and its shaders compiled, while nothing else is going on: the first book then opens without a hitch. One
+   * material a frame, so the shelf does not stop for the lot of them at once (a compile stops the frame it is in). */
   async warm() {
     if (this.model) return;
     this.prepare();
     const { app } = this;
-    const g = new THREE.Group();
     const leaf = this.pool[0];
-    for (const m of [leaf.restMat, leaf.airMat, ...Object.values(this.model.mats)]) g.add(new THREE.Mesh(leaf.geometry, m));
-    await app.renderer.compileAsync(g, app.camera, app.scene).catch(() => {});
+    for (const m of [leaf.restMat, leaf.airMat, ...Object.values(this.model.mats)]) {
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(leaf.geometry, m));
+      await app.renderer.compileAsync(g, app.camera, app.scene).catch(() => {});
+      await new Promise((next) => requestAnimationFrame(() => next()));
+    }
   }
 
 

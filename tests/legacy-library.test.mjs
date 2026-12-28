@@ -87,6 +87,15 @@ test('loaded again, the library kept under the old name is carried over whole; t
   assert.equal(progress.at(-1)[1], 2 + 1 + MARKS.length); // (books, covers and marks: the files follow, uncounted here)
   assert.ok(progress.length >= Math.ceil((2 + 1 + MARKS.length) / 100), 'more than one batch');
   assert.equal(progress.at(-1)[0], progress.at(-1)[1], 'and it got to the end');
+  // the bar at the foot of the screen: the count comes before the copying, and the bar moves in small steps rather than
+  // jumping a hundred records at a time
+  assert.deepEqual(progress[0], [0, progress[0][1]], 'the count itself is the first thing said');
+  const total = progress[0][1];
+  for (let i = 1; i < progress.length; i++) {
+    if (progress[i][1] !== total) continue; // (another store's copy counts its own)
+    const step = progress[i][0] - progress[i - 1][0];
+    assert.ok(step >= 0 && step <= 25, `no leap in the bar: ${step} records at once`);
+  }
   // read as the app reads it
   assert.equal(await (await store.getFile('a')).text(), 'pdf-a');
   assert.equal(await (await store.getCover('a')).text(), 'jpg-a');
