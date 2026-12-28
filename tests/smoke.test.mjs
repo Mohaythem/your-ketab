@@ -200,7 +200,7 @@ test('v0.2.9 contract: version sync, DESIGN.md, WebView2 pinch disable, smooth t
 
   const gesturesJs = fs.readFileSync(path.join(webDir, 'js/gestures.js'), 'utf8');
   assert.match(gesturesJs, /zoomZone\(/, 'web/js/gestures.js must dispatch top/bottom third taps to zoomZone()');
-  assert.match(gesturesJs, /e\.ctrlKey\s*&&\s*!this\.app\.ctrlDown\)\s*return\s+clamp\(d\s*\*\s*0\.014,\s*-0\.35,\s*0\.35\)/, 'web/js/gestures.js must give Windows Precision Touchpad pinch a responsive zoom step');
+  assert.match(gesturesJs, /e\.ctrlKey\s*&&\s*Math\.abs\(d\)\s*<\s*50\)\s*return\s+clamp\(d\s*\*\s*0\.014,\s*-0\.35,\s*0\.35\)/, 'web/js/gestures.js must give Windows Precision Touchpad pinch a responsive zoom step, told by size not ctrlDown');
 
   const readerViewJs = fs.readFileSync(path.join(webDir, 'js/reader-view.js'), 'utf8');
   assert.match(readerViewJs, /zoomArrow\(dir\)/, 'web/js/reader-view.js must implement zoomArrow(dir)');

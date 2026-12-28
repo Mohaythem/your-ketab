@@ -166,14 +166,18 @@ class App {
 
   async init() {
     // canvas text needs the faces loaded before any spine / cover is drawn
-    await Promise.all([
-      document.fonts.load('400 40px "Folio Serif"'),
-      document.fonts.load('italic 400 40px "Folio Serif"'),
-      document.fonts.load('400 40px "Folio Caps"'),
-      document.fonts.load('400 40px "Folio Display"'),
-      document.fonts.load('italic 400 40px "Folio Display"'),
-      document.fonts.load('400 40px "IBM Plex Sans Arabic"'),
-    ]).catch(() => {});
+    // (a slow font must not hold the whole room hostage: after a second, draw with what has come)
+    await Promise.race([
+      Promise.all([
+        document.fonts.load('400 40px "Folio Serif"'),
+        document.fonts.load('italic 400 40px "Folio Serif"'),
+        document.fonts.load('400 40px "Folio Caps"'),
+        document.fonts.load('400 40px "Folio Display"'),
+        document.fonts.load('italic 400 40px "Folio Display"'),
+        document.fonts.load('400 40px "IBM Plex Sans Arabic"'),
+      ]).catch(() => {}),
+      new Promise((r) => setTimeout(r, 1200)),
+    ]);
     await retryFailedFonts();
 
     this.initRenderer();
@@ -190,6 +194,10 @@ class App {
     this.shelf.setPlank(this.plank, this.theme === 'dark');
     this.resize();
     this.bindInput();
+    // The room draws while the library is read: starting the loop only after loadLibrary left a frozen,
+    // apparently empty shelf for as long as the reading took, then everything arrived at once.
+    this._loop = true;
+    this.wake();
     // (a library kept under the old name, the first time it is read: how far along its copy is)
     onCarry((done, total) => total > 20 && this.ui.toast('Setting your library in order…', 1500, done / total));
     await this.loadLibrary();
@@ -199,11 +207,11 @@ class App {
     // (what a press sets in motion may start a moment after it: the loop goes on a little past the last of it)
     for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart']) window.addEventListener(type, () => this.wake(), { capture: true, passive: true });
     window.addEventListener('pointerdown', () => (this._awakeUntil = performance.now() + 600), { capture: true, passive: true });
-    this._loop = true;
     this.wake();
     setTimeout(() => this.reader.warm(), 1500); // the open book's parts and shaders, before the first one opens
     this.initExternalOpen();
     this.initAutoUpdateCheck();
+    document.getElementById('boot')?.remove();
     this.ready = true; // (the room is up and the library is in it: what a test waits for)
   }
 
@@ -349,8 +357,9 @@ class App {
     }
     if (retype.length) store.putBooks(retype).catch((e) => console.warn('retype', e));
     this.marks = await store.countMarks().catch(() => new Map());
-    const laid = [];
-    for (const m of this.metas) if (await this.lay(m)) laid.push(m);
+    // each book's lay is its own marks read: in parallel, not one IndexedDB round-trip after another
+    const laidFlags = await Promise.all(this.metas.map((m) => this.lay(m)));
+    const laid = this.metas.filter((m, i) => laidFlags[i]);
     if (laid.length) store.putBooks(laid).catch((e) => console.warn('lay', e));
     const reconciled = reconcileShelves(this.shelves, this.metas, this.bookcases);
     const migrated = migrateBookcasesAndShelves(this.bookcases, this.shelves, this.plank && this.plank !== 'none' ? this.plank : 'oak');

@@ -549,7 +549,7 @@ export class Gestures {
     }, 200);
     // one gesture turns one page: a swipe that coasts on for a second is still the one swipe it began as
     if (small && this.wheelTurned) return;
-    if (now - (this.wheelLast || 0) < 380) return;
+    if (!small && now - (this.wheelLast || 0) < 380) return; // (a finger's gesture is already locked above; the gate is for notches)
     if (this.wheelAcc > 50) {
       this.wheelAcc = 0;
       this.wheelLast = now;
@@ -572,7 +572,11 @@ export class Gestures {
    */
   wheelZoom(e) {
     const d = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
-    if (e.ctrlKey && !this.app.ctrlDown) return clamp(d * 0.014, -0.35, 0.35);
+    // A pinch is told apart by its size, not by whether Ctrl is really down: on Windows a touchpad pinch
+    // synthesizes a Ctrl keydown too (WebView2), so trusting ctrlDown read every pinch as a Ctrl-scroll at
+    // a thousandth a unit — a pinch that did nothing. Pinch events are small (1–10, many of them); a real
+    // Ctrl+wheel notch is ~100.
+    if (e.ctrlKey && Math.abs(d) < 50) return clamp(d * 0.014, -0.35, 0.35);
     if (this.app.ctrlDown) return clamp(d * 0.001, -0.25, 0.25);
     return NOTCH * Math.tanh((d * 0.01) / NOTCH);
   }
