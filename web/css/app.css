@@ -133,10 +133,13 @@ svg {
   touch-action: none;
   outline: none;
 }
-/* while the library is read: one steady sign of life, faded out once the room is up and presented (main.js init) */
+/* while the library is read and the shelf built: one steady sign of life over the room (nothing is seen
+   half-built), faded out once the shelf stands complete and is presented (main.js init) */
 #boot {
   position: fixed;
   inset: 0;
+  z-index: 60;
+  background: var(--bg);
   display: flex;
   align-items: center;
   justify-content: center;

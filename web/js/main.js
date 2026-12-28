@@ -231,6 +231,10 @@ class App {
         done();
       });
     });
+    // The near books build a few a frame (manageBuilt), so at the first frame most of the shelf is still
+    // unbuilt: letting the loading sign go then showed the rest arriving two at a time. It stays — over the
+    // room, so nothing is seen half-built — until the shelf stands complete.
+    await this.shelfStanding();
     this.warmWhenSettled();
     this.initExternalOpen();
     this.initAutoUpdateCheck();
@@ -246,6 +250,22 @@ class App {
           setTimeout(() => boot.remove(), 450);
         }),
       );
+  }
+
+  /**
+   * Until the near books are all built (pendingBuilds), a few a frame behind the loading sign. A hidden
+   * window gets no frames and builds nothing, so it does not wait: the sign still goes, as before, and the
+   * books build when the window is shown.
+   */
+  shelfStanding() {
+    if (!this.shelf.pendingBuilds || document.hidden) return Promise.resolve();
+    return new Promise((done) => {
+      const check = () => {
+        if (!this.shelf.pendingBuilds || document.hidden) done();
+        else setTimeout(check, 50);
+      };
+      setTimeout(check, 50);
+    });
   }
 
   /**

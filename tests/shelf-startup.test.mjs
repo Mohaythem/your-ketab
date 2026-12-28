@@ -101,6 +101,23 @@ test('a book asked for by name still brings its own shelf forward, face-out, onc
   assert.ok(spines(s.rows[0]), 'the shelf above stays spines');
 });
 
+test('the near books build a few a frame, and pendingBuilds counts what is left', () => {
+  const s = new Shelf(room());
+  s.buildModel = (e) => (e.model = {}); // (the art is stamped on a canvas: the counting does not need it)
+  s.ensureCover = () => {};
+  s.setLayout(layout());
+  const built = () => [...s.all.values()].filter((e) => e.model).length;
+  assert.equal(built(), 2, 'the first frame builds its few');
+  assert.equal(s.pendingBuilds, 5, 'and the rest are counted as waiting');
+  for (let i = 0; i < 10 && s.pendingBuilds; i++) {
+    const before = built();
+    s.update(0, true);
+    assert.ok(built() - before <= 2, 'never more than a few in one frame');
+  }
+  assert.equal(s.pendingBuilds, 0, 'until the shelf stands complete');
+  assert.equal(built(), 7);
+});
+
 test('standing the books again does not reveal a book that was not chosen', () => {
   const s = shelfOn();
   s.setLayout(layout(), 'a3'); // (a relayout keeps the book at the middle: it is not a choice)

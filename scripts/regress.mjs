@@ -571,9 +571,10 @@ test('m3c: the room comes up without freezing for a second at a time', async () 
 
 // The same, with a library already in the room: the near books are built a few a frame on the way up, never
 // the whole handful in the frame the library appears (covers asked of every near book used to build their
-// models on the spot, past the per-frame allowance), and the loading sign leaves once the shelf is presented.
+// models on the spot, past the per-frame allowance) — and behind the loading sign, which leaves only once
+// the shelf stands complete, so no book is seen arriving after it.
 const BUILT = `(() => {
-  window.__built = { models: 0, covers: 0, maxModels: 0, maxCovers: 0 };
+  window.__built = { models: 0, covers: 0, maxModels: 0, maxCovers: 0, atGone: null };
   const tick = () => {
     const f = window.folio;
     if (f && f.shelf) {
@@ -584,6 +585,8 @@ const BUILT = `(() => {
       window.__built.maxCovers = Math.max(window.__built.maxCovers, covers - window.__built.covers);
       window.__built.models = models;
       window.__built.covers = covers;
+      const boot = document.getElementById('boot');
+      if (window.__built.atGone === null && (!boot || boot.classList.contains('gone'))) window.__built.atGone = models;
     }
     requestAnimationFrame(tick);
   };
@@ -591,7 +594,7 @@ const BUILT = `(() => {
   return true;
 })()`;
 
-test('m3c: a library already there comes up a few books a frame, and the loading sign fades after the shelf', async () => {
+test('m3c: a library already there is built behind the loading sign, a few books a frame', async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'yk-regress-profile-'));
   const files = [];
   for (let i = 0; i < 16; i++) {
@@ -618,9 +621,10 @@ test('m3c: a library already there comes up a few books a frame, and the loading
     await page.wait(`!document.getElementById('boot')`, 30000); // the sign fades out after the shelf is presented
     await page.wait(`folio.shelf.pendingBuilds === 0 && folio.shelf.entries[folio.shelf.selected].coverState === 'ready'`, 120000);
     const built = await page.evaluate('window.__built');
-    console.log(`     built ${built.models} models, ${built.covers} covers; most in one frame: ${built.maxModels} models, ${built.maxCovers} covers`);
+    console.log(`     built ${built.models} models, ${built.covers} covers; most in one frame: ${built.maxModels} models, ${built.maxCovers} covers; ${built.atGone} standing when the loading sign left`);
     assert.ok(built.models >= 10, `the near books are built (${built.models})`);
     assert.ok(built.maxModels <= 2, `and never more than a few in one frame (${built.maxModels} at once)`);
+    assert.equal(built.atGone, built.models, 'and every one of them before the loading sign left: none arrives in view');
     quiet(page, 'm3c, a library already there');
     await shot(page, 'm3c-seeded');
   } finally {
