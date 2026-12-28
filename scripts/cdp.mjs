@@ -35,6 +35,8 @@ export async function launch({ width = 1280, height = 800, args = [], profile } 
   const base = ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader', '--hide-scrollbars', '--force-device-scale-factor=1', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--mute-audio'];
   let proc = null;
   let portFile;
+  // (a profile used before still holds the last Chromium's port file: read as this one's, it points nowhere)
+  fs.rmSync(path.join(dir, 'DevToolsActivePort'), { force: true });
   for (const extra of [[], ['--no-sandbox']]) {
     proc = spawn(CHROMES[0], [...base, ...extra, ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
     portFile = path.join(dir, 'DevToolsActivePort');

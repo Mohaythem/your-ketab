@@ -117,7 +117,9 @@ async function retryFailedFonts() {
       jobs.push(face.load().catch(() => {}));
     }
   }
-  await Promise.all(jobs);
+  // (bounded, like the first font wait in init: a face that hangs must not hold the whole room hostage —
+  // it finishes in the background, and what is drawn meanwhile uses what has come)
+  await Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, 800))]);
 }
 
 // with these you read on, or look closer: they don't call the bars over the text
@@ -194,10 +196,6 @@ class App {
     this.shelf.setPlank(this.plank, this.theme === 'dark');
     this.resize();
     this.bindInput();
-    // The room draws while the library is read: starting the loop only after loadLibrary left a frozen,
-    // apparently empty shelf for as long as the reading took, then everything arrived at once.
-    this._loop = true;
-    this.wake();
     // (a library kept under the old name, the first time it is read: one message whose bar moves with the copy, not a
     // new message for every batch of it, which started its own countdown again and jumped a batch at a time)
     let carrying = false;
@@ -221,12 +219,48 @@ class App {
     // (what a press sets in motion may start a moment after it: the loop goes on a little past the last of it)
     for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart']) window.addEventListener(type, () => this.wake(), { capture: true, passive: true });
     window.addEventListener('pointerdown', () => (this._awakeUntil = performance.now() + 600), { capture: true, passive: true });
+    // (the library is read before the room is drawn: a frame drawn during the reading holds its callbacks behind its own
+    // shaders and texture uploads, and the reading waits for them. The room's first frame is its most expensive one, so
+    // the loop starts here and the boot screen stays over the room until that frame has been drawn)
+    this._loop = true;
     this.wake();
-    setTimeout(() => this.reader.warm(), 1500); // the open book's parts and shaders, before the first one opens
+    await new Promise((done) => {
+      const late = setTimeout(done, 2000); // (a window that is hidden gets no frame: the screen still goes)
+      requestAnimationFrame(() => {
+        clearTimeout(late);
+        done();
+      });
+    });
+    this.warmWhenSettled();
     this.initExternalOpen();
     this.initAutoUpdateCheck();
-    document.getElementById('boot')?.remove();
     this.ready = true; // (the room is up and the library is in it: what a test waits for)
+    // The loading sign goes once the shelf has actually been presented — two frames on, so the first of them
+    // is on screen — and fades rather than vanishing the instant the library is read, which showed a frozen
+    // shelf for a beat whenever that first frame was still being drawn.
+    const boot = document.getElementById('boot');
+    if (boot)
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          boot.classList.add('gone');
+          setTimeout(() => boot.remove(), 450);
+        }),
+      );
+  }
+
+  /**
+   * The open book's parts and shaders, warmed before the first one opens — but only once the shelf has finished
+   * building its near books, so the warming does not compete with the first seconds it is meant to smooth.
+   * (A book opened sooner prepares its own parts then, as it always did.)
+   */
+  warmWhenSettled() {
+    const began = performance.now();
+    const check = () => {
+      if (this.reader.model) return; // already prepared (a book was opened)
+      if (!this.reader.active && (this.shelf.pendingBuilds === 0 || performance.now() - began > 8000)) this.reader.warm();
+      else setTimeout(check, 300);
+    };
+    setTimeout(check, 1500);
   }
 
   // ================================================================= renderer & scene
@@ -433,6 +467,9 @@ class App {
     const tried = (this.toneTried = this.toneTried || new Set());
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     try {
+      // (not while the shelf is still building its near books: opening PDFs then competes with the first
+      // seconds on screen; the tones keep a few seconds longer, which nobody sees)
+      for (let waited = 0; this.shelf && this.shelf.pendingBuilds > 0 && waited < 8000; waited += 300) await wait(300);
       for (;;) {
         await wait(1200);
         while (this.reader.active) await wait(2500);
@@ -2280,7 +2317,10 @@ class App {
       this.dirty = 1;
       this.lightOnly = true;
     }
-    if (this.dirty > 0) {
+    // While the library is still being read the room behind the loading sign needs no more than a few frames a
+    // second: drawing every frame on a slow device starves the very reading it waits for (each expensive frame
+    // queues ahead of the store's answers), and the sign's own spinner is the compositor's, not this loop's.
+    if (this.dirty > 0 && (this.ready || !this.lastRenderT || t - this.lastRenderT >= 0.1)) {
       this.lastRenderT = t;
       this.dirty--;
       this.draw();

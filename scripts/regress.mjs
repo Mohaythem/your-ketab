@@ -533,9 +533,16 @@ test('m3b: a pinch is smooth, symmetric and anchored, the wheel keeps its notch,
 // A cold start watched from the outside: the frame gaps the room makes while it comes up, and the ones it must not make.
 const GAPS = `(() => {
   window.__gaps = [];
+  window.__bootGone = 0;
   let last = 0;
   const tick = (t) => { if (last && t - last > 40) window.__gaps.push([Math.round(t), Math.round(t - last)]); last = t; requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
+  // (a freeze behind the loading sign is a wait, not a stutter: what counts is what the room does once it is shown)
+  const watch = setInterval(() => {
+    const boot = document.getElementById('boot');
+    if (!boot) { if (!window.__bootGone) window.__bootGone = Math.round(performance.now()); clearInterval(watch); return; }
+    if (boot.classList.contains('gone') && !window.__bootGone) window.__bootGone = Math.round(performance.now());
+  }, 30);
   return true;
 })()`;
 
@@ -548,15 +555,77 @@ test('m3c: the room comes up without freezing for a second at a time', async () 
     await page.ready(120000);
     const ready = Date.now() - began;
     await sleep(3000);
-    const gaps = await page.evaluate('window.__gaps');
-    console.log(`     ready in ${ready} ms; gaps over 40 ms: ${gaps.map(([t, g]) => `${g}ms@${t}`).join(', ') || 'none'}`);
-    const frozen = gaps.filter(([, g]) => g >= 1000);
-    assert.deepEqual(frozen, [], 'no freeze of a second or more on the way up');
-    assert.ok(gaps.length <= 8, `and not a stutter every other frame (${gaps.length} gaps over 40 ms)`);
+    const { gaps, bootGone } = await page.evaluate('({ gaps: window.__gaps, bootGone: window.__bootGone })');
+    const seen = gaps.filter(([t]) => !bootGone || t >= bootGone);
+    console.log(`     ready in ${ready} ms; the loading sign gone at ${bootGone || '?'} ms`);
+    console.log(`     gaps over 40 ms, all: ${gaps.map(([t, g]) => `${g}ms@${t}`).join(', ') || 'none'}`);
+    console.log(`     gaps over 40 ms, with the room in view: ${seen.map(([t, g]) => `${g}ms@${t}`).join(', ') || 'none'}`);
+    assert.deepEqual(seen.filter(([, g]) => g >= 1000), [], 'no freeze of a second or more with the room in view');
+    assert.ok(seen.length <= 8, `and not a stutter every other frame (${seen.length} gaps over 40 ms in view)`);
     quiet(page, 'm3c, the first frames');
     await shot(page, 'm3c-first-frames');
   } finally {
     await page.close();
+  }
+});
+
+// The same, with a library already in the room: the near books are built a few a frame on the way up, never
+// the whole handful in the frame the library appears (covers asked of every near book used to build their
+// models on the spot, past the per-frame allowance), and the loading sign leaves once the shelf is presented.
+const BUILT = `(() => {
+  window.__built = { models: 0, covers: 0, maxModels: 0, maxCovers: 0 };
+  const tick = () => {
+    const f = window.folio;
+    if (f && f.shelf) {
+      const es = [...f.shelf.all.values()];
+      const models = es.filter((e) => e.model).length;
+      const covers = es.filter((e) => e.coverState === 'ready').length;
+      window.__built.maxModels = Math.max(window.__built.maxModels, models - window.__built.models);
+      window.__built.maxCovers = Math.max(window.__built.maxCovers, covers - window.__built.covers);
+      window.__built.models = models;
+      window.__built.covers = covers;
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return true;
+})()`;
+
+test('m3c: a library already there comes up a few books a frame, and the loading sign fades after the shelf', async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'yk-regress-profile-'));
+  const files = [];
+  for (let i = 0; i < 16; i++) {
+    const file = path.join(os.tmpdir(), `yk-seed-${i}.pdf`);
+    await makePdf(file, 6 + i); // (each its own book: the same file sixteen times is one book, brought in once)
+    files.push(file);
+  }
+  let page = await launch({ profile });
+  try {
+    await page.goto(`${server.url}/index.html?dev`);
+    await page.ready(120000);
+    await page.files('#file-input', files);
+    await page.wait('folio.metas.length === 16', 120000);
+    await sleep(3000); // (covers and tones settle: the library as it is left overnight)
+  } finally {
+    await page.close();
+  }
+  await sleep(1000); // (Chromium lets go of the profile)
+  page = await launch({ profile });
+  try {
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: BUILT });
+    await page.goto(`${server.url}/index.html?dev`);
+    await page.ready(120000);
+    await page.wait(`!document.getElementById('boot')`, 30000); // the sign fades out after the shelf is presented
+    await page.wait(`folio.shelf.pendingBuilds === 0 && folio.shelf.entries[folio.shelf.selected].coverState === 'ready'`, 120000);
+    const built = await page.evaluate('window.__built');
+    console.log(`     built ${built.models} models, ${built.covers} covers; most in one frame: ${built.maxModels} models, ${built.maxCovers} covers`);
+    assert.ok(built.models >= 10, `the near books are built (${built.models})`);
+    assert.ok(built.maxModels <= 2, `and never more than a few in one frame (${built.maxModels} at once)`);
+    quiet(page, 'm3c, a library already there');
+    await shot(page, 'm3c-seeded');
+  } finally {
+    await page.close();
+    fs.rmSync(profile, { recursive: true, force: true });
   }
 });
 

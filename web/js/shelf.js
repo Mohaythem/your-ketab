@@ -38,6 +38,9 @@ const LABEL_H = 0.92;
 const BUILD_NEAR = 14;
 const BUILD_FAR = 22;
 const BUILD_PER_FRAME = 2;
+// Covers likewise: a typeset cover is a big canvas stamped in one go, so the books near the middle take theirs
+// a few a frame, nearest first (manageCovers), instead of the whole handful in the frame the library appears.
+const COVER_PER_FRAME = 2;
 
 const BLACK = new THREE.Color(0);
 
@@ -74,6 +77,7 @@ export class Shelf {
     this.rowSpacing = ROW_SPACING;
     this.dark = false;
     this.lift = null;
+    this.pendingBuilds = 0; // near books still waiting for their model (manageBuilt): background work waits for these
   }
 
   // the current row's state, under the names the rest of the app has always used
@@ -256,7 +260,27 @@ export class Shelf {
     }
     want.sort((a, b) => a.dist - b.dist);
     for (const w of want.slice(0, BUILD_PER_FRAME)) this.buildModel(w.e);
+    this.pendingBuilds = Math.max(0, want.length - BUILD_PER_FRAME);
     return want.length > 0;
+  }
+
+  /**
+   * Covers for the books near the middle of the current shelf, nearest first, a few a frame; a book shows its
+   * plain binding until its cover comes (buildModel). Returns whether any are still waiting. This used to be
+   * asked of every near book in updateRow, and ensureCover built the model on the spot too — so the frame the
+   * library appeared stamped some nine spines and covers in one go, however few a frame manageBuilt allowed.
+   */
+  manageCovers() {
+    const row = this.row;
+    const pc = clamp(row.p, 0, Math.max(0, row.entries.length - 1));
+    const want = [];
+    row.entries.forEach((e, i) => {
+      const dist = Math.abs(i - pc);
+      if (dist < 4.5 && e.model && e.coverState === 'none') want.push({ e, dist });
+    });
+    want.sort((a, b) => a.dist - b.dist);
+    for (const w of want.slice(0, COVER_PER_FRAME)) this.ensureCover(w.e);
+    return want.length > COVER_PER_FRAME;
   }
 
   buildGhosts() {
@@ -463,8 +487,9 @@ export class Shelf {
 
   // ------------------------------------------------------------------ covers (lazy)
   ensureCover(e) {
-    if (e.coverState !== 'none') return;
-    this.buildModel(e);
+    // (the model comes first, at manageBuilt's pace — or at once for a book being opened, which builds its own
+    // before asking: reader.open. Building it here let a frame stamp every near book at once.)
+    if (e.coverState !== 'none' || !e.model) return;
     e.coverState = 'loading';
     const finish = (tex) => {
       if (e.coverState !== 'loading' || !e.mats) return tex.dispose();
@@ -745,6 +770,7 @@ export class Shelf {
     }
     for (let ri = 0; ri < this.rows.length; ri++) if (this.updateRow(this.rows[ri], ri, dt)) moving = true;
     if (this.manageBuilt()) moving = true;
+    if (this.manageCovers()) moving = true;
     // arranged books glide in from where they stood
     for (const e of this.all.values())
       if (e.off) {
@@ -885,12 +911,11 @@ export class Shelf {
       const prev = e.yaw;
       e.yaw = dt > 0 ? smoothDamp(e.yaw, target, e.yawV, smoothT, dt) : target;
       if (Math.abs(e.yaw - prev) > 1e-5) moving = true;
-      // lazily hold covers for books near the centre of the current shelf
-      const dist = Math.abs(i - pc);
-      // (the shelf you look at lets go of covers far from the middle too: before, only other shelves did, so
+      // covers for books near the centre are taken a few a frame (manageCovers); here they are only let go:
+      // the shelf you look at lets go of covers far from the middle too (before, only other shelves did, so
       // browsing a long shelf kept every cover passed on the GPU)
-      if (current && dist < 4.5) this.ensureCover(e);
-      else if (e.coverState === 'ready' && (current ? dist > 8 : Math.abs(ri - this.rowPos) > 1.2)) this.releaseCover(e);
+      const dist = Math.abs(i - pc);
+      if (e.coverState === 'ready' && (current ? dist > 8 : Math.abs(ri - this.rowPos) > 1.2)) this.releaseCover(e);
     }
 
     // footprints, with a gap between sections

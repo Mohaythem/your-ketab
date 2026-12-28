@@ -133,7 +133,7 @@ svg {
   touch-action: none;
   outline: none;
 }
-/* while the library is read: one steady sign of life, removed once the room is up (main.js init) */
+/* while the library is read: one steady sign of life, faded out once the room is up and presented (main.js init) */
 #boot {
   position: fixed;
   inset: 0;
@@ -144,6 +144,10 @@ svg {
   font: 15px system-ui, sans-serif;
   color: var(--fg, #444);
   pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+#boot.gone {
+  opacity: 0;
 }
 #boot span {
   width: 18px;
