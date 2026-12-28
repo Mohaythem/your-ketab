@@ -417,10 +417,10 @@ class App {
       saveBookcases(this.bookcases);
       saveShelves(this.shelves);
     }
-    if (!selectId) {
-      const recent = [...this.metas].sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0))[0];
-      selectId = recent ? recent.id : null;
-    }
+    // (a book asked for by name is chosen: it comes face-out, on its own shelf. Nothing asked for — at launch —
+    // leaves every book a spine, on the first shelf, at the first place: the book read last is not brought
+    // face-out, and the shelf it stood on is not gone to)
+    this.shelf.revealed = !!selectId;
     try {
       this.arrange(selectId, { animate });
     } catch (e) {

@@ -629,6 +629,102 @@ test('m3c: a library already there comes up a few books a frame, and the loading
   }
 });
 
+// The shelf opens as spines, on its first shelf: no book is brought face-out at launch (not even the one read
+// last), a book turns face-out only when it is chosen — its cover stamped before the turn, so the turn shows a
+// finished cover — and the shelf you leave turns its books back to spines.
+test('m4: the shelf opens on its first shelf as spines, and a book turns face-out only when chosen', async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'yk-regress-profile-'));
+  const files = [];
+  for (let i = 0; i < 4; i++) {
+    const file = path.join(os.tmpdir(), `yk-spine-${i}.pdf`);
+    await makePdf(file, 5 + i);
+    files.push(file);
+  }
+  let page = await launch({ profile });
+  try {
+    await page.goto(`${server.url}/index.html?dev`);
+    await page.ready(120000);
+    await page.files('#file-input', files);
+    await page.wait('folio.metas.length === 4', 120000);
+    await page.wait('folio.metas.every((m) => m.pages)', 60000);
+    // two shelves of two books, and the last book read on the second one: the shelf a restart used to land on
+    const made = await page.evaluate(`(async () => {
+      const a = window.folio;
+      const one = a.createShelf('One');
+      const two = a.createShelf('Two');
+      await a.setBookShelf(a.metas[0], one.id);
+      await a.setBookShelf(a.metas[1], one.id);
+      await a.setBookShelf(a.metas[2], two.id);
+      await a.setBookShelf(a.metas[3], two.id);
+      await a.setArrangement({ group: 'shelves' });
+      return { shelves: a.shelves.length, rows: a.shelf.rows.length };
+    })()`);
+    assert.equal(made.rows, 2, 'two shelves stand as a bookcase');
+    // (a book on the second shelf is the one read last: the book, and the shelf, a restart used to open on)
+    await page.evaluate(`(async () => { const m = folio.metas[3]; m.openedAt = Date.now(); await (await import('./js/store.js')).putBook(m); return true; })()`);
+    await sleep(500);
+  } finally {
+    await page.close();
+  }
+  await sleep(1000); // (Chromium lets go of the profile)
+  page = await launch({ profile });
+  try {
+    await page.goto(`${server.url}/index.html?dev`);
+    await page.ready(120000);
+    await page.wait('folio.shelf.rows.length === 2', 60000);
+    const spines = `folio.shelf.rows.every((r) => r.entries.every((e) => Math.abs(e.yaw - Math.PI / 2) < 0.02))`;
+    await page.wait(spines, 60000);
+    const opened = await page.evaluate(`({ r: folio.shelf.r, p: folio.shelf.row.pTarget, revealed: folio.shelf.revealed, covers: folio.shelf.rows.map((r) => r.entries.filter((e) => e.coverState === 'ready').length), yaws: folio.shelf.rows.map((r) => r.entries.map((e) => +e.yaw.toFixed(2))) })`);
+    console.log(`     opened on row ${opened.r}, place ${opened.p}; revealed ${opened.revealed}; covers ready ${JSON.stringify(opened.covers)}; yaws ${JSON.stringify(opened.yaws)}`);
+    assert.equal(opened.r, 0, 'the first shelf, not the one last read on');
+    assert.equal(opened.p, 0, 'at its first book');
+    assert.equal(opened.revealed, false, 'no book is face-out');
+    await shot(page, 'm4-spines');
+
+    // a tap on a spine: the book comes face-out, its cover ready before the turn is over
+    const at = await page.evaluate(`(() => {
+      const e = folio.shelf.entries[1];
+      const v = e.slot.position.clone().project(folio.camera);
+      return { x: (v.x * 0.5 + 0.5) * folio.width, y: (-v.y * 0.5 + 0.5) * folio.height };
+    })()`);
+    await page.click(at.x, at.y);
+    await page.wait(`folio.shelf.revealed === true && folio.shelf.selected === 1`, 10000);
+    await page.wait(`Math.abs(folio.shelf.entries[1].yaw) < 0.05`, 30000); // (software WebGL here: the turn takes seconds, not a third of one)
+    await page.wait(`folio.shelf.entries[1].coverState === 'ready'`, 60000);
+    await sleep(3500); // (the loop naps when nothing moves: a turn must not be left half-way by it)
+    const still = await page.evaluate('folio.shelf.entries.map((e) => +e.yaw.toFixed(3))');
+    console.log(`     yaws after 3.5 s of stillness: ${JSON.stringify(still)}`);
+    assert.ok(Math.abs(still[1]) < 0.01, `the chosen book is all the way face-out (${still[1]})`);
+    assert.ok(still.filter((y, i) => i !== 1).every((y) => Math.abs(y - Math.PI / 2) < 0.01), 'and the others are spines');
+    // a second tap opens it, as a book face-out always did
+    await page.click(at.x, at.y);
+    await page.wait('folio.reader.isOpen', 60000);
+    await page.evaluate('(() => { folio.reader.close(); return true; })()');
+    await page.wait('!folio.reader.isOpen', 60000);
+    await sleep(800);
+
+    // a swipe up the bookcase: the shelf left behind goes back to spines, and the one come to opens as spines
+    const x0 = 640;
+    const y0 = 620;
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x0, y: y0, button: 'left', clickCount: 1 });
+    for (let i = 1; i <= 6; i++) await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0, y: y0 - i * 30, button: 'left', buttons: 1 });
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x0, y: y0 - 180, button: 'left', clickCount: 1 });
+    await page.wait('folio.shelf.r === 1', 15000);
+    await page.wait(spines, 30000);
+    await sleep(3500); // (stillness again: the books turned back to spines must stay turned)
+    const left = await page.evaluate(`({ r: folio.shelf.r, revealed: folio.shelf.revealed, yaws: folio.shelf.rows.map((r) => r.entries.map((e) => +e.yaw.toFixed(3))) })`);
+    console.log(`     after the swipe: row ${left.r}, revealed ${left.revealed}, yaws ${JSON.stringify(left.yaws)}`);
+    assert.equal(left.revealed, false, 'the shelf come to opens as spines');
+    assert.ok(left.yaws.every((ys) => ys.every((y) => Math.abs(y - Math.PI / 2) < 0.01)), 'every book stands as a spine, on both shelves');
+    await shot(page, 'm4-second-shelf');
+    quiet(page, 'm4, the shelf as spines');
+  } finally {
+    await page.close();
+    await sleep(500); // (Chromium goes on writing the profile for a moment after it is closed)
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 // ------------------------------------------------------------------ run
 const server = await serve();
 let failed = 0;

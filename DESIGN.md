@@ -294,6 +294,7 @@ All spatial motion uses physical critically-damped springs (`smoothDamp()` in `w
 - **Shelf Motion (`web/js/shelf.js`):**
   - Horizontal shelf tracking: `smoothTime = 0.06s` (dragging), `0.22s` (gliding), `0.12s` (settling); face-out book pulls forward `FACE_PULL = 5` units (`SHELF_Z = -36`, `SPINE_GAP = 0.36`, `FACE_GAP = 0.7`, `SECTION_GAP = 2.6`).
   - Book face-out yaw (`π/2 → 0`): `smoothTime = 0.36s` (gliding), `0.12s` (dragging), `0.20s` (settling).
+  - **Spines until chosen:** the shelf opens on its first book with every book a spine (`Shelf.revealed = false`); a book turns face-out only when it is chosen (`select`, which also stamps its cover while the spine still faces the reader), and `goToRow` turns the shelf left back to spines. A turn in progress keeps the loop awake (`|yaw − target| > 1e-4`), so the idle nap cannot leave a cover half-open.
   - Bookcase vertical row switch (`ROW_SPACING = 24.5`): `smoothTime = 0.26s`.
   - Arrangement reflow glide: exponential decay `exp(-dt * 5.5)`.
 - **Open / Close Choreography (`web/js/reader.js`):**
