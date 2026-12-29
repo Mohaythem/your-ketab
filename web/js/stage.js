@@ -179,30 +179,8 @@ vec4 covers(vec4 A, vec4 B, vec3 p, vec2 dir, float el, vec2 s, float r) {
   float e0 = foot <= 0.02 ? -1.6 : atan(foot, f);
   return w * clamp((min(e1, el + s.y) - max(e0, el - s.y)) / (2.0 * s.y), 0.0, 1.0);
 }
-// Is this pixel behind a book? (A little in from its outline: this picture is coarse, and is smoothed as it's laid on.)
-bool behind(vec3 v) {
-  for (int i = 0; i < boxes; i++) {
-    vec4 A = boxA[i];
-    vec4 B = boxB[i];
-    if (B.y < 0.0 || B.x > 100.0) continue; // (a lamp; the boards themselves)
-    vec3 o = vec3(into(A, eye.xz - A.xy), eye.y - 0.5 * (B.z + B.w));
-    vec3 d = vec3(into(A, v.xz), v.y);
-    vec3 e = vec3(B.xy, 0.5 * (B.w - B.z));
-    e -= min(vec3(0.45), 0.4 * e);
-    d += mix(vec3(1e-5), vec3(-1e-5), vec3(lessThan(d, vec3(0.0))));
-    vec3 t0 = (-e * sign(d) - o) / d;
-    vec3 t1 = (e * sign(d) - o) / d;
-    if (min(t1.x, min(t1.y, t1.z)) > max(t0.x, max(t0.y, t0.z))) return true;
-  }
-  return false;
-}
 void main() {
   vec3 v = view();
-  if (behind(v)) {
-    outShare = vec4(0.5, 0.0, 0.0, 0.0);
-    outMirror = vec4(0.0);
-    return;
-  }
   vec3 n;
   float lies;
   vec3 p = groundAt(v, n, lies);
