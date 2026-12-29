@@ -1,15 +1,15 @@
 // The whole library in one file, to keep somewhere safe or take to another device: a ZIP with every PDF as it is (it can
-// be opened without Sparrr, too), the texts and EPUBs books were made from here, and library.json with everything Sparrr knows about them: titles, covers, shelves, where
+// be opened without Folio, too), the texts and EPUBs books were made from here, and library.json with everything Folio knows about them: titles, covers, shelves, where
 // you were, bookmarks, all you marked and wrote, and the settings. Bringing one back never takes anything away.
 import { exportBookcasesPayload, loadBookcases, loadShelves, migrateBookcasesAndShelves, restoreBookcasesAndShelves, saveBookcases, saveShelves } from './arrange.js';
 import { fromOf, relay } from './leaves.js';
+import { fixLook, isLibrary, isSetting, settingFrom } from './legacy.js';
 import { openPdf } from './pdfdoc.js';
 import * as store from './store.js';
 import { carry, setAlike } from './textbook.js';
 import { unzip, zip } from './zip.js';
 
 const VERSION = 1;
-const NOT_KEPT = /^sparrr\.(hint\.|test)/;
 
 /** → a File. `step(i, n, title)` as it goes. */
 export async function makeBackup(metas, step = () => {}) {
@@ -42,14 +42,14 @@ export async function makeBackup(metas, step = () => {}) {
   const settings = {};
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (k.startsWith('sparrr.') && !NOT_KEPT.test(k)) settings[k] = localStorage.getItem(k);
+    if (isSetting(k)) settings[k] = localStorage.getItem(k);
   }
   const made = new Date();
   const { bookcases, shelves } = exportBookcasesPayload(loadBookcases(), loadShelves());
-  const json = new Blob([JSON.stringify({ sparrr: VERSION, made: made.toISOString(), books, marks, bookcases, shelves, settings })], { type: 'application/json' });
+  const json = new Blob([JSON.stringify({ folio: VERSION, made: made.toISOString(), books, marks, bookcases, shelves, settings })], { type: 'application/json' });
   const out = await zip([{ name: 'library.json', blob: json }, ...files], (i) => step(i, files.length + 1, i ? files[i - 1].title : ''));
   const day = [made.getFullYear(), made.getMonth() + 1, made.getDate()].map((x) => String(x).padStart(2, '0')).join('-');
-  return new File([out], `Sparrr ${day}.zip`, { type: 'application/zip' });
+  return new File([out], `Your Ketab ${day}.zip`, { type: 'application/zip' });
 }
 
 /** Is this file a backup? → what is in it, or null. */
@@ -59,7 +59,7 @@ export async function openBackup(file) {
     const json = parts.get('library.json');
     if (!json) return null;
     const lib = JSON.parse(await json.text());
-    return lib && lib.sparrr && Array.isArray(lib.books) ? { parts, lib } : null;
+    return isLibrary(lib) && Array.isArray(lib.books) ? { parts, lib } : null; // (made under either name)
   } catch {
     return null;
   }
@@ -84,6 +84,7 @@ export async function restoreBackup({ parts, lib }, metas, step = () => {}) {
   const ids = new Set(metas.map((m) => m.id));
   let i = 0;
   for (const { file, made, ...was } of lib.books) {
+    fixLook(was.look); // (set under the old name: under the names it has now)
     step(i++, lib.books.length, was.title);
     const marks = new Map((lib.marks || {})[was.id] || []);
     const mine = here.get(was.fingerprint) || metas.find((m) => m.id === was.id && m.size === was.size);
@@ -109,7 +110,10 @@ export async function restoreBackup({ parts, lib }, metas, step = () => {}) {
     res.added.push(meta);
   }
   if (fresh && res.added.length) {
-    for (const [k, v] of Object.entries(lib.settings || {})) if (k.startsWith('sparrr.') && !NOT_KEPT.test(k)) localStorage.setItem(k, v);
+    for (const [k, v] of Object.entries(lib.settings || {})) {
+      const to = settingFrom(k);
+      if (to) localStorage.setItem(to, v);
+    }
     res.settings = true;
   }
   const final = migrateBookcasesAndShelves(bookcases, shelves);

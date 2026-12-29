@@ -20,7 +20,7 @@ import { bandPicture } from './textures.js';
 
 export const SHELF_SCALE = 0.8;
 
-/** calRel: the paper's thickness relative to Sparrr's own book wove (1), see paper.js; from: the page its leaves begin with (leaves.js). */
+/** calRel: the paper's thickness relative to Folio's own book wove (1), see paper.js; from: the page its leaves begin with (leaves.js). */
 export function bookDims(pages, aspect, calRel = 1, from = 1) {
   aspect = clamp(aspect || 0.7, 0.42, 2.2);
   let Hp = 22.6;
@@ -38,7 +38,7 @@ export function bookDims(pages, aspect, calRel = 1, from = 1) {
   const Wc = Wp + ov - jb;
   const T = tp + 2 * bt;
   // the block is rounded and backed: its spine bulges out and its fore-edge is hollow by as much (as modelled
-  // in tools/blender/old/sparrr_book.py), more for a thicker book
+  // in tools/blender/old/folio_book.py), more for a thicker book
   const rd = clamp(0.11 * tp + 0.1, 0.1, 0.5);
   const d = { pages, from, aspect, calRel, Hp, Wp, ov, bt, jb, tp, leaves, Hc, Wc, T, rd };
   // the shut spine: its outer extent and its arc (the spine's artwork is laid out for that width)
@@ -214,7 +214,7 @@ export class SpineMesh {
     const ua = new THREE.BufferAttribute(this.uv, 2);
     ua.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('uv', ua);
-    g.setAttribute('sparrrOcc', new THREE.BufferAttribute(this.occ, 1));
+    g.setAttribute('folioOcc', new THREE.BufferAttribute(this.occ, 1));
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     // the outer side of the loop carries the artwork; the inside and the turned-under half of each cap, cloth
     const outerSideT = (r) => r.kind === 'out' || (r.kind === 'head' && r.th <= Math.PI / 2 + 1e-6) || (r.kind === 'tail' && r.th >= Math.PI / 2 - 1e-6);
@@ -314,7 +314,7 @@ export class SpineMesh {
     const g = this.geometry;
     g.attributes.position.needsUpdate = true;
     g.attributes.uv.needsUpdate = true;
-    g.attributes.sparrrOcc.needsUpdate = true;
+    g.attributes.folioOcc.needsUpdate = true;
     g.computeVertexNormals();
     if (this.band) this.band.update(pts, tans, arc, L, half, Hp);
   }
@@ -322,7 +322,7 @@ export class SpineMesh {
 
 /**
  * How much of the room's light a point of the spine loses to its own folds (0 none … 1 all), fitted to an
- * ambient-occlusion bake of this very geometry in Blender (tools/blender/old/sparrr_book.py, bake_spine_ao; rays
+ * ambient-occlusion bake of this very geometry in Blender (tools/blender/old/folio_book.py, bake_spine_ao; rays
  * out to 1.2 cm, Walden's size, shut):
  *   outer face   ≈ 0.09 on the floor of the French groove, nothing elsewhere
  *   rolled caps  ≈ 0.10 on their inner side, where they turn under into the hollow
@@ -423,7 +423,7 @@ const BOARD_EDGE = 0.06;
 const BOARD_ROLL = 3;
 const BOARD_ARC = 6;
 
-export function boardGeometry(W, H, bt, fore, hurt = null) {
+export function boardGeometry(W, H, bt, fore, hurt = null, closed = false) {
   const h = bt / 2;
   const E = BOARD_EDGE;
   // the outline round the corners, CCW seen from +z: (+x,−y) → (+x,+y) → (−x,+y) → (−x,−y)
@@ -508,7 +508,8 @@ export function boardGeometry(W, H, bt, fore, hurt = null) {
     }
   };
   fan(E, -h, -1, uvOuter, groups[2], true);
-  fan(E, h, 1, uvInner, groups[1], false);
+  if (closed) fan(E, h, 1, (x, y) => [(x + W / 2) / 3, (y + H / 2) / H], groups[0], false);
+  else fan(E, h, 1, uvInner, groups[1], false);
   if (hurt && hurt.wear > 0)
     for (let i = 0; i < pos.length; i += 3) knocked(hurt, pos[i], pos[i + 1], W, H, fore, fore).forEach((v, k) => (pos[i + k] += v));
   const g = new THREE.BufferGeometry();
@@ -517,9 +518,16 @@ export function boardGeometry(W, H, bt, fore, hurt = null) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   const idx = [...groups[0], ...groups[1], ...groups[2]];
   g.setIndex(idx);
-  g.addGroup(0, groups[0].length, 0);
-  g.addGroup(groups[0].length, groups[1].length, 1);
-  g.addGroup(groups[0].length + groups[1].length, groups[2].length, 2);
+  let off = 0;
+  if (groups[0].length) {
+    g.addGroup(off, groups[0].length, 0);
+    off += groups[0].length;
+  }
+  if (groups[1].length) {
+    g.addGroup(off, groups[1].length, 1);
+    off += groups[1].length;
+  }
+  if (groups[2].length) g.addGroup(off, groups[2].length, 2);
   return g;
 }
 
@@ -531,16 +539,26 @@ export class BookModel {
     this.d = d;
     this.group = new THREE.Group();
     this.group.name = 'book';
-    this.back = new THREE.Mesh(boardGeometry(d.Wc, d.Hc, d.bt, 1), [mats.cloth, mats.endpaper, mats.back]);
+    this.back = new THREE.Mesh(boardGeometry(d.Wc, d.Hc, d.bt, 1, null, true), [mats.cloth, mats.endpaper, mats.back]);
     this.back.position.set(d.jb + d.Wc / 2, 0, -d.bt / 2);
-    this.front = new THREE.Mesh(boardGeometry(d.Wc, d.Hc, d.bt, -1), [mats.cloth, mats.endpaper, mats.cover]);
+    this.front = new THREE.Mesh(boardGeometry(d.Wc, d.Hc, d.bt, -1, null, true), [mats.cloth, mats.endpaper, mats.cover]);
     this.front.position.set(d.jb + d.Wc / 2, 0, d.tp + d.bt / 2);
     this.front.rotation.y = Math.PI;
     this.block = new THREE.Mesh(blockGeometry(d), mats.edge);
     this.spine = new SpineMesh(d, mats.spine, mats.cloth, mats.headband);
     this.spine.update(Math.PI, 0);
+    this.enableShelfCulling();
     this.group.add(this.back, this.front, this.block, this.spine.mesh);
     if (this.spine.band) this.group.add(this.spine.band.mesh);
+  }
+
+  enableShelfCulling() {
+    this.spine.geometry.computeBoundingSphere();
+    this.spine.mesh.frustumCulled = true;
+    if (this.spine.band) {
+      this.spine.band.geometry.computeBoundingSphere();
+      this.spine.band.mesh.frustumCulled = true;
+    }
   }
 
   /** Its corners and the ends of its spine, knocked about by use. hurt: { wear, seed }. */
@@ -550,11 +568,12 @@ export class BookModel {
     if (this.hurt || hurt.wear > 0)
       for (const [m, fore] of [[this.back, 1], [this.front, -1]]) {
         m.geometry.dispose();
-        m.geometry = boardGeometry(Wc, Hc, bt, fore, hurt);
+        m.geometry = boardGeometry(Wc, Hc, bt, fore, hurt, true);
       }
     this.hurt = this.spine.hurt = hurt;
     this.spine.key = '';
     this.spine.update(Math.PI, 0);
+    this.enableShelfCulling();
   }
 
   /** Meshes used for picking on the shelf. */

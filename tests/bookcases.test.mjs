@@ -61,7 +61,7 @@ test('bookcase constants and injectable storage persistence', () => {
   assert.deepEqual(BOOKCASE_FRAMES, ['oak', 'painted', 'glass', 'none']);
   assert.equal(DEFAULT_BOOKCASE_ID, 'bc-default');
   assert.equal(DEFAULT_BOOKCASE_NAME, 'Main bookcase');
-  assert.equal(BOOKCASES_KEY, 'sparrr.bookcases');
+  assert.equal(BOOKCASES_KEY, 'folio.bookcases');
 
   const storage = makeMemoryStorage();
   assert.deepEqual(loadBookcases(storage), []);
@@ -392,7 +392,7 @@ test('backup & restore round-trip for NEW backups (with bookcases + empty bookca
   ];
 
   const payload = exportBookcasesPayload(bookcases, shelves);
-  const libJson = new Blob([JSON.stringify({ sparrr: 1, books, ...payload })], { type: 'application/json' });
+  const libJson = new Blob([JSON.stringify({ folio: 1, books, ...payload })], { type: 'application/json' });
   const archive = await zip([{ name: 'library.json', blob: libJson }]);
   const parts = await unzip(archive);
   const parsed = JSON.parse(await parts.get('library.json').text());
@@ -415,7 +415,7 @@ test('backup & restore round-trip for NEW backups (with bookcases + empty bookca
 test('backup & restore round-trip for LEGACY backups (no bookcases field) preserves all shelves and books', async () => {
   // Legacy backup: NO `bookcases` key, shelves lack `bookcaseId`
   const legacyLib = {
-    sparrr: 1,
+    folio: 1,
     shelves: [
       { id: 's-old-1', name: 'History' },
       { id: 's-old-2', name: 'Travel' },

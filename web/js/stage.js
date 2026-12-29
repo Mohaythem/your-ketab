@@ -18,6 +18,8 @@ const BEND = 11; // … and how gently the ground turns up into it
 
 const QUAD = `out vec2 vS;
 void main() { vS = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+const QUAD_FAR = `out vec2 vS;
+void main() { vS = position.xy; gl_Position = vec4(position.xy, 0.999, 1.0); }`;
 
 // where the ray through a pixel meets the ground or the wall
 const GROUND = /* glsl */ `
@@ -179,30 +181,8 @@ vec4 covers(vec4 A, vec4 B, vec3 p, vec2 dir, float el, vec2 s, float r) {
   float e0 = foot <= 0.02 ? -1.6 : atan(foot, f);
   return w * clamp((min(e1, el + s.y) - max(e0, el - s.y)) / (2.0 * s.y), 0.0, 1.0);
 }
-// Is this pixel behind a book? (A little in from its outline: this picture is coarse, and is smoothed as it's laid on.)
-bool behind(vec3 v) {
-  for (int i = 0; i < boxes; i++) {
-    vec4 A = boxA[i];
-    vec4 B = boxB[i];
-    if (B.y < 0.0 || B.x > 100.0) continue; // (a lamp; the boards themselves)
-    vec3 o = vec3(into(A, eye.xz - A.xy), eye.y - 0.5 * (B.z + B.w));
-    vec3 d = vec3(into(A, v.xz), v.y);
-    vec3 e = vec3(B.xy, 0.5 * (B.w - B.z));
-    e -= min(vec3(0.45), 0.4 * e);
-    d += mix(vec3(1e-5), vec3(-1e-5), vec3(lessThan(d, vec3(0.0))));
-    vec3 t0 = (-e * sign(d) - o) / d;
-    vec3 t1 = (e * sign(d) - o) / d;
-    if (min(t1.x, min(t1.y, t1.z)) > max(t0.x, max(t0.y, t0.z))) return true;
-  }
-  return false;
-}
 void main() {
   vec3 v = view();
-  if (behind(v)) {
-    outShare = vec4(0.5, 0.0, 0.0, 0.0);
-    outMirror = vec4(0.0);
-    return;
-  }
   vec3 n;
   float lies;
   vec3 p = groundAt(v, n, lies);
@@ -295,7 +275,7 @@ vec3 stageLamps(vec4 s, vec3 p) {
   vec3 a = flameC[0] * (s.g / 400.0);
   vec3 b = flameC[1].x + flameC[1].z > 0.0 ? flameC[1] * (s.b / 400.0) * lampWay(p) : vec3(0.0);
   // (a wall in the sun is darker than a page in it)
-  return beamOn > 0.5 ? sparrrLamp(a) + b * 0.74 : sparrrLamp(a + b);
+  return beamOn > 0.5 ? folioLamp(a) + b * 0.74 : folioLamp(a + b);
 }
 `;
 
@@ -306,9 +286,6 @@ export class Stage {
     this.fine = small();
     this.coarse = small(); // while the books rush past
     this.rush = false;
-    this.lastRushT = 0; // throttles heavy analytical PASS during rapid shelf motion
-    this._deferRush = false;
-    this._shelfRush = false;
     const v4 = () => Array.from({ length: MAX }, () => new THREE.Vector4());
     this.uniforms = {
       ...roomLight,
@@ -368,9 +345,10 @@ void main() {
     float lies;
     p = groundAt(view(), n, lies);
     for (int i = 0; i < 2; i++) {
-      float q = length(p.xz - feet[i].xz) / max(feet[i].w, 0.01);
+      if (feet[i].w <= 0.0) continue; // uniform control flow: safe for fwidth() in pastRims
+      float q = length(p.xz - feet[i].xz) / feet[i].w;
       float k = pastRims(i, q);
-      if (feet[i].w <= 0.0 || lies < 0.5 || abs(p.y - feet[i].y) > 0.5) continue;
+      if (lies < 0.5 || abs(p.y - feet[i].y) > 0.5) continue;
       // (and its shadow by the window's light: the same round, moved over by its height)
       float over = length(p.xz + keyDir.xz / max(keyDir.y, 0.1) * soles[i].z * feet[i].w - feet[i].xz) / feet[i].w - soles[i].x;
       s.r *= 1.0 - there[i] * max(0.94 * underSole(soles[i], q), 0.34 * (1.0 - smoothstep(-0.9, 0.9, over)));
@@ -381,22 +359,22 @@ void main() {
   vec3 lamps = stageLamps(s, p);
   vec3 day = levels * s.r * mix(vec3(0.95, 1.0, 1.06), vec3(1.0), smoothstep(0.35, 1.0, s.r)); // (cooler where the window's light doesn't reach)
   vec3 want = mix(paint * (day + lamps), vec3(0.03, 0.027, 0.023) * lamps, black) * (1.0 - s.a) + texture(tMirror, uv).rgb * (day + lamps) * s.a;
-  want = sparrrEase(want);
+  want = folioEase(want);
   want = mix(want * 12.92, 1.055 * pow(max(want, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, want));
   // as a veil over the page: what it darkens, and what it adds
   vec3 r = mix(vec3(1.0), want / max(under, vec3(1e-3)), step(1e-3, under));
   float m = min(1.0, min(r.r, min(r.g, r.b)));
   vec3 add = max(vec3(0.0), want - under * m);
-  float dither = (sparrrHash(gl_FragCoord.xy) - 0.5) / 255.0;
+  float dither = (folioHash(gl_FragCoord.xy) - 0.5) / 255.0;
   float veil = 1.0 - m;
   outColor = vec4(add + step(0.002, dot(add, vec3(1.0))) * dither, veil + step(0.002, veil) * dither) * strength;
 }`,
-        // (the first thing drawn, before the books: a veil, though it goes with the solid things)
-        { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor },
+        // (drawn at the end of the opaque pass behind all opaque books/planks via Early-Z, and before transparent titles/lamps)
+        { vertexShader: QUAD_FAR, transparent: false, depthTest: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor },
       ),
     );
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = -10;
+    this.mesh.renderOrder = 1;
     this.cam = new THREE.Camera();
     this.stale = true;
   }
@@ -410,13 +388,8 @@ void main() {
   /** The books rush past, too fast to see how fine their shade on the ground is: half as fine will do. */
   set rushing(on) {
     on = !!on;
-    if (this._deferRush) {
-      this._shelfRush = on;
-      return;
-    }
     if (on === this.rush) return;
     this.rush = on;
-    this.lastRushT = 0;
     this.stale = true;
     if (!on && this.app) this.app.invalidate();
   }
@@ -451,21 +424,11 @@ void main() {
     this.app.palette.under(u);
     u.levels.value.copy(roomLight.dome.value).divide(_day.set(...DAY.dome)).divideScalar(roomLight.dome.value.y / DAY.dome[1] || 1);
     if (!this.stale) return;
+    this.stale = false;
     const { width, height } = renderer.domElement;
     const small = this.rush ? this.coarse : this.fine;
     const w = Math.max(64, Math.round(Math.min(720, width / 4) / (this.rush ? 2 : 1)));
     const h = Math.max(64, Math.round((w * height) / width));
-    if (this.rush && small.width === w && small.height === h) {
-      const now = performance.now();
-      if (this.lastRushT && now - this.lastRushT < 32) {
-        [u.tShare.value, u.tMirror.value] = small.textures;
-        return;
-      }
-      this.lastRushT = now;
-    } else if (this.rush) {
-      this.lastRushT = performance.now();
-    }
-    this.stale = false;
     if (small.width !== w || small.height !== h) small.setSize(w, h);
     [u.tShare.value, u.tMirror.value] = small.textures;
     camera.updateMatrixWorld();

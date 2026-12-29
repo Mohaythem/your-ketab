@@ -360,7 +360,7 @@ function tableOf(lines) {
 }
 
 /**
- * A list of what is in the book, at its beginning: Sparrr makes its own, but the names in it say which lines are headings.
+ * A list of what is in the book, at its beginning: Folio makes its own, but the names in it say which lines are headings.
  * Returns { from, to (groups), heads: Map(group → level) } or null.
  */
 function contentsOf(groups, from) {

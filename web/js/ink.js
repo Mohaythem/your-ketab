@@ -75,7 +75,7 @@ const DEFAULTS = {
   yellow: { color: 'yellow', size: 1, pressure: 0.35, opacity: 1, tip: 'chisel', smooth: 0.35, lines: true },
   eraser: { size: 1 },
 };
-const LS_KEY = 'sparrr.ink.v1';
+const LS_KEY = 'folio.ink.v1';
 
 class InkSettings {
   constructor() {

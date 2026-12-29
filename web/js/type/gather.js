@@ -403,7 +403,7 @@ export function listedHeads(story) {
   if (n > 1) blocks.splice(at, e - at);
 }
 
-/** Sparrr makes a list of the chapters itself: one that is in the text goes. */
+/** Folio makes a list of the chapters itself: one that is in the text goes. */
 export function ownContents(story) {
   const { blocks } = story;
   const heads = new Set(blocks.filter((b) => b.k === 'h').map((b) => flat(said(b))));
@@ -427,7 +427,7 @@ export function noTitleTwice(story) {
   const [t, s, a] = [story.title, story.subtitle || '', story.author || ''].map(flat);
   const known = (k) => !k || [t, s, a, t + s, 'by' + a, t + 'by' + a, t + s + 'by' + a, 'von' + a, 'par' + a, 'di' + a].includes(k) || (k.length > 5 && t.length > 5 && (t.startsWith(k) || k.startsWith(t)) && Math.abs(k.length - t.length) < 40);
   let i = 0;
-  // (“The Tragedy of Hamlet, Prince of Denmark”, and nothing under it but who wrote it: Sparrr's own title page says so)
+  // (“The Tragedy of Hamlet, Prince of Denmark”, and nothing under it but who wrote it: Folio's own title page says so)
   const first = blocks[0] && blocks[0].k === 'h' ? flat(said(blocks[0])) : '';
   if (first && t.length > 3 && first.includes(t) && first.length < t.length + 60 && blocks[1] && blocks[1].k === 'h' && (blocks[2] || {}).k === 'h' && known(flat(said(blocks[1])))) blocks.splice(0, 1);
   while (i < blocks.length && i < 6 && blocks[i].k === 'h' && known(flat(said(blocks[i]))) && blocks.filter((b) => b.k === 'h').length > 1) blocks.splice(i, 1);

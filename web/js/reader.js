@@ -7,15 +7,17 @@ import { LV, NR } from './airleaf.js';
 import { NARC, STATIONS } from './block.js';
 import { BookLight } from './booklight.js';
 import { seedOf } from './years.js';
-import { END_OF_SKIN, END_TINT, dressOpenBook, lightUniforms, openBookMaterials } from './bookmats.js';
+import { dressOpenBook, END_OF_SKIN, END_TINT, fitPages, lightUniforms, openBookMaterials } from './bookmats.js';
 import { bookDims, makeBookMaterials, SHELF_SCALE } from './book3d.js';
 import { spineArt } from './stamping.js';
 import { bindingKind, bindingMaps } from './binding.js';
-import { firstInside, fromOf, leavesOf, moved, onRight, pageOf, pagesAt, spreadOf } from './leaves.js';
+import { firstInside, fromOf, leavesOf, moved, onRight, pageOf, pagesAt, spreadOf, startOf } from './leaves.js';
 import { FLAG, flagsOf, makeFlagMesh, flagMatrix, flagScreenBox, pickBox } from './markers.js';
+import { PageTextures } from './pagetex.js';
+import { Painter } from './painter.js';
 import { applyPaper } from './paper.js';
 import { InkLayer } from './ink.js';
-import { openPdf, renderQueue, readOutline } from './pdfdoc.js';
+import { openBookPdf, renderQueue, readOutline } from './pdfdoc.js';
 import * as pagestore from './pagestore.js';
 import { canvasTexture, standInPage } from './textures.js';
 import * as store from './store.js';
@@ -30,6 +32,7 @@ import { Thumbs } from './thumbs.js';
 import { clamp, lerp, seg, easeInOutCubic, easeOutCubic, easeInOutSine, smoothDamp, smoothstep } from './anim.js';
 
 // (s) A book opens a few leaves short of your place, as a hand opens it; those last ones fall over after the cover.
+const UP = new THREE.Vector3(0, 1, 0);
 const OPEN = { lift: 0.42, travelAt: 0.3, travel: 1.15, coverAt: 0.45, cover: 1.0, gapAt: 0.15, gap: 1.0, short: 3 };
 const CLOSE = { swing: 0.6, travelAt: 0.24, travel: 0.8, settleAt: 0.97, settle: 0.45, gapAt: 0.35, gap: 0.9, done: 1.47 };
 
@@ -98,6 +101,7 @@ export class Reader {
     if (this.model) return;
     const { app } = this;
     this.model = new OpenBook(openBookMaterials(app.shared.edges));
+    this.carrier = new PageTextures(app.renderer, app.maxAniso);
     this.leafGroup = new THREE.Group();
     this.model.group.add(this.leafGroup);
     for (let i = 0; i < 3; i++) this.pool.push(new Leaf(app.shared.paper));
@@ -112,15 +116,25 @@ export class Reader {
     });
   }
 
-  /** … and its shaders compiled, while nothing else is going on: the first book then opens without a hitch. */
+  /** … and its shaders compiled, while nothing else is going on: the first book then opens without a hitch. One
+   * material a frame, pausing if the user starts moving the shelf or opens a book so shader compilation never stalls
+   * active motion. */
   async warm() {
     if (this.model) return;
     this.prepare();
     const { app } = this;
-    const g = new THREE.Group();
     const leaf = this.pool[0];
-    for (const m of [leaf.restMat, leaf.airMat, ...Object.values(this.model.mats)]) g.add(new THREE.Mesh(leaf.geometry, m));
-    await app.renderer.compileAsync(g, app.camera, app.scene).catch(() => {});
+    fitPages(app.shared.paper);
+    for (const m of [...leaf.restMat, ...leaf.airMat, ...Object.values(this.model.mats)]) {
+      while (!this.active && (app.shelf.dragging || app.shelf.gliding || Math.abs(app.shelf.pv.v) > 0.08)) {
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      if (this.active) return;
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(leaf.geometry, m));
+      await app.renderer.compileAsync(g, app.camera, app.scene).catch(() => {});
+      await new Promise((next) => requestAnimationFrame(() => next()));
+    }
   }
 
 
@@ -134,6 +148,7 @@ export class Reader {
     const slot = new THREE.Group();
     slot.scale.setScalar(SHELF_SCALE);
     slot.position.set(0, -1.5, -24);
+    if (meta.rtl) slot.rotation.y = Math.PI;
     const tex = { spine: spineArt(meta, meta.look, d.arc, d.Hc, d.T + 0.35, app.maxAniso) };
     const mats = makeBookMaterials(meta.look, tex, app.shared, d, pr);
     const entry = {
@@ -165,7 +180,7 @@ export class Reader {
     this.nearSpot = near && this.spreadWith(near.page) === saved ? { ...near, s: saved, side: this.sideWith(near.page) } : null;
     this.finger = at != null && saved > 0 && saved !== this.sTarget ? { s: saved, side: this.meta.side ?? (this.nearSpot ? this.nearSpot.side : 0), spot: this.nearSpot } : null;
     this.jumpLanded = at != null ? this.sTarget : null;
-    this.s = Math.max(0, this.sTarget - OPEN.short);
+    this.s = this.meta.rtl ? Math.min(startOf(this.meta), this.sTarget + OPEN.short) : Math.max(0, this.sTarget - OPEN.short);
     this.flights.length = 0;
     this.lifted = this.fan = null;
     this.hover.target = this.hover.amount = 0;
@@ -178,6 +193,7 @@ export class Reader {
     this.pages = new Map();
     this.doc = null;
     this.docs = []; // (a heavy scan's pages are unpacked by two: pages.js)
+    this.painters = []; // … or painted by others (painter.js)
     this.kept = null;
     this.heavy = false;
     const visit = (this.visit = {}); // this opening of a book: what comes back from an earlier one is dropped
@@ -191,7 +207,7 @@ export class Reader {
     const { cover, back, spine, cloth } = entry.mats;
     this.prepare();
     const book = this.model;
-    book.use(d, { cover, back, spine, cloth, hurt: entry.model.hurt });
+    book.use(d, { cover: this.meta.rtl ? back : cover, back: this.meta.rtl ? cover : back, spine, cloth, hurt: entry.model.hurt });
     book.group.position.copy(d.center).multiplyScalar(-1);
     this.root.add(book.group);
     this.reach = OpenBook.reach(d);
@@ -240,22 +256,18 @@ export class Reader {
       this.heavy = true;
       this.prefetchSpread(this.sTarget, 0); // (those there are, already)
     });
-    const extBlob = app.externalBlobs && app.externalBlobs.get(this.meta.id);
-    Promise.all([extBlob ? Promise.resolve(extBlob) : store.getFile(this.meta.id), known])
-      .then(([blob]) => {
-        if (!blob) throw new Error('The PDF file for this book is missing.');
-        return blob.arrayBuffer();
-      })
-      .then((buf) => openPdf(buf))
-      .then((doc) => {
-        if (!this.active || this.visit !== visit) {
-          doc.destroy();
-          return;
-        }
+    Promise.all([this.bringDoc(), known])
+      .then(([[doc, blob]]) => {
+        if (!this.active || this.visit !== visit) return this.letDocsGo([doc], []);
         this.doc = doc;
         this.docs = [doc];
         this.readText(doc);
-        if (this.meta.size / d.pages > 24e3) this.moreHands(); // (pictures of pages, then)
+        // Hire the off-thread painter in parallel without ever blocking initial page rendering
+        Painter.hire(blob, this.meta).then((painter) => {
+          if (!this.active || this.visit !== visit) return painter && painter.leave();
+          if (painter) this.painters.push(painter);
+          if (this.meta.size / d.pages > 24e3) this.moreHands(); // (pictures of pages, then)
+        });
         // your place first, then the pages seen while opening
         this.prefetchSpread(this.sTarget, 0);
         this.requestPage(d.from + 1, 1);
@@ -276,6 +288,20 @@ export class Reader {
     app.ui.setReading(true, this);
     this.updateBar();
     app.invalidate();
+  }
+
+
+  /** Its PDF document and raw file blob: [doc, blob]. */
+  async bringDoc() {
+    const extBlob = this.app.externalBlobs && this.app.externalBlobs.get(this.meta.id);
+    const blob = extBlob || (await store.getFile(this.meta.id));
+    if (!blob) throw new Error('The PDF file for this book is missing.');
+    const doc = await openBookPdf(await blob.arrayBuffer(), this.meta);
+    return [doc, blob];
+  }
+  letDocsGo(docs, painters) {
+    for (const doc of docs) doc.destroy();
+    for (const painter of painters) painter.leave();
   }
 
 
@@ -310,6 +336,7 @@ export class Reader {
     this.poses.from.pos.copy(this.root.position);
     this.poses.from.quat.copy(this.root.quaternion);
     this.poses.from.scale = this.root.scale.x;
+    this.twist(this.poses.from, this.openness, true);
     this.app.clearPeek();
     this.app.ui.setReading(false, this);
     this.app.invalidate();
@@ -347,6 +374,7 @@ export class Reader {
     this.s = this.sTarget;
     this.tl = 99;
     this.update(0, app.clock);
+    this.updateBar(); // (it was three leaves short of your place)
     // (it never swung open: the light it lies in, all at once)
     this.placeLightFrame();
     this.rigNow();
@@ -373,6 +401,7 @@ export class Reader {
   /** `again`: only to be opened anew. */
   finishClose(again = false) {
     const app = this.app;
+    this.lightBack(); // (or the next book would lie in light from below)
     for (const leaf of this.leafOf.values()) this.releaseLeaf(leaf);
     this.leafOf.clear();
     this.root.remove(this.model.group);
@@ -383,9 +412,11 @@ export class Reader {
     this.blankPaper.dispose();
     for (const rec of this.pages.values()) rec.tex && rec.tex.dispose();
     this.pages.clear();
+    if (this.carrier) this.carrier.clear();
     renderQueue.cancelWhere((j) => j.key.startsWith(this.meta.id + ':'));
-    for (const doc of this.docs) doc.destroy();
+    this.letDocsGo(this.docs, this.painters);
     this.docs = [];
+    this.painters = [];
     this.doc = this.visit = null;
     this.dropThumbs();
     this.text = this.nums = null;
@@ -433,6 +464,23 @@ export class Reader {
   }
 
 
+  /**
+   * A book read from right to left has its front cover on the other side: it stands shown from behind (shelf.js), and as it
+   * opens it turns round its spine just as fast as its boards part. So its leaves stay where they are, and the cover swings
+   * open to the right. `pose` is how it would lie if it were open; back: the other way round.
+   */
+  twist(pose, open, back = false) {
+    if (!this.meta.rtl) return pose;
+    const a = -Math.PI * (1 - open) * (back ? -1 : 1);
+    const { center } = this.d;
+    _v.set(-center.x, 0, 0);
+    _w.copy(_v).applyAxisAngle(UP, a);
+    pose.pos.add(_v.sub(_w).multiplyScalar(pose.scale).applyQuaternion(pose.quat));
+    pose.quat.multiply(_q.setFromAxisAngle(UP, a));
+    return pose;
+  }
+
+
   liftPose(out) {
     this.shelfPose(out);
     out.pos.y += 1.5;
@@ -463,27 +511,27 @@ export class Reader {
     if (this.phase === 'opening') {
       busy = true;
       const tl = this.tl;
-      this.shelfPose(P.a);
-      this.liftPose(P.b);
+      this.twist(this.shelfPose(P.a), 0, true);
+      this.twist(this.liftPose(P.b), 0, true);
       this.readPose(P.c);
       blendPose(P.out, P.a, P.b, seg(tl, 0, OPEN.lift, easeOutCubic));
       const way = seg(tl, OPEN.travelAt, OPEN.travel, easeInOutCubic);
       blendPose(P.out, P.out, P.c, way);
-      this.applyPose(P.out);
       open = seg(tl, OPEN.coverAt, OPEN.cover, easeInOutSine);
+      this.applyPose(this.twist(P.out, open));
       this.app.shelf.openGap = seg(tl, OPEN.gapAt, OPEN.gap, easeInOutCubic);
       this.app.stage.strength = 1 - way; // (off the shelf: it's the table under it now, openbook.js)
     } else if (this.phase === 'closing') {
       busy = true;
       const tl = this.tl;
       open = this.closeFrom * (1 - seg(tl, 0, CLOSE.swing, easeInOutCubic));
-      this.liftPose(P.b);
-      this.shelfPose(P.a);
+      this.twist(this.liftPose(P.b), 0, true);
+      this.twist(this.shelfPose(P.a), 0, true);
       const way = seg(tl, CLOSE.travelAt, CLOSE.travel, easeInOutCubic);
       blendPose(P.out, P.from, P.b, way);
       this.app.stage.strength = way;
       blendPose(P.out, P.out, P.a, seg(tl, CLOSE.settleAt, CLOSE.settle, easeOutCubic));
-      this.applyPose(P.out);
+      this.applyPose(this.twist(P.out, open));
       this.app.shelf.openGap = 1 - seg(tl, CLOSE.gapAt, CLOSE.gap, easeInOutCubic);
       if (tl >= CLOSE.done) {
         this.finishClose();
@@ -556,6 +604,7 @@ export class Reader {
     this.lightStale = true;
     this.side = this.sideOf(this.sTarget, this.side);
     this.home();
+    this.updateBar(); // (one page in view, or both)
     if (this.sTarget !== this.s) this.jump(this.sTarget);
     // closed while you were close to a page: back to that spot
     if (this.nearSpot && this.jumpLanded == null) this.toSpot(this.nearSpot, true);
@@ -563,6 +612,36 @@ export class Reader {
 
 
   // =============================================================== light
+  /** The lights as they stand round a book that lies open. */
+  lightBack() {
+    const home = this.lightHome;
+    if (!home) return;
+    const U = lightUniforms;
+    U.keyDir.value.copy(home.key);
+    [U.flameP0.value, U.flameP1.value].forEach((v, i) => v.set(home.at[i].x, home.at[i].y, home.at[i].z, v.w));
+    U.turnV.value.set(1, 0);
+    this.lightHome = null;
+  }
+
+  /** While a book read from the right turns round its spine (twist), the lights stay where they are: seen from it, they turn. */
+  turnLight() {
+    const U = lightUniforms;
+    const all = [U.flameP0.value, U.flameP1.value];
+    if (this.openness >= 1) return this.lightBack();
+    const home = (this.lightHome ||= { key: U.keyDir.value.clone(), at: all.map((v) => new THREE.Vector3(v.x, v.y, v.z)) });
+    const a = Math.PI * (1 - this.openness);
+    U.keyDir.value.copy(home.key).applyAxisAngle(UP, a);
+    U.turnV.value.set(Math.cos(a), Math.sin(a));
+    const z = this.d.center.z;
+    all.forEach((v, i) => {
+      _v.copy(home.at[i]);
+      _v.z -= z;
+      _v.applyAxisAngle(UP, a);
+      v.set(_v.x, _v.y, _v.z + z, v.w);
+    });
+  }
+
+
   /**
    * The light the book lies in is worked out for how it lies (lightfield.js), a few milliseconds every frame, and
    * shown when it's done. While covers or a block of leaves swing, the pages' own light is worked out every frame.
@@ -570,7 +649,8 @@ export class Reader {
   updateLight() {
     const book = this.model;
     const air = this.flights.length || this.lifted || this.fan;
-    if (this.openness < 1) book.lightPages();
+    if (this.meta.rtl) this.turnLight();
+    if (this.openness < 1) this.meta.rtl ? book.lightStill(book.hL, book.hR) : book.lightPages();
     else if (this.rigStale || (this.lightStale && !air)) {
       this.rigStale = this.lightStale = false;
       book.relight();
@@ -616,6 +696,7 @@ export class Reader {
   repaint() {
     this.flew = true;
     if (this.model) this.model.shade.on = true;
+    if (this.carrier) this.carrier.restore();
     if (!this.active) return;
     for (const rec of this.pages.values()) rec.tex && rec.tex.dispose();
     this.pages.clear();
@@ -629,6 +710,7 @@ export class Reader {
     this.placeLightFrame();
     this.rigNow();
     this.setTable();
+    fitPages(this.app.shared.paper);
     if (this.sheets.length || this.flew) this.model.fly(renderer, this.sheets);
     this.flew = this.sheets.length > 0;
     const g = this.model.group;

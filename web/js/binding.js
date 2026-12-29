@@ -24,7 +24,7 @@ export const bindingKind = (look) => (look && BINDINGS[look.material] ? look.mat
 /** What new books are bound in (the last "use for all books" choice). */
 export function defaultBinding() {
   try {
-    const k = localStorage.getItem('sparrr.binding');
+    const k = localStorage.getItem('folio.binding');
     return BINDINGS[k] ? k : 'cloth';
   } catch {
     return 'cloth';
@@ -32,7 +32,7 @@ export function defaultBinding() {
 }
 export function setDefaultBinding(kind) {
   try {
-    localStorage.setItem('sparrr.binding', kind);
+    localStorage.setItem('folio.binding', kind);
   } catch {
     /* not remembered */
   }
@@ -95,7 +95,7 @@ void main() {
 
 // ------------------------------------------------------------------ the shader
 const VERT = /* glsl */ `
-attribute float sparrrOcc; // what a spine's own folds take of the light (book3d.js)
+attribute float folioOcc; // what a spine's own folds take of the light (book3d.js)
 varying vec3 vP;
 varying vec3 vN;
 varying vec2 vUv;
@@ -112,7 +112,7 @@ void main() {
   vP = w.xyz;
   vN = mat3(modelMatrix) * normal;
   vUv = uv;
-  vOcc = sparrrOcc;
+  vOcc = folioOcc;
 #ifdef TINTED
   vTint = color;
 #endif
@@ -188,7 +188,7 @@ void main() {
     float l = a.r / 0.74;
     float l0 = l;
     float which = N.y > 0.5 ? 0.0 : N.y < -0.5 ? 1.0 : 2.0;
-    base *= sparrrEdges(cm.x / face.x * 12.0, past.w - vUv.y * 128.0, which, page.xy, past, page.z, l);
+    base *= folioEdges(cm.x / face.x * 12.0, past.w - vUv.y * 128.0, which, page.xy, past, page.z, l);
     base *= l / max(l0, 0.05);
   }
 #endif
@@ -225,16 +225,16 @@ void main() {
     // light, damp and dust
     float dull = years.y * (0.35 + 0.65 * z.r);
     float gold = stamp * smoothstep(0.18, 0.32, base.r) * step(base.g * 1.2, base.r) * step(base.b * 1.5, base.g);
-    base = mix(base, sparrrSunned(base, years.y * sun), 1.0 - gold);
+    base = mix(base, folioSunned(base, years.y * sun), 1.0 - gold);
     base *= mix(vec3(1.0), vec3(0.74, 0.62, 0.45), gold * dull);
     base *= mix(vec3(1.0), vec3(0.9, 0.82, 0.66), years.y * (0.3 + 0.5 * z.r) * (1.0 - gold)); // (and the brown of old dust)
     base *= 1.0 - (0.09 * years.y + 0.08 * years.x) * smoothstep(0.35, 0.95, z.r) * (1.0 - gold);
     base = mix(base, base * 1.25 + vec3(0.05, 0.046, 0.038), years.y * 0.45 * z.b * (1.0 - stamp));
     // rubbed
-    vec2 rub = sparrrRub(years.x, d, c, extra, s.a, z);
+    vec2 rub = folioRub(years.x, d, c, extra, s.a, z);
     rub.x *= 1.0 - 0.5 * stamp;
-    base = mix(base, sparrrUnder(dye, leather) * (0.72 + 0.4 * z.a + 0.3 * (s.a - 0.5)), rub.x * (0.62 + 0.3 * z.a));
-    base = mix(base, SPARRR_BOARD * (0.75 + 0.5 * z.a), rub.y);
+    base = mix(base, folioUnder(dye, leather) * (0.72 + 0.4 * z.a + 0.3 * (s.a - 0.5)), rub.x * (0.62 + 0.3 * z.a));
+    base = mix(base, FOLIO_BOARD * (0.75 + 0.5 * z.a), rub.y);
     stamp *= 1.0 - rub.y;
     matt = max(rub.y, rub.x * leather * 0.7);
     flat1 = 0.45 * rub.x;
@@ -282,7 +282,7 @@ void main() {
   E *= keep;
 #ifdef BY_THE_PAGE
   float strong = max(E.r, max(E.g, E.b));
-  E = sparrrAdapt(E);
+  E = folioAdapt(E);
   glint *= max(E.r, max(E.g, E.b)) / max(strong, 1e-3);
 #endif
 #ifdef GROUND
@@ -294,7 +294,7 @@ void main() {
     vec4 lay = texture2D(tShare, at);
     vec3 l0 = flameC[0] * (lay.g / 400.0);
     vec3 l1 = flameC[1].x + flameC[1].z > 0.0 ? flameC[1] * (lay.b / 400.0) * lampWay(vP) : vec3(0.0);
-    vec3 on = levels * lay.r + (beamOn > 0.5 ? sparrrLamp(l0) + l1 : sparrrLamp(l0 + l1));
+    vec3 on = levels * lay.r + (beamOn > 0.5 ? folioLamp(l0) + l1 : folioLamp(l0 + l1));
     float up = smoothstep(0.1, 0.9, N.y);
     glint *= mix(1.0, min(1.0, (on.r + 1e-3) / (E.r + 1e-3)), up);
     E = mix(E, on, up);
@@ -309,14 +309,14 @@ void main() {
   vec3 R = reflect(-V, n);
   float ar = atan(R.x, R.z + 1e-5);
   float seen = smoothstep(gate.x - 0.2, gate.x + 0.2, ar) * (1.0 - smoothstep(gate.y - 0.2, gate.y + 0.2, ar)) * keep;
-  vec3 mirror = sparrrRoomEnv(R, rough) * mix(0.25, 1.0, seen);
+  vec3 mirror = folioRoomEnv(R, rough) * mix(0.25, 1.0, seen);
 #ifdef GROUND
   mirror = mix(mirror, books.rgb, books.a);
 #endif
   vec2 f = brdf(0.04, rough, nv);
   c += (mirror * (0.04 * f.x + f.y) + 0.04 * glint) * mix(feel.w, 0.45, stamp) * (1.0 - shine);
   if (shine > 0.0) c = mix(c, base * (0.58 * E + 0.8 * mirror + 1.2 * glint), shine);
-  gl_FragColor = vec4(sparrrOut(c), opacity);
+  gl_FragColor = vec4(folioOut(c), opacity);
 }`;
 
 /**

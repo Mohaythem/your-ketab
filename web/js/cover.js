@@ -17,11 +17,35 @@ const SAME = 13; // colours this near (in Lab) are the same paper: older leaves 
 const LINES = 0.2; // the share of a page's height that lines of print must fill
 
 // ------------------------------------------------------------------ looking at a page
+// What a canvas holds, read back once however often it is looked at: the same cover is looked at four times over, and
+// to read a canvas the graphics chip drew is to wait for it (the browser warns of it too).
+// A canvas says nothing when it is drawn on again, and to ask its pixels whether they changed is the very readback
+// this avoids — so a canvas looked at here must not be redrawn at the same size between looks. Every caller today
+// hands over a canvas made for the one cover and shrinks it to 1×1 after (a new size is read afresh below); whoever
+// one day redraws one at the same size must say so with forgetPixels, or the old cover will be judged again.
+const held = new WeakMap(); // canvas → { w, h, px }
+
+/** This canvas has been drawn on again at the same size: what was read from it is no longer what it holds. */
+export function forgetPixels(canvas) {
+  held.delete(canvas);
+}
+
+function pixels(canvas) {
+  const W = canvas.width;
+  const H = canvas.height;
+  let r = held.get(canvas);
+  if (!r || r.w !== W || r.h !== H) {
+    r = { w: W, h: H, px: canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data };
+    held.set(canvas, r);
+  }
+  return r.px;
+}
+
 /** A canvas made small, each pixel the mean of what it covers: { w, h, px: Float32 r g b … } */
 function shrunk(canvas, w) {
   const W = canvas.width;
   const H = canvas.height;
-  const src = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  const src = pixels(canvas);
   w = Math.min(w, W);
   const h = Math.max(8, Math.round((H / W) * w));
   const px = new Float32Array(w * h * 3);

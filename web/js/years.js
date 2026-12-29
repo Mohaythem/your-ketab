@@ -37,53 +37,53 @@ vec3 rnd(vec3 p) { return vec3(mixed(uvec3(ivec3(floor(p)) + 65536)) >> 8u) / 16
 `;
 export const NOISE_GLSL = /* glsl */ `
 // white noise without sin(): the sin-based hash turns into visible patterns on some mobile GPUs
-float sparrrHash(vec2 p) {
+float folioHash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
 }
-float sparrrNoise(vec2 p) {
+float folioNoise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = p - i;
   f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(sparrrHash(i), sparrrHash(i + vec2(1.0, 0.0)), f.x), mix(sparrrHash(i + vec2(0.0, 1.0)), sparrrHash(i + vec2(1.0, 1.0)), f.x), f.y);
+  return mix(mix(folioHash(i), folioHash(i + vec2(1.0, 0.0)), f.x), mix(folioHash(i + vec2(0.0, 1.0)), folioHash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 `;
 /** GLSL. Needs NOISE_GLSL. */
 export const YEARS_GLSL = /* glsl */ `
 // Stains take light out as dyes do: twice as much of one squares what is left. So a faint one is yellow, a strong one
 // brown, without anyone choosing the colours. How much of each part of the light one measure of it takes:
-vec3 sparrrStain(float tone, float fox, float grime) {
+vec3 folioStain(float tone, float fox, float grime) {
   return exp(-(tone * vec3(0.1, 0.275, 0.63) + fox * vec3(0.19, 0.5, 0.98) + grime * vec3(0.31, 0.37, 0.47)));
 }
 // How much leaf k of n was handled, 0 … 1: more at the front, and wherever the book was read again.
-float sparrrUsed(float k, float n, float seed) {
-  float slow = sparrrNoise(vec2(k * 0.019 + seed * 91.7, 3.3));
-  float near = sparrrNoise(vec2(k * 0.17 + seed * 37.1, 8.1));
+float folioUsed(float k, float n, float seed) {
+  float slow = folioNoise(vec2(k * 0.019 + seed * 91.7, 3.3));
+  float near = folioNoise(vec2(k * 0.17 + seed * 37.1, 8.1));
   float front = exp(-max(0.0, k) / (4.0 + 0.05 * n));
   return clamp(0.22 + 0.85 * smoothstep(0.3, 0.8, slow) + 0.3 * front + 0.5 * (near - 0.5), 0.05, 1.0);
 }
 // The cut edges of the leaves. x: cm along (from the spine, or from the foot), k: which leaf, face: 0 head, 1 tail, 2
 // fore-edge; size: a page; years: toning, foxing, wear, how many leaves; l: the stack's own light and dark.
-vec3 sparrrEdges(float x, float k, float face, vec2 size, vec4 years, float seed, inout float l) {
+vec3 folioEdges(float x, float k, float face, vec2 size, vec4 years, float seed, inout float l) {
   float n = years.w;
   // single leaves and whole sections took the air differently
-  float leaf = sparrrNoise(vec2(k * 0.83, x * 0.16 + 5.0 * face));
-  float part = sparrrNoise(vec2(k * 0.07 + seed * 50.0, 1.7 + face));
-  float cloud = sparrrNoise(vec2(x * 0.55 + seed * 20.0, k * 0.035 + 9.0 * face));
+  float leaf = folioNoise(vec2(k * 0.83, x * 0.16 + 5.0 * face));
+  float part = folioNoise(vec2(k * 0.07 + seed * 50.0, 1.7 + face));
+  float cloud = folioNoise(vec2(x * 0.55 + seed * 20.0, k * 0.035 + 9.0 * face));
   float tone = years.x * (0.75 + 0.5 * leaf + 0.55 * (part - 0.5) + 0.45 * (cloud - 0.5));
   // dust settles on the head
   float dust = years.x * (face < 0.5 ? 0.75 + 0.5 * cloud : 0.12);
   // spots go over several leaves at once
-  float f = 0.6 * sparrrNoise(vec2(x * 7.0 + seed * 70.0, k * 0.3)) + 0.4 * sparrrNoise(vec2(x * 17.0, k * 0.8));
-  f *= sparrrNoise(vec2(x * 0.9 + 4.0, k * 0.03 + seed * 30.0));
+  float f = 0.6 * folioNoise(vec2(x * 7.0 + seed * 70.0, k * 0.3)) + 0.4 * folioNoise(vec2(x * 17.0, k * 0.8));
+  f *= folioNoise(vec2(x * 0.9 + 4.0, k * 0.03 + seed * 30.0));
   float fox = years.y * 0.42 * smoothstep(0.36, 0.62, f);
   // hands: along the fore-edge, below the middle most, on the leaves that were read
-  float used = sparrrUsed(k, n, seed);
+  float used = folioUsed(k, n, seed);
   float held = face > 1.5 ? 0.3 + 1.25 * exp(-pow((x / size.y - 0.37) / 0.19, 2.0)) : 0.22 + 0.5 * smoothstep(0.45, 1.0, x / size.x);
   float grime = years.z * held * used * (0.65 + 0.7 * cloud) * (0.8 + 0.4 * leaf);
   l = pow(max(l, 0.05), 1.0 + 0.9 * years.z * used + 0.3 * years.x); // (frayed leaves lie less close)
-  return sparrrStain(tone, fox, 1.3 * grime + 0.6 * dust);
+  return folioStain(tone, fox, 1.3 * grime + 0.6 * dust);
 }
 `;
 
@@ -95,7 +95,7 @@ uniform sampler2D tScuff;
 // How far a spot is rubbed: x, the threads that have lost their colour; y, worn through to the board. W: the book's wear;
 // d, c: how far it is from an edge and from a corner (cm); extra: rubbed there besides; h: how high the thread or grain
 // stands there. What stands up goes first.
-vec2 sparrrRub(float W, float d, float c, float extra, float h, vec4 z) {
+vec2 folioRub(float W, float d, float c, float extra, float h, vec4 z) {
   // (nothing is rubbed along a neat line: both distances waver)
   d *= 0.45 + 1.1 * z.r;
   c = max(0.0, c * (0.55 + 0.9 * z.r) + 0.3 * (z.a - 0.5));
@@ -103,15 +103,15 @@ vec2 sparrrRub(float W, float d, float c, float extra, float h, vec4 z) {
   return vec2(smoothstep(-0.28, 0.28, m - 1.32 + h), smoothstep(1.62, 1.86, m + 0.7 * (z.a - 0.5) - 0.25 * h));
 }
 // what is under the colour: the undyed middle of the yarn, or raw hide. (A pale cloth gets dirty rather than paler)
-vec3 sparrrUnder(vec3 dye, float leather) {
+vec3 folioUnder(vec3 dye, float leather) {
   float l = dot(dye, vec3(0.2126, 0.7152, 0.0722));
   vec3 cloth = mix(mix(dye * 1.15, vec3(0.42, 0.365, 0.285), 0.42), dye * vec3(0.66, 0.62, 0.55), smoothstep(0.22, 0.5, l));
   vec3 hide = mix(mix(dye, vec3(0.4, 0.24, 0.125), 0.62), dye * vec3(0.7, 0.6, 0.48), smoothstep(0.22, 0.5, l));
   return mix(cloth, hide, leather);
 }
-const vec3 SPARRR_BOARD = vec3(0.34, 0.285, 0.21); // grey pasteboard
+const vec3 FOLIO_BOARD = vec3(0.34, 0.285, 0.21); // grey pasteboard
 // years of daylight on it
-vec3 sparrrSunned(vec3 c, float sun) {
+vec3 folioSunned(vec3 c, float sun) {
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   return mix(c, mix(c, vec3(l), 0.4) * vec3(1.32, 1.22, 1.02) + vec3(0.035, 0.03, 0.02), sun);
 }
@@ -197,7 +197,7 @@ ${HASH}
 ${NOISE_GLSL}
 ${YEARS_GLSL}
 // how much this leaf was handled
-float worn() { return K.y * (0.6 + 0.4 * sparrrUsed(leaf.x, leaf.y, leaf.z)); }
+float worn() { return K.y * (0.6 + 0.4 * folioUsed(leaf.x, leaf.y, leaf.z)); }
 #define cloudAt(p) texture2D(tCloud, p)
 `;
 

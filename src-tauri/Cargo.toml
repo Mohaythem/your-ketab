@@ -1,6 +1,6 @@
 [package]
 name = "your-ketab"
-version = "0.2.92"
+version = "0.3.0"
 description = "Your Ketab — 3D Desktop Bookshelf and Reader"
 authors = ["Your Ketab"]
 edition = "2021"
@@ -30,6 +30,7 @@ futures-util = "0.3"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

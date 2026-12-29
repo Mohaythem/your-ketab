@@ -14,7 +14,7 @@ import { $, choose, esc, field, fill, slider, typing } from './ui-common.js';
 import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 import { folderHintOf, loadRecent } from './recent.js';
 
-const INDEX_CLOSED_KEY = 'sparrr.indexClosed';
+const INDEX_CLOSED_KEY = 'folio.indexClosed';
 function loadIndexClosed() {
   try {
     const raw = JSON.parse(localStorage.getItem(INDEX_CLOSED_KEY) || '[]');
@@ -29,7 +29,7 @@ function saveIndexClosed(set) {
   } catch {}
 }
 
-const APP_VERSION = '0.2.92';
+const APP_VERSION = '0.3.0';
 const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
 const friendlyUpdateError = (err, fallback) => {
   const raw = (typeof err === 'string' ? err : err?.message || '').trim();
@@ -84,7 +84,7 @@ export class PanelUI {
       if (!this.panelMode) return;
       const t = e.target;
       if (!t || this.panel.contains(t)) return;
-      if (t.closest && t.closest('#now-btn, #find-btn, #details-btn, #type-btn, #settings-btn, #bar-name, #find-what, .pop, dialog, [role="dialog"], #toast')) return;
+      if (t.closest && t.closest('#now-btn, #find-btn, #details-btn, #type-btn, #settings-btn, #bar-name, #find-what, #win-drag, .win-btn, .pop, dialog, [role="dialog"], #toast')) return;
       this.closePanel();
     });
   }

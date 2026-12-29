@@ -1,0 +1,21 @@
+Your Ketab
+A 3D desktop bookshelf and reader for your own books.
+
+Built on Folio, Copyright (C) 2026 proclus381 (https://github.com/proclus381/folio)
+Your Ketab, Copyright (C) 2026 the Your Ketab authors.
+
+Your Ketab is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License,
+version 3, as published by the Free Software Foundation. The licence is in the file LICENSE.
+
+Your Ketab is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+
+These parts come from others and keep their own licences:
+
+  web/vendor/three    three.js, MIT License (web/vendor/three/LICENSE)
+  web/vendor/pdf-lib  pdf-lib, MIT License (web/vendor/pdf-lib/LICENSE.md)
+  web/vendor/pdfjs    PDF.js, Apache License 2.0 (web/vendor/pdfjs/LICENSE); its character maps and standard fonts have
+                      licences of their own (web/vendor/pdfjs/cmaps/LICENSE, web/vendor/pdfjs/standard_fonts/LICENSE_*)
+  web/fonts           the interface's typefaces, SIL Open Font License 1.1 (web/fonts/LICENSE-*.txt)
+  web/assets/type     the books' typefaces and word division: see web/assets/type/LICENSES.txt

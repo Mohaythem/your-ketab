@@ -1,33 +1,33 @@
-/* Sparrr's interface. The room is the page: a wall, a shelf, the book you are reading. Controls stand at its edges and step
+/* Folio's interface. The room is the page: a wall, a shelf, the book you are reading. Controls stand at its edges and step
    aside while you read. They are set in the system's own type; the serif is for the titles of books. Choices are shown
    as what they are (a lamp, a sheet of paper, a piece of cloth), so there is little to read. */
 
 @font-face {
-  font-family: 'Sparrr Serif';
-  src: url('../fonts/sparrr-serif.woff2') format('woff2');
+  font-family: 'Folio Serif';
+  src: url('../fonts/folio-serif.woff2') format('woff2');
   font-display: swap;
 }
 @font-face {
-  font-family: 'Sparrr Serif';
+  font-family: 'Folio Serif';
   font-style: italic;
-  src: url('../fonts/sparrr-serif-italic.woff2') format('woff2');
+  src: url('../fonts/folio-serif-italic.woff2') format('woff2');
   font-display: swap;
 }
 /* (the great titles over the shelf, which the canvas draws: js/titles.js) */
 @font-face {
-  font-family: 'Sparrr Display';
-  src: url('../fonts/sparrr-display.woff2') format('woff2');
+  font-family: 'Folio Display';
+  src: url('../fonts/folio-display.woff2') format('woff2');
   font-display: swap;
 }
 @font-face {
-  font-family: 'Sparrr Display';
+  font-family: 'Folio Display';
   font-style: italic;
-  src: url('../fonts/sparrr-display-italic.woff2') format('woff2');
+  src: url('../fonts/folio-display-italic.woff2') format('woff2');
   font-display: swap;
 }
 @font-face {
-  font-family: 'Sparrr Caps';
-  src: url('../fonts/sparrr-caps.woff2') format('woff2');
+  font-family: 'Folio Caps';
+  src: url('../fonts/folio-caps.woff2') format('woff2');
   font-display: swap;
 }
 @font-face {
@@ -40,12 +40,17 @@
   --bg: #e6e3db;
   --fg: #1a1917;
   --ui: -apple-system, BlinkMacSystemFont, system-ui, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
-  --serif: 'Sparrr Serif', 'IBM Plex Sans Arabic', 'Iowan Old Style', Georgia, serif;
+  --serif: 'Folio Serif', 'IBM Plex Sans Arabic', 'Iowan Old Style', Georgia, serif;
   --flag: #d3252e;
   --t: env(safe-area-inset-top, 0px);
   --b: env(safe-area-inset-bottom, 0px);
   --l: env(safe-area-inset-left, 0px);
   --r: env(safe-area-inset-right, 0px);
+}
+:root[data-theme='dark'] {
+  --bg: #000000;
+  --fg: #f4f4f0;
+  color-scheme: dark;
 }
 /* (--bg and --fg are eased by palette.js as the wall is painted or a lamp comes on; everything else follows them) */
 body {
@@ -150,6 +155,8 @@ body[data-mode='reading'] .s {
   pointer-events: none;
 }
 .cap {
+  position: relative;
+  z-index: 1;
   display: flex;
   justify-self: start;
   border-radius: 23px;
@@ -158,6 +165,42 @@ body[data-mode='reading'] .s {
 .cap:last-child {
   grid-column: 3;
   justify-self: end;
+}
+#bar-name {
+  position: relative;
+  z-index: 1;
+}
+#win-drag,
+.win-sep,
+.ib.win-btn {
+  display: none;
+}
+body[data-custom-frame='true'] #win-drag {
+  display: block;
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--t) + 55px);
+  z-index: 0;
+  pointer-events: auto;
+}
+body[data-custom-frame='true'] .win-sep {
+  display: block;
+  width: 1px;
+  height: 18px;
+  align-self: center;
+  margin: 0 2px;
+  background: var(--fill2);
+  pointer-events: none;
+}
+body[data-custom-frame='true'] .ib.win-btn {
+  display: inline-flex;
+  min-width: 40px;
+}
+@media (hover: hover) {
+  body[data-custom-frame='true'] .win-close:hover:not(:disabled) {
+    color: var(--flag);
+    background: color-mix(in srgb, var(--flag) 13%, transparent);
+  }
 }
 body[data-mode='reading'] .cap,
 #bar-name,
@@ -178,7 +221,10 @@ body[data-mode='reading'] .cap,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+.ib:active:not(:disabled) {
+  transform: scale(0.93);
 }
 .ib:active,
 .ib[aria-expanded='true'],
@@ -241,6 +287,9 @@ body[data-mode='reading'] .cap,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+body[data-custom-frame='true'] #bar-name {
+  max-width: min(34vw, 420px);
 }
 /* what was found, to step through: in the bar's middle, while there is a search */
 #finder {
@@ -398,12 +447,13 @@ body[data-theme='dark'] #tray-mini canvas {
 #bar,
 #tray,
 #tray-mini {
-  transition: opacity 0.28s ease, transform 0.34s cubic-bezier(0.3, 0.9, 0.3, 1);
+  transition: opacity 0.3s ease, transform 0.34s cubic-bezier(0.3, 0.9, 0.3, 1);
 }
 body[data-mode='reading'][data-chrome='hidden'] #bar,
 body[data-mode='reading'][data-chrome='hidden'] #tray {
   opacity: 0;
   pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.4, 0, 1, 1);
 }
 body[data-mode='reading'][data-chrome='hidden'] #bar {
   transform: translateY(-14px);

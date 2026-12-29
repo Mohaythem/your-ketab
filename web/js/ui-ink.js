@@ -132,8 +132,8 @@ export class InkUI {
   /** Once: the tool bobs, to say there is more to it. */
   settingsHint() {
     try {
-      if (localStorage.getItem('sparrr.hint.ink')) return;
-      localStorage.setItem('sparrr.hint.ink', '1');
+      if (localStorage.getItem('folio.hint.ink')) return;
+      localStorage.setItem('folio.hint.ink', '1');
     } catch {
       return;
     }
@@ -210,7 +210,7 @@ export class InkUI {
     const lh = 0.0118 * page * 1.62;
     if (print) {
       // a few lines of words, to see the ink over print
-      x.font = `${(0.0225 * page).toFixed(1)}px "Sparrr Serif", Georgia, serif`;
+      x.font = `${(0.0225 * page).toFixed(1)}px "Folio Serif", Georgia, serif`;
       x.fillStyle = 'rgba(38,34,30,0.82)';
       x.textBaseline = 'middle';
       const LINES = ['μῆνιν ἄειδε θεὰ Πηληϊάδεω Ἀχιλῆος', 'οὐλομένην, ἣ μυρί’ Ἀχαιοῖς ἄλγε’ ἔθηκε,', 'πολλὰς δ’ ἰφθίμους ψυχὰς Ἄϊδι προΐαψεν'];

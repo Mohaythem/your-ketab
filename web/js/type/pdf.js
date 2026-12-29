@@ -270,7 +270,7 @@ export class Pdf {
     for (const [f, e] of this.faces) {
       const keep = new Set([0, ...[...e.used.values()].map((u) => u.g)]);
       const file = add(await stream(subset(f.ttf, keep), ''));
-      const name = 'SPARRRA+Sparrr-' + f.name;
+      const name = 'FOLIOA+Folio-' + f.name;
       const k = 1000 / f.upem;
       const desc = add(`<< /Type /FontDescriptor /FontName /${name} /Flags 4 /FontBBox [-300 ${Math.round(f.desc * 1000)} 1300 ${Math.round(f.asc * 1000)}] /ItalicAngle ${/-i$/.test(f.name) ? -14 : 0} /Ascent ${Math.round(f.asc * 1000)} /Descent ${Math.round(f.desc * 1000)} /CapHeight ${Math.round(f.cap * 1000)} /StemV 90 /FontFile2 ${file} 0 R >>`);
       const gs = [...e.used.keys()].sort((a, b) => a - b);

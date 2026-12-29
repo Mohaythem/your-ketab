@@ -1,8 +1,10 @@
 // Pages that take long to prepare (a scan's: unpacking one can take a second), kept as pictures once they are done, so
 // that a book you know opens at once. In a store of its own: nothing here that couldn't be made again, so when anything
-// goes wrong it just isn't there.
+// goes wrong it just isn't there. What an earlier version kept under another name is read from there (legacy.js).
 
-const NAME = 'sparrr-pages';
+import { forgetPages, oldPage, oldPageKeys } from './legacy.js';
+
+const NAME = 'folio-pages';
 const LIMIT = 500e6; // all of them together (bytes): the ones longest unused go first
 let dbp = null;
 
@@ -29,7 +31,9 @@ const NONE = '-';
 /** What there is of a book: Map(page → how many pixels high). press: how its type is printed now; older: those of old will do. */
 export async function list(book, press = '', older = true) {
   try {
-    const keys = await done((await pages('readonly')).getAllKeys(of(book)));
+    const range = of(book);
+    // (those kept before first, so that of a page made since, the newer one is what is listed)
+    const keys = [...new Set([...(await oldPageKeys(range)), ...(await done((await pages('readonly')).getAllKeys(range)))])];
     const good = keys.map((k) => k.split('|').slice(1)).filter(([, , p]) => (p === undefined ? older : p === NONE || p === press));
     return new Map(good.map(([n, h]) => [+n, +h]));
   } catch {
@@ -42,9 +46,15 @@ export async function get(book, page, h, press = '') {
   try {
     const s = await pages('readwrite');
     let rec = null;
-    for (const end of ['|' + NONE, '|' + press, '']) if (!rec) rec = await done(s.get(`${book}|${page}|${h}${end}`));
+    const tried = [];
+    for (const end of ['|' + NONE, '|' + press, '']) {
+      const key = `${book}|${page}|${h}${end}`;
+      tried.push(key);
+      if (!rec) rec = await done(s.get(key));
+    }
+    if (!rec) rec = await oldPage(tried); // (kept before: it stays there as it is, and is not touched)
+    else if (Date.now() - rec.at > 864e5) s.put({ ...rec, at: Date.now() });
     if (!rec) return null;
-    if (Date.now() - rec.at > 864e5) s.put({ ...rec, at: Date.now() });
     return { blob: rec.blob, typed: !rec.key.endsWith('|' + NONE) && rec.key.split('|').length > 3 };
   } catch {
     return null;
@@ -63,11 +73,12 @@ export async function put(book, page, h, blob, press = null) {
   }
 }
 
-/** A book is gone, and its pages with it. */
+/** A book is gone, and its pages with it: here, and as they were kept before. */
 export async function drop(book) {
   try {
     await done((await pages('readwrite')).delete(of(book)));
   } catch {}
+  await forgetPages(book).catch(() => {});
 }
 
 /** Down to the limit again. */

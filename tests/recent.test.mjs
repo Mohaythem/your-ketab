@@ -56,7 +56,7 @@ test('normalizePath normalizes slashes, trailing separators, and Windows drive p
 
 test('loadRecent and saveRecent persist lightweight metadata in localStorage', () => {
   const storage = makeMemoryStorage();
-  assert.equal(RECENT_KEY, 'sparrr.recentFiles');
+  assert.equal(RECENT_KEY, 'folio.recentFiles');
   assert.equal(RECENT_MAX, 20);
   assert.deepEqual(loadRecent(storage), []);
 

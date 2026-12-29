@@ -1,6 +1,6 @@
 // Disk-backed Recent files store: lightweight metadata only in localStorage (zero file bytes in IndexedDB).
 
-export const RECENT_KEY = 'sparrr.recentFiles';
+export const RECENT_KEY = 'folio.recentFiles';
 export const RECENT_MAX = 20;
 
 function defaultStorage() {

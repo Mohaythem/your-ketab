@@ -534,10 +534,14 @@ export class Gestures {
       return;
     }
     const now = performance.now();
-    this.wheelAcc = (this.wheelAcc || 0) + (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY);
+    const scale = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
+    const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * scale;
+    this.wheelAcc = (this.wheelAcc || 0) + d;
     clearTimeout(this.wheelReset);
-    this.wheelReset = setTimeout(() => (this.wheelAcc = 0), 200);
-    if (now - (this.wheelLast || 0) < 380) return;
+    this.wheelReset = setTimeout(() => {
+      this.wheelAcc = 0;
+    }, 200);
+    if (this.wheelLast != null && now - this.wheelLast < 380) return;
     if (this.wheelAcc > 50) {
       this.wheelAcc = 0;
       this.wheelLast = now;
@@ -551,15 +555,9 @@ export class Gestures {
 
 
   // =============================================================== zoom helpers
-  /**
-   * How far one wheel event zooms. A mouse wheel says some 100 a notch, two fingers pinching on a touchpad 1 to 10 many
-   * times over, and a browser sends both as "wheel with Ctrl": with the key really down it's the wheel (or a scroll),
-   * without it a pinch. Where the key's press went elsewhere, no single event gets further than a notch.
-   */
+  /** How far one Ctrl+wheel event zooms (smooth, symmetric, bounded to one notch). */
   wheelZoom(e) {
     const d = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
-    if (e.ctrlKey && !this.app.ctrlDown) return clamp(d * 0.014, -0.35, 0.35);
-    if (this.app.ctrlDown) return clamp(d * 0.001, -0.25, 0.25);
     return NOTCH * Math.tanh((d * 0.01) / NOTCH);
   }
 

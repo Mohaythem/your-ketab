@@ -7,7 +7,7 @@ import { themePalette } from './textures.js';
 import { $, choose, fill, slider } from './ui-common.js';
 import { BOARD_TILES, LIGHT_TILES, tile } from './ui-pictures.js';
 
-const CANDLE_KEY = 'sparrr.candle.min';
+const CANDLE_KEY = 'folio.candle.min';
 const MINUTES = [10, 15, 25, 45];
 // what the brightness and the liveliness of a light are called: its wick, its flames …
 const BRIGHT = { candle: 'Brightness', oil: 'Wick', desk: 'Dimmer', fire: 'Fire', sun: 'Sun', rain: 'Daylight' };

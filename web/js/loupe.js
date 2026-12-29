@@ -35,7 +35,7 @@ uniform vec3 flame[2]; // the light each throws here
 /** What polished brass or glass facing n shows of the room, the page it is held over and the flames beside it. */
 vec3 mirrored(vec3 n, float rough, float sharp) {
   vec3 R = reflect(vec3(0.0, 0.0, -1.0), n);
-  vec3 c = mix(sparrrRoomEnv(R, rough), sheet, 0.85 * smoothstep(0.15, -0.55, R.z));
+  vec3 c = mix(folioRoomEnv(R, rough), sheet, 0.85 * smoothstep(0.15, -0.55, R.z));
   for (int i = 0; i < 2; i++) {
     float w = toFlame[i].w + sharp;
     c += flame[i] * 0.5 / (w * w) * exp((dot(R, toFlame[i].xyz) - 1.0) / (w * w));
@@ -67,7 +67,7 @@ void main() {
       body *= 1.0 - 0.55 * pow(r, 18.0);
       vec3 n = normalize(vec3(q * 0.42, 1.0)); // its face, a shallow dome
       float f = 0.035 + 0.5 * pow(1.0 - n.z, 3.0);
-      body = 1.0 - (1.0 - body) * (1.0 - sparrrOut(mirrored(n, 0.05, 0.03) * f));
+      body = 1.0 - (1.0 - body) * (1.0 - folioOut(mirrored(n, 0.05, 0.03) * f));
     } else {
       // the rim: a narrow lip that holds the glass, and a round band, milled along its outside
       float t = (r - 1.0) / ${RIM};
@@ -82,7 +82,7 @@ void main() {
       vec3 brass = vec3(0.79, 0.56, 0.26);
       body = brass * (1.05 * mirrored(n, 0.2, 0.16) + 0.16 * roomDome);
       body *= mix(1.0, 0.35, exp(-pow((t - 0.2) / 0.05, 2.0))) * mix(1.0, 0.55, smoothstep(0.86, 1.0, t)) * mix(0.55, 1.0, smoothstep(0.0, 0.07, t));
-      body = sparrrOut(body);
+      body = folioOut(body);
     }
     c = mix(c, vec4(body, 1.0), 1.0 - smoothstep(OUT - aa, OUT + aa, r));
     if (r < 1.0) c = vec4(body, 1.0);

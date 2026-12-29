@@ -1,5 +1,8 @@
-// Sparrr — app bootstrap: renderer, scene, lights, camera framing, input routing, library state.
+// Folio — app bootstrap: renderer, scene, lights, camera framing, input routing, library state.
 
+// First, always: what an earlier version kept under another name is put under the names used now, before any module
+// reads a setting (some do, as they load).
+import { fixLook, onCarry } from './legacy.js';
 import * as THREE from 'three';
 import { Shelf, SHELF_Z } from './shelf.js';
 import { Reader } from './reader.js';
@@ -12,6 +15,7 @@ import { edgesPicture } from './bookmats.js';
 import { loadBindings, setDefaultBinding } from './binding.js';
 import { restyleBookMaterials } from './book3d.js';
 import { UI } from './ui.js';
+import { WindowFrame } from './window-frame.js';
 import { Loupe } from './loupe.js';
 import * as store from './store.js';
 import { makeBackup, openBackup, restoreBackup } from './backup.js';
@@ -67,7 +71,7 @@ const near = (a, b) => hexToRgb(a).every((v, i) => Math.abs(v - hexToRgb(b)[i]) 
 
 function pref(key, fallback) {
   try {
-    const v = localStorage.getItem('sparrr.' + key);
+    const v = localStorage.getItem('folio.' + key);
     return v ?? fallback;
   } catch {
     return fallback;
@@ -75,7 +79,7 @@ function pref(key, fallback) {
 }
 function setPref(key, value) {
   try {
-    localStorage.setItem('sparrr.' + key, value);
+    localStorage.setItem('folio.' + key, value);
   } catch {}
 }
 
@@ -114,11 +118,16 @@ async function retryFailedFonts() {
       jobs.push(face.load().catch(() => {}));
     }
   }
-  await Promise.all(jobs);
+  // (bounded, like the first font wait in init: a face that hangs must not hold the whole room hostage —
+  // it finishes in the background, and what is drawn meanwhile uses what has come)
+  await Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, 800))]);
 }
 
 // with these you read on, or look closer: they don't call the bars over the text
 const READING_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' ', 'PageUp', 'PageDown', '+', '=', '-', '0', 'Control', 'Shift', 'Alt', 'AltGraph', 'Meta', 'CapsLock']);
+// Inputs that are not typed into: a slider, a switch, a picker. Esc closes what they stand in; in a field of type the
+// field lets go of the caret first and keeps the key to itself (typing() in ui-common.js).
+const PLAIN_INPUT = new Set(['range', 'checkbox', 'radio', 'color', 'file', 'button', 'submit', 'reset', 'image']);
 
 class App {
   constructor() {
@@ -156,19 +165,24 @@ class App {
 
   async init() {
     // canvas text needs the faces loaded before any spine / cover is drawn
-    await Promise.all([
-      document.fonts.load('400 40px "Sparrr Serif"'),
-      document.fonts.load('italic 400 40px "Sparrr Serif"'),
-      document.fonts.load('400 40px "Sparrr Caps"'),
-      document.fonts.load('400 40px "Sparrr Display"'),
-      document.fonts.load('italic 400 40px "Sparrr Display"'),
-      document.fonts.load('400 40px "IBM Plex Sans Arabic"'),
-    ]).catch(() => {});
+    // (a slow font must not hold the whole room hostage: after a second, draw with what has come)
+    await Promise.race([
+      Promise.all([
+        document.fonts.load('400 40px "Folio Serif"'),
+        document.fonts.load('italic 400 40px "Folio Serif"'),
+        document.fonts.load('400 40px "Folio Caps"'),
+        document.fonts.load('400 40px "Folio Display"'),
+        document.fonts.load('italic 400 40px "Folio Display"'),
+        document.fonts.load('400 40px "IBM Plex Sans Arabic"'),
+      ]).catch(() => {}),
+      new Promise((r) => setTimeout(r, 1200)),
+    ]);
     await retryFailedFonts();
 
     this.initRenderer();
     this.initScene();
     this.ui = new UI(this);
+    this.windowFrame = new WindowFrame();
     this.shelf = new Shelf(this);
     this.reader = new Reader(this);
     this.lighting = new Lighting(this);
@@ -180,19 +194,54 @@ class App {
     this.shelf.setPlank(this.plank, this.theme === 'dark');
     this.resize();
     this.bindInput();
+    // (a library kept under the old name, the first time it is read: one message whose bar moves with the copy, not a
+    // new message for every batch of it, which started its own countdown again and jumped a batch at a time)
+    let carrying = false;
+    onCarry((done, total) => {
+      if (total <= 20) return;
+      if (done >= total) {
+        if (carrying) this.ui.hideToast();
+        carrying = false;
+        return;
+      }
+      if (carrying) this.ui.progressToast(done / total);
+      else {
+        carrying = true;
+        this.ui.toast('Setting your library in order…', 300000, done / total);
+      }
+    });
     await this.loadLibrary();
     this.lighting.restore(); // the room light left on last time
     this.ui.syncLight(this.lighting);
     store.persist();
+    // (the library is read before the room is drawn: a frame drawn during the reading holds its callbacks behind its own
+    // shaders and texture uploads, and the reading waits for them)
     requestAnimationFrame((t) => this.frame(t));
-    setTimeout(() => this.reader.warm(), 1500); // the open book's parts and shaders, before the first one opens
+    this.warmWhenSettled();
     this.initExternalOpen();
     this.initAutoUpdateCheck();
+    this.ready = true; // (the room is up and the library is in it: what a test waits for)
+  }
+
+  /**
+   * The open book's parts and shaders, warmed before the first one opens — but only once the shelf has finished
+   * building its near books, so the warming does not compete with the first seconds it is meant to smooth.
+   * (A book opened sooner prepares its own parts then, as it always did.)
+   */
+  warmWhenSettled() {
+    const began = performance.now();
+    const check = () => {
+      if (this.reader.model || this.reader.active) return; // already prepared or opening
+      const shelfStill = !this.shelf.dragging && !this.shelf.gliding && Math.abs(this.shelf.pv.v) < 0.05 && Math.abs(this.shelf.rowV.v) < 0.05;
+      if (shelfStill && (this.shelf.pendingBuilds === 0 || performance.now() - began > 8000)) this.reader.warm();
+      else setTimeout(check, 400);
+    };
+    setTimeout(check, 1800);
   }
 
   // ================================================================= renderer & scene
   initRenderer() {
-    const r = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    const r = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     r.setClearColor(0x000000, 0);
     r.outputColorSpace = THREE.SRGBColorSpace;
@@ -318,10 +367,22 @@ class App {
       // and the foils that stood apart from the rest (coral, mint) become gold
       if (['#e58a6a', '#9fd0c0'].includes(m.look.accent)) m.look.accent = '#d9ab5f';
     }
+    // looks set under the app's old name: under the names they have now (legacy.js)
+    for (const m of this.metas) if (m.look && fixLook(m.look) && !retype.includes(m)) retype.push(m);
+    // (a look that lost a colour somewhere along the way keeps the rest of itself, and gets the colour back: one book
+    // that cannot be drawn must not keep the whole library off the shelf)
+    for (const m of this.metas) {
+      if (m.look && m.look.cloth && m.look.ink && m.look.accent) continue;
+      const base = chooseLook(m.id, m.title || '', null);
+      m.look = { ...base, ...(m.look || {}) };
+      for (const k of ['cloth', 'ink', 'accent']) if (!m.look[k]) m.look[k] = base[k];
+      if (!retype.includes(m)) retype.push(m);
+    }
     if (retype.length) store.putBooks(retype).catch((e) => console.warn('retype', e));
     this.marks = await store.countMarks().catch(() => new Map());
-    const laid = [];
-    for (const m of this.metas) if (await this.lay(m)) laid.push(m);
+    // each book's lay is its own marks read: in parallel, not one IndexedDB round-trip after another
+    const laidFlags = await Promise.all(this.metas.map((m) => this.lay(m)));
+    const laid = this.metas.filter((m, i) => laidFlags[i]);
     if (laid.length) store.putBooks(laid).catch((e) => console.warn('lay', e));
     const reconciled = reconcileShelves(this.shelves, this.metas, this.bookcases);
     const migrated = migrateBookcasesAndShelves(this.bookcases, this.shelves, this.plank && this.plank !== 'none' ? this.plank : 'oak');
@@ -335,7 +396,12 @@ class App {
       const recent = [...this.metas].sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0))[0];
       selectId = recent ? recent.id : null;
     }
-    this.arrange(selectId, { animate });
+    try {
+      this.arrange(selectId, { animate });
+    } catch (e) {
+      // (a book that cannot be put on the shelf is left out of it: the rest of the library is still there)
+      console.error('arrange', e);
+    }
     this.ui.setCount(this.metas.length);
     this.invalidate();
     this.backfillPaperTone();
@@ -376,6 +442,9 @@ class App {
     const tried = (this.toneTried = this.toneTried || new Set());
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     try {
+      // (not while the shelf is still building its near books: opening PDFs then competes with the first
+      // seconds on screen; the tones keep a few seconds longer, which nobody sees)
+      for (let waited = 0; this.shelf && this.shelf.pendingBuilds > 0 && waited < 8000; waited += 300) await wait(300);
       for (;;) {
         await wait(1200);
         while (this.reader.active) await wait(2500);
@@ -888,6 +957,7 @@ class App {
 
   /** The theme's colours, or a book's ('color'). */
   setTheme(look, now = false) {
+    document.documentElement.dataset.theme = this.theme;
     this.ui.setTheme(this.theme);
     this.palette.set(this.theme, look, now);
     this.invalidate();
@@ -1726,7 +1796,10 @@ class App {
     watch();
     document.addEventListener('gesturestart', (e) => e.preventDefault());
     document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
-    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    // suppress browser context menu across app chrome & canvas, while keeping Cut/Copy/Paste inside text inputs
+    document.addEventListener('contextmenu', (e) => {
+      if (!e.target?.closest?.('input, textarea, [contenteditable]')) e.preventDefault();
+    });
     const input = document.getElementById('file-input');
     input.addEventListener('change', () => {
       const files = [...(input.files || [])];
@@ -1775,9 +1848,6 @@ class App {
       { passive: false, capture: true },
     );
     window.addEventListener('keydown', (e) => this.onKey(e));
-    // is Ctrl (⌘) really held? a pinch on a touchpad only says so (see wheelZoom)
-    for (const type of ['keydown', 'keyup']) window.addEventListener(type, (e) => (this.ctrlDown = e.ctrlKey || e.metaKey), true);
-    window.addEventListener('blur', () => (this.ctrlDown = false));
     window.addEventListener('pagehide', () => this.saveNow());
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.saveNow();
@@ -1936,7 +2006,17 @@ class App {
       }
       return;
     }
-    if (e.pointerType === 'mouse' && !e.buttons) this.shelfHover(e.clientX, e.clientY);
+    if (e.pointerType === 'mouse' && !e.buttons && e.target === this.canvas) {
+      this._hoverPos = [e.clientX, e.clientY];
+      if (!this._hoverRaf) {
+        this._hoverRaf = requestAnimationFrame(() => {
+          this._hoverRaf = 0;
+          if (!this._hoverPos || this.reader.isOpen || this.shelfPointer) return;
+          const [hx, hy] = this._hoverPos;
+          this.shelfHover(hx, hy);
+        });
+      }
+    }
   }
 
   onPointerUp(e) {
@@ -2040,12 +2120,16 @@ class App {
 
   onKey(e) {
     const tag = (e.target && e.target.tagName) || '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    if (this.reader.isOpen && !READING_KEYS.has(e.key)) this.ui.pokeChrome();
-    if (e.key === 'Escape') {
+    const inField = tag === 'INPUT' || tag === 'TEXTAREA'; // (any control: its keys are its own, and the bars stay as they are)
+    const typed = tag === 'TEXTAREA' || (tag === 'INPUT' && !PLAIN_INPUT.has(String(e.target.type || '').toLowerCase()));
+    if (!inField && this.reader.isOpen && !READING_KEYS.has(e.key)) this.ui.pokeChrome();
+    // Esc unwinds one layer wherever it is pressed: a popover, the panel, then the reader's own layers, the book last.
+    // In a field of type the field lets go of the caret first (typing() blurs it and stops the key there), so it never
+    // reaches this far; a slider or a switch has nothing to let go of, and Esc used to do nothing at all on one.
+    if (e.key === 'Escape' && !typed) {
       if (this.ui.escape()) return;
       if (this.peek) return this.clearPeek();
-    }
+    } else if (inField) return;
     if (e.key === '/' || ((e.ctrlKey || e.metaKey) && ((e.key || '').toLowerCase() === 'f' || e.code === 'KeyF'))) {
       if (this.metas.length) this.ui.openSearch();
       e.preventDefault();
@@ -2140,14 +2224,8 @@ class App {
     this.clock += dt;
 
     let busy = false;
-    if (this.stage) this.stage._deferRush = true;
     if (this.shelf.update(dt)) busy = true;
-    if (this.stage) {
-      this.stage._deferRush = false;
-      const pv = typeof this.shelf.pv === 'number' ? this.shelf.pv : this.shelf.pv?.v || 0;
-      const rv = typeof this.shelf.rowV === 'number' ? this.shelf.rowV : this.shelf.rowV?.v || 0;
-      this.stage.rushing = !this.reader.isOpen && (this._resizing || this.stage._shelfRush || Math.abs(pv) > 0.35 || Math.abs(rv) > 0.15);
-    }
+    if (this.stage) this.stage.rushing = this._resizing || this.shelf.rushing || (this.reader.isOpen && this.reader.phase !== 'reading');
     if (this.reader.update(dt, this.clock)) busy = true;
     if (this.magnifier.enabled && this.magnifier.update(dt)) busy = true;
     const lightFps = this.lighting.update(dt);
@@ -2194,6 +2272,7 @@ class App {
       this.dirty--;
       this.draw();
     }
+    if (this.reader.isOpen && this.reader.carrier) this.reader.carrier.step(busy);
   }
 
   /** What there is to see, onto the canvas. */
@@ -2213,7 +2292,7 @@ class App {
 }
 
 const app = new App();
-window.sparrr = app;
+window.folio = app;
 app.init().catch((err) => {
   console.error(err);
   document.body.insertAdjacentHTML('beforeend', `<p style="position:fixed;left:16px;bottom:60px;font:12px monospace">Could not start: ${String(err.message || err)}</p>`);
@@ -2223,7 +2302,7 @@ app.init().catch((err) => {
 // while editing the app so a cached copy never shadows your changes.
 if (!window.__TAURI__ && !window.__TAURI_INTERNALS__ && 'serviceWorker' in navigator && window.isSecureContext) {
   if (!new URLSearchParams(location.search).has('dev')) {
-    // a newer Sparrr has taken over from the one this page was loaded by: load it, once
+    // a newer Folio has taken over from the one this page was loaded by: load it, once
     const had = !!navigator.serviceWorker.controller;
     let reloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {

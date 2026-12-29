@@ -120,7 +120,7 @@ export class TypeUI {
       f.value = t.choice[f.dataset.k] ?? START[f.dataset.k];
       fill(f);
     });
-    const now = { even: look.justify, spaced: !!look.apart, endnotes: look.notes === 'end', head: look.head !== 'sparrr' && look.head !== 'none', hyphens: look.hyphens };
+    const now = { even: look.justify, spaced: !!look.apart, endnotes: look.notes === 'end', head: look.head !== 'folio' && look.head !== 'none', hyphens: look.hyphens };
     $('ty-more').hidden = old;
     for (const [k] of SWITCHES) {
       const line = body.querySelector(`[data-line="${k}"]`);

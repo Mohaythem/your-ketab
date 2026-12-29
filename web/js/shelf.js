@@ -38,6 +38,9 @@ const LABEL_H = 0.92;
 const BUILD_NEAR = 14;
 const BUILD_FAR = 22;
 const BUILD_PER_FRAME = 2;
+// Covers likewise: a typeset cover is a big canvas stamped in one go, so the books near the middle take theirs
+// a few a frame, nearest first (manageCovers), instead of the whole handful in the frame the library appears.
+const COVER_PER_FRAME = 2;
 
 const BLACK = new THREE.Color(0);
 
@@ -74,6 +77,10 @@ export class Shelf {
     this.rowSpacing = ROW_SPACING;
     this.dark = false;
     this.lift = null;
+    this.rushing = false;
+    this._liftX = null;
+    this._maxYawStep = 0;
+    this.pendingBuilds = 0; // near books still waiting for their model (manageBuilt): background work waits for these
   }
 
   // the current row's state, under the names the rest of the app has always used
@@ -127,7 +134,7 @@ export class Shelf {
         let e = this.all.get(meta.id);
         // a new page count, shape or paper thickness (or edges going gilt) means a new model
         const pr = this.app.paperFor(meta);
-        if (e && (e.d.pages !== meta.pages || e.d.from !== fromOf(meta) || e.d.aspect !== bookDims(meta.pages, meta.aspect).aspect || Math.abs(e.d.calRel - pr.calRel) > 1e-6 || e.paperEdge !== pr.edge)) {
+        if (e && (e.d.pages !== meta.pages || e.rtl !== !!meta.rtl || e.d.from !== fromOf(meta) || e.d.aspect !== bookDims(meta.pages, meta.aspect).aspect || Math.abs(e.d.calRel - pr.calRel) > 1e-6 || e.paperEdge !== pr.edge)) {
           this.disposeEntry(e);
           e = null;
         }
@@ -206,7 +213,7 @@ export class Shelf {
     const slot = new THREE.Group();
     slot.scale.setScalar(S);
     this.group.add(slot);
-    return { meta, d, look: meta.look, tex: null, mats: null, model: null, slot, yaw: Math.PI / 2, yawV: { v: 0 }, coverState: 'none', x: 0, z: SHELF_Z, row: 0, off: null, marks: null, paperEdge: pr.edge };
+    return { meta, d, rtl: !!meta.rtl, look: meta.look, tex: null, mats: null, model: null, slot, yaw: Math.PI / 2, yawV: { v: 0 }, coverState: 'none', x: 0, z: SHELF_Z, row: 0, off: null, marks: null, paperEdge: pr.edge };
   }
 
   /** Build a title's book: its spine art, materials and model (the cover shows plain binding until its art exists). */
@@ -216,7 +223,7 @@ export class Shelf {
     const pr = app.paperFor(e.meta);
     e.tex = { spine: spineArt(e.meta, e.look, e.d.arc, e.d.Hc, e.d.T + 0.35, app.maxAniso) };
     e.mats = makeBookMaterials(e.look, e.tex, app.shared, e.d, pr);
-    e.model = new BookModel(e.d, e.mats);
+    e.model = new BookModel(e.d, e.meta.rtl ? { ...e.mats, cover: e.mats.back, back: e.mats.cover } : e.mats);
     e.model.group.position.copy(e.d.center).multiplyScalar(-1);
     e.slot.add(e.model.group);
     for (const m of e.model.pickables()) m.userData.entry = e;
@@ -255,8 +262,31 @@ export class Shelf {
       });
     }
     want.sort((a, b) => a.dist - b.dist);
-    for (const w of want.slice(0, BUILD_PER_FRAME)) this.buildModel(w.e);
+    const perFrame = this.dragging || this.rowDragging ? 1 : BUILD_PER_FRAME;
+    for (const w of want.slice(0, perFrame)) this.buildModel(w.e);
+    this.pendingBuilds = Math.max(0, want.length - perFrame);
     return want.length > 0;
+  }
+
+  /**
+   * Covers for the books near the middle of the current shelf, nearest first, a few a frame; a book shows its
+   * plain binding until its cover comes (buildModel). Returns whether any are still waiting. This used to be
+   * asked of every near book in updateRow, and ensureCover built the model on the spot too — so the frame the
+   * library appeared stamped some nine spines and covers in one go, however few a frame manageBuilt allowed.
+   */
+  manageCovers() {
+    const row = this.row;
+    const pc = clamp(row.p, 0, Math.max(0, row.entries.length - 1));
+    // pre-stamp covers for visible books near the middle so clicking any spine turns a finished cover
+    const reach = 4.5;
+    const want = [];
+    row.entries.forEach((e, i) => {
+      const dist = Math.abs(i - pc);
+      if (dist < reach && e.model && e.coverState === 'none') want.push({ e, dist });
+    });
+    want.sort((a, b) => a.dist - b.dist);
+    for (const w of want.slice(0, COVER_PER_FRAME)) this.ensureCover(w.e);
+    return want.length > COVER_PER_FRAME;
   }
 
   buildGhosts() {
@@ -463,8 +493,9 @@ export class Shelf {
 
   // ------------------------------------------------------------------ covers (lazy)
   ensureCover(e) {
-    if (e.coverState !== 'none') return;
-    this.buildModel(e);
+    // (the model comes first, at manageBuilt's pace — or at once for a book being opened, which builds its own
+    // before asking: reader.open. Building it here let a frame stamp every near book at once.)
+    if (e.coverState !== 'none' || !e.model) return;
     e.coverState = 'loading';
     const finish = (tex) => {
       if (e.coverState !== 'loading' || !e.mats) return tex.dispose();
@@ -533,6 +564,8 @@ export class Shelf {
   select(i, { instant = false } = {}) {
     if (!this.entries.length) return;
     i = clamp(Math.round(i), 0, this.entries.length - 1);
+    const chosen = this.entries[i];
+    if (chosen && chosen.model) this.ensureCover(chosen);
     this.pTarget = i;
     this.gliding = true;
     if (instant) {
@@ -729,22 +762,27 @@ export class Shelf {
 
   // ------------------------------------------------------------------ frame
   update(dt, force = false) {
-    let moving = force;
+    let geomMoving = force;
+    let reflowMoving = false;
+    this._maxYawStep = 0;
     // the bookcase eases to its shelf
     if (!this.rowDragging) {
       const before = this.rowPos;
       this.rowPos = dt > 0 ? smoothDamp(this.rowPos, this.r, this.rowV, 0.26, dt) : this.r;
       if (Math.abs(this.rowPos - this.r) < 0.0008 && Math.abs(this.rowV.v) < 0.002) this.rowPos = this.r;
-      if (Math.abs(this.rowPos - before) > 1e-6) moving = true;
-    } else moving = true;
+      if (Math.abs(this.rowPos - before) > 1e-6) geomMoving = true;
+    } else geomMoving = true;
     // carrying a book to an edge scrolls the row under it
     if (this.lift && this.lift.edge && dt > 0) {
       this.pTarget = clamp(this.pTarget + this.lift.edge * dt * 7, 0, Math.max(0, this.entries.length - 1));
       this.reorderLifted();
-      moving = true;
+      geomMoving = true;
     }
-    for (let ri = 0; ri < this.rows.length; ri++) if (this.updateRow(this.rows[ri], ri, dt)) moving = true;
-    if (this.manageBuilt()) moving = true;
+    const liftMoved = this.lift ? this.lift.x !== this._liftX : this._liftX !== null;
+    this._liftX = this.lift ? this.lift.x : null;
+    if (liftMoved) geomMoving = true;
+    for (let ri = 0; ri < this.rows.length; ri++) if (this.updateRow(this.rows[ri], ri, dt)) geomMoving = true;
+    const assetBusy = this.manageBuilt() || this.manageCovers();
     // arranged books glide in from where they stood
     for (const e of this.all.values())
       if (e.off) {
@@ -752,16 +790,18 @@ export class Shelf {
         if (e.off.lengthSq() < 1e-4) e.off = null;
         else {
           e.slot.position.add(e.off);
-          moving = true;
+          geomMoving = true;
+          reflowMoving = true;
         }
       }
     // (how far it has gone since the last frame: books along it, shelves up or down)
     const gone = Math.abs(this.p - this.pWas) + 4 * Math.abs(this.rowPos - this.rowWas);
     this.pWas = this.p;
     this.rowWas = this.rowPos;
-    if (this.app.stage) this.app.stage.rushing = dt > 0 && gone > 4 * dt;
-    this.layBoxes(moving);
-    return moving || this.dragging;
+    const rushingMotion = this.dragging || this.rowDragging || gone > 0.25 * dt || this._maxYawStep > 0.15 * dt || liftMoved || reflowMoving;
+    this.rushing = dt > 0 && rushingMotion;
+    this.layBoxes(geomMoving);
+    return geomMoving || assetBusy || this.dragging || this.rowDragging;
   }
 
   /**
@@ -780,19 +820,20 @@ export class Shelf {
       for (const e of row.entries) {
         const p = e.slot.position;
         if (!e.slot.visible && e !== this.hiddenEntry) continue;
-        const c = Math.cos(e.yaw);
-        const s = Math.sin(e.yaw);
+        const yaw = e.meta.rtl ? Math.PI - e.yaw : e.yaw;
+        const c = Math.cos(yaw);
+        const s = Math.sin(yaw);
         const w = (e.d.closedW * S) / 2;
         const t = (e.d.T * S) / 2;
         const b = (e.box ||= { color: new THREE.Color() });
         const h = (e.d.Hc * S) / 2;
-        Object.assign(b, { x: p.x, z: p.z, yaw: e.yaw, w, t, y0: p.y - h, y1: p.y + h, front: p.z + Math.abs(s) * w + Math.abs(c) * t });
+        Object.assign(b, { x: p.x, z: p.z, yaw, w, t, y0: p.y - h, y1: p.y + h, front: p.z + Math.abs(s) * w + Math.abs(c) * t });
         b.color.set(e.look.cloth).multiplyScalar(0.85);
         // its corners: (x, z) twice in each vector
         b.c = [p.x - w * c - t * s, p.z + w * s - t * c, p.x + w * c - t * s, p.z - w * s - t * c, p.x + w * c + t * s, p.z - w * s + t * c, p.x - w * c + t * s, p.z + w * s + t * c];
         if (e === this.hiddenEntry) continue; // (it's in your hands)
         seen.push(e);
-        sum = (sum * 31 + p.x * 7.13 + p.y * 3.77 + p.z * 5.39 + e.yaw * 11.7 + h) % 1e9;
+        sum = (sum * 31 + p.x * 7.13 + p.y * 3.77 + p.z * 5.39 + yaw * 11.7 + h) % 1e9;
         // (the book in front stands a little before the others: no light gets through behind it)
         const behind = Math.max(0, Math.min(FACE_PULL, p.z - SHELF_Z - t + 0.6)) * Math.abs(c) * Math.abs(c);
         if (Math.abs(p.x) < reach) all.push(behind > 0.05 ? { ...b, z: p.z - behind / 2, t: t + behind / 2 } : b);
@@ -884,13 +925,16 @@ export class Shelf {
       const target = (Math.PI / 2) * (1 - f);
       const prev = e.yaw;
       e.yaw = dt > 0 ? smoothDamp(e.yaw, target, e.yawV, smoothT, dt) : target;
-      if (Math.abs(e.yaw - prev) > 1e-5) moving = true;
-      // lazily hold covers for books near the centre of the current shelf
-      const dist = Math.abs(i - pc);
-      // (the shelf you look at lets go of covers far from the middle too: before, only other shelves did, so
+      const yawStep = Math.abs(e.yaw - prev);
+      if (yawStep > this._maxYawStep) this._maxYawStep = yawStep;
+      // (a turn not yet finished keeps the loop awake: a frame where the yaw barely moved is not the end of it, and
+      // the loop naps between frames that say nothing is moving — which left a cover standing half-open)
+      if (yawStep > 1e-5 || Math.abs(e.yaw - target) > 1e-4) moving = true;
+      // covers for books near the centre are taken a few a frame (manageCovers); here they are only let go:
+      // the shelf you look at lets go of covers far from the middle too (before, only other shelves did, so
       // browsing a long shelf kept every cover passed on the GPU)
-      if (current && dist < 4.5) this.ensureCover(e);
-      else if (e.coverState === 'ready' && (current ? dist > 8 : Math.abs(ri - this.rowPos) > 1.2)) this.releaseCover(e);
+      const dist = Math.abs(i - pc);
+      if (e.coverState === 'ready' && (current ? dist > 8 : Math.abs(ri - this.rowPos) > 1.2)) this.releaseCover(e);
     }
 
     // footprints, with a gap between sections
@@ -936,7 +980,7 @@ export class Shelf {
         moving = true;
       }
       e.slot.position.set(px, y, pz);
-      e.slot.rotation.y = e.yaw;
+      e.slot.rotation.y = e.meta.rtl ? Math.PI - e.yaw : e.yaw; // (read from the right: its front is where others have their back)
       e.slot.visible = visible && e !== this.hiddenEntry;
     }
     // section labels sit on the plank's edge under their sections
@@ -1030,7 +1074,7 @@ export class Shelf {
     const v = new THREE.Vector3();
     for (const sx of [d.jb, d.jb + d.Wc])
       for (const sy of [-d.Hc / 2, d.Hc / 2]) {
-        v.set(sx, sy, d.tp + d.bt);
+        v.set(sx, sy, e.meta.rtl ? -d.bt : d.tp + d.bt);
         e.model.group.localToWorld(v);
         v.project(this.app.camera);
         pts.push(v.clone());

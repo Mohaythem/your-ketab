@@ -7,14 +7,14 @@
 // leaves, page block and binding: years.js; a worn leaf is also softer). A type's own values sit inside those ranges, where the real paper is; the ends are for anything else.
 // A book set here in an old manner may ask for what that was written on (SKINS: papyrus, parchment, ...).
 // Every book follows the library's paper unless it has its own (meta.paper). "Book wove" at its own values is
-// exactly the paper Sparrr always had.
+// exactly the paper Folio always had.
 //
 // resolvePaper() turns that into what the renderer needs: shader values for the leaves, the colours of the page
 // block and its edges, the thickness of a leaf, and how a leaf of it moves when it turns.
 
 import * as THREE from 'three';
 
-// The paper Sparrr has always had: these are its exact values, and Book wove's defaults reproduce them.
+// The paper Folio has always had: these are its exact values, and Book wove's defaults reproduce them.
 const BASE = { tint: '#e9e8e4', block: '#edece7', strongThrough: 0.24, transmit: 0.34, roughness: 0.86, caliper: 164 };
 // how strongly a sheet's relief shows at tooth 1: a full tilt of its fibres (4.2 standard deviations)
 const RELIEF = 0.533;
@@ -29,7 +29,7 @@ const RELIEF = 0.533;
  * the Sheen slider; lignin: how fast it tones with age.
  */
 export const PAPER_TYPES = {
-  wove: { label: 'Book wove', note: 'Uncoated book paper, cream, with fine fibre streaks along the grain: the paper Sparrr has always had.', gsm: 100, range: [70, 130], bulk: 1.64, opacity: 0.95, E: 1, m: 1, tint: '#e9e8e4', shade: 0.5, surface: 0.7233, tooth: 0.3, cockle: 0.04, roughness: 0.86, sheen: 0.1446, ink: [0.013, 0.5, 0.004, 0.021, 0.14, 0.6, 0.2], lignin: 0.45 },
+  wove: { label: 'Book wove', note: 'Uncoated book paper, cream, with fine fibre streaks along the grain: the paper Folio has always had.', gsm: 100, range: [70, 130], bulk: 1.64, opacity: 0.95, E: 1, m: 1, tint: '#e9e8e4', shade: 0.5, surface: 0.7233, tooth: 0.3, cockle: 0.04, roughness: 0.86, sheen: 0.1446, ink: [0.013, 0.5, 0.004, 0.021, 0.14, 0.6, 0.2], lignin: 0.45 },
   bright: { label: 'Bright', note: 'Calendered offset paper of short hardwood fibres and filler: bright, smooth and even.', gsm: 90, range: [70, 120], bulk: 1.2, opacity: 0.96, E: 1.1, m: 1.125, tint: '#eff2f6', shade: 0.12, surface: 0.5876, tooth: 0.152, cockle: 0.035, roughness: 0.84, sheen: 0.1687, ink: [0.012, 0.5, 0.0025, 0.022, 0.06, 0.45, 0.35], lignin: 0.3 },
   antique: { label: 'Antique', note: 'Uncalendered and high-bulk, with longer fibres and a felt’s hills and valleys: toothy and natural, a thick book light in the hand.', gsm: 70, range: [50, 100], bulk: 2.23, opacity: 0.92, E: 0.8, m: 0.75, tint: '#ede4d3', shade: 0.7, surface: 0.7975, tooth: 0.435, cockle: 0.045, roughness: 0.89, sheen: 0.1084, ink: [0.018, 0.65, 0.006, 0.032, 0.35, 0.9, 0.12], lignin: 0.55 },
   laid: { label: 'Laid', note: 'Mould-made cotton rag: long fibres lying every which way, cloudy formation, laid and chain lines (clearest in light through a lifted page) and a deckled fore-edge.', gsm: 90, range: [70, 120], bulk: 1.5, opacity: 0.955, E: 1.2, m: 1.125, tint: '#f1e7d3', shade: 0.75, surface: 0.7852, tooth: 0.409, cockle: 0.05, roughness: 0.88, sheen: 0.1205, ink: [0.016, 0.65, 0.0055, 0.03, 0.3, 0.8, 0.12], lignin: 0.15, laid: 1, deckle: 1 },
@@ -142,9 +142,9 @@ const WHITE = new THREE.Color('#f8f9fb'); // brilliant, a touch cool (optical br
 const IVORY = new THREE.Color('#c8ab7e'); // deep buff
 
 // ------------------------------------------------------------------ the library's paper
-const LS_KEY = 'sparrr.paper.v1';
-const WEAR_KEY = 'sparrr.wearLiving';
-const STRONG_KEY = 'sparrr.throughStrong';
+const LS_KEY = 'folio.paper.v1';
+const WEAR_KEY = 'folio.wearLiving';
+const STRONG_KEY = 'folio.throughStrong';
 
 /** The library's paper: { type, gsm?, surface?, shade?, age?, wear? } (missing values: the type's defaults). */
 export function loadLibraryPaper() {
@@ -291,7 +291,7 @@ export function resolvePaper(p, { scanTone = null, lived = 0, type = false, stro
     // light spreads half as far sideways as the sheet is thick; the sides of a scan lie as they were scanned
     through: [0.45e-4 * caliper, stands, scan ? 0 : PRINTED[s.type].press ? 0.1 : 0.055],
     transmit: T.bare ? 0.02 : Math.min(0.85, BASE.transmit * Math.pow(thin, 0.4)),
-    // surface: from all but glass to four times Sparrr's own relief, through the type's own
+    // surface: from all but glass to four times Folio's own relief, through the type's own
     relief: RELIEF * tooth,
     // the broader relief (rougher papers have more of it; a skin's is as it is)
     swell: T.skin ? 4.2 * m.slopeFar * (tooth / T.tooth) : 0.9 * RELIEF * tooth * Math.sqrt(m.slopeFar / m.slopeNear),

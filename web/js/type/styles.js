@@ -31,7 +31,7 @@ const base = {
   quietOpening: false,
   head: 'title',
   headLeft: 'title',
-  sparrrLining: true,
+  folioLining: true,
   leaders: false,
   noteRule: 'none',
   breakMark: 'star',
@@ -60,7 +60,7 @@ export const STYLES = {
     depth: 152,
     size: 11.4,
     lead: 1.26,
-    sparrrLining: false,
+    folioLining: false,
     headStyle: { size: 0.72, up: 1, track: 0.12, foot: 1 },
     opening: { sink: 4.5, number: { size: 1.05, track: 0.02, after: 0.5 }, title: { size: 1.75, i: 1 }, rule: null, after: 2.6 },
     heads: [{}, { size: 1, i: 1, before: 2, after: 1 }, { size: 1, i: 1, before: 1, after: 1 }],
@@ -76,7 +76,7 @@ export const STYLES = {
     depth: 164,
     size: 9.8,
     lead: 1.46,
-    headStyle: { size: 0.78, side: 1, sparrr: 0.84 },
+    headStyle: { size: 0.78, side: 1, folio: 0.84 },
     opening: { left: 1, sink: 2.2, number: { size: 1.1, d: 1, after: 0.3 }, title: { size: 2.4, d: 1 }, rule: null, after: 2.6 },
     heads: [{}, { size: 1.18, d: 1, left: 1, before: 1, after: 0 }, { size: 1, d: 1, left: 1, before: 1, after: 0 }],
     title: { size: 3, d: 1, left: 1, at: 0.12 },
@@ -129,7 +129,7 @@ export const STYLES = {
     inner: 0.36,
     size: 10,
     lead: 1.24,
-    headStyle: { size: 0.74, d: 1, side: 1, rule: 1, sparrr: 0.8 },
+    headStyle: { size: 0.74, d: 1, side: 1, rule: 1, folio: 0.8 },
     opening: { left: 1, sink: 0.6, number: { size: 1, d: 1, after: 0 }, title: { size: 1.7, d: 1 }, rule: null, after: 1.4 },
     heads: [{}, { size: 1.02, d: 1, left: 1, before: 1, after: 0 }, { size: 1, i: 1, left: 1, before: 1, after: 0 }],
     title: { size: 2.4, d: 1, left: 1, at: 0.12 },
@@ -150,7 +150,7 @@ export const STYLES = {
     hang: 0.4,
     leadCaps: true,
     leaders: true,
-    headStyle: { size: 0.84, up: 1, track: 0.09, rule: 1, sparrr: 0.98 },
+    headStyle: { size: 0.84, up: 1, track: 0.09, rule: 1, folio: 0.98 },
     opening: { sink: 3.4, number: { size: 1.02, up: 1, track: 0.1, after: 0.5 }, title: { size: 1.26, up: 1, track: 0.07 }, rule: 'short', after: 1.8 },
     heads: [{}, { size: 1.04, up: 1, track: 0.07, before: 2, after: 1 }, { size: 1, wide: 1, before: 2, after: 1 }],
     title: { size: 2, up: 1, track: 0.07, at: 0.16, device: 'swelled' },
@@ -164,7 +164,7 @@ const latin = (s) => !greek(s) && !s.han;
 const german = (s) => /^de/.test(s.lang || '') && !s.han;
 const chinese = (s) => !!s.han;
 const RED = [0.6, 0.13, 0.08];
-const plainHeads = { lower: true, top: 20, head: 'none', front: 'none', running: true, breakMark: 'none', indent: 0, sparrrLining: true, headStyle: { size: 1 }, opening: { title: { size: 1.3, after: 1 }, number: { size: 1 }, sink: 0, after: 1 } };
+const plainHeads = { lower: true, top: 20, head: 'none', front: 'none', running: true, breakMark: 'none', indent: 0, folioLining: true, headStyle: { size: 1 }, opening: { title: { size: 1.3, after: 1 }, number: { size: 1 }, sink: 0, after: 1 } };
 
 export const CURIOS = {
   // a book roll of about AD 100: capitals, one after another, in narrow columns
@@ -322,7 +322,7 @@ export const CURIOS = {
     stop: 1.6,
     thin: 0.08,
     indent: 1.6,
-    sparrrLining: false,
+    folioLining: false,
     front: 'title',
     frame: true,
     paper: 'laid',
@@ -546,7 +546,7 @@ export function lookFor(choice, story) {
   if (choice.spaced !== undefined && STYLES[id]) (look.apart = choice.spaced ? look.apart || 0.5 : 0), (look.indent = choice.spaced ? 0 : look.indent || 1.2);
   if (look.apart && look.indent && STYLES[id]) look.indent = 0;
   if (choice.endnotes !== undefined && !look.side && look.notes !== 'end') look.notes = choice.endnotes ? 'end' : 'foot';
-  if (choice.head === false) look.head = look.head === 'none' ? 'none' : 'sparrr';
+  if (choice.head === false) look.head = look.head === 'none' ? 'none' : 'folio';
   if (choice.hyphens !== undefined && !look.fixed && !look.nospace) look.hyphens = choice.hyphens;
   if (story.han) {
     // (Chinese: a sign is a square, a paragraph begins two in, nothing is slanted or spaced)

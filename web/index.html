@@ -13,15 +13,27 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="preload" href="fonts/sparrr-serif.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/folio-serif.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
+<script>
+try {
+  var t = localStorage.getItem('folio.theme') || localStorage.getItem('sparrr.theme');
+  if (t === 'dark') {
+    document.documentElement.dataset.theme = 'dark';
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.content = '#000000';
+  }
+} catch {}
+</script>
 <script type="importmap">{ "imports": { "three": "./vendor/three/three.module.min.js" } }</script>
 </head>
 <!-- .s: only on the shelf; .r: only while a book is open. Icons and names: ui.js -->
 <body data-theme="light" data-mode="shelf">
+<script>if (document.documentElement.dataset.theme === 'dark') document.body.dataset.theme = 'dark';</script>
 <canvas id="stage" aria-label="Bookshelf"></canvas>
 
 <header id="bar">
+  <div id="win-drag" aria-hidden="true"></div>
   <div class="cap">
     <button type="button" class="ib r" id="rb-close" data-i="left" data-n="Back to the shelf"></button>
     <button type="button" class="ib" id="now-btn" data-i="index" data-n="All books"></button>
@@ -36,6 +48,10 @@
     <button type="button" class="ib" id="light-btn" data-n="Light and room" aria-haspopup="true" aria-expanded="false"><span data-i="lamp"></span><span id="light-time"></span></button>
     <button type="button" class="ib s" id="add-btn" data-i="plus" data-n="Add books" aria-haspopup="true" aria-expanded="false"></button>
     <button type="button" class="ib" id="settings-btn" data-i="settings" data-n="Settings"></button>
+    <span class="win-sep" aria-hidden="true"></span>
+    <button type="button" class="ib win-btn" id="win-min" data-i="winMin" data-n="Minimize"></button>
+    <button type="button" class="ib win-btn" id="win-max" data-i="winMax" data-n="Maximize"></button>
+    <button type="button" class="ib win-btn win-close" id="win-close" data-i="close" data-n="Close"></button>
   </div>
 </header>
 

@@ -9,6 +9,34 @@ import { RTL } from './type/rtl.js';
 const base = new URL('../vendor/pdfjs/', import.meta.url).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs';
 
+// Chromium paints every canvas on the graphics chip, in the same queue as the book: a page being painted there holds up the
+// page being turned, for a third of a second at times. So there, and in Firefox, the pages to come are painted by the
+// processor, in a worker (painter.js), and go over to the chip bit by bit (pagetex.js). Safari has a queue for each.
+export const PAINTS_ITSELF = typeof navigator !== 'undefined' && /(Chrome|Firefox)\//.test(navigator.userAgent);
+const IN_WORKER = typeof document === 'undefined';
+
+/** A canvas, on the page or in a worker (which has no page). */
+export function makeCanvas(w, h) {
+  if (typeof document === 'undefined') return new OffscreenCanvas(w, h);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
+class WorkerSheets extends Sheets {
+  create(width, height) {
+    const prev = globalThis.document;
+    globalThis.document = { createElement: () => new OffscreenCanvas(width, height) };
+    try {
+      return super.create(width, height);
+    } finally {
+      if (prev === undefined) delete globalThis.document;
+      else globalThis.document = prev;
+    }
+  }
+}
+
 const DOC_OPTS = {
   cMapUrl: base + 'cmaps/',
   cMapPacked: true,
@@ -16,15 +44,30 @@ const DOC_OPTS = {
   isEvalSupported: false,
   disableAutoFetch: true,
   enableXfa: false,
-  CanvasFactory: Sheets,
+  CanvasFactory: IN_WORKER ? WorkerSheets : Sheets,
+  // (for a painter, pdf.js mustn't put a scan's pictures onto the chip, from where they would have to be read back)
+  ...(IN_WORKER && { isOffscreenCanvasSupported: false, isImageDecoderSupported: false }),
 };
 
-export async function openPdf(bytes) {
+export async function openPdf(bytes, more = {}) {
   // pdf.js transfers (detaches) the buffer it is given, so hand it a copy.
   const data = bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes.slice(0));
-  const task = pdfjsLib.getDocument({ data, ...DOC_OPTS });
+  const task = pdfjsLib.getDocument({ data, ...DOC_OPTS, ...more });
   return task.promise;
 }
+
+/** pdf.js's own worker, for a document opened in a worker (there it can't start one by itself). */
+export const ownWorker = () => new pdfjsLib.PDFWorker({ port: new Worker(base + 'pdf.worker.min.mjs', { type: 'module' }) });
+
+/** The same document, its last page first: how a PDF that is read from right to left lies in Folio (leaves.js). */
+export function turnedDoc(doc) {
+  const back = (n) => doc.numPages + 1 - n;
+  const own = { real: doc, back, getPage: (n) => doc.getPage(back(n)), getPageIndex: async (ref) => doc.numPages - 1 - (await doc.getPageIndex(ref)) };
+  return new Proxy(doc, { get: (d, k) => (k in own ? own[k] : typeof d[k] === 'function' ? d[k].bind(d) : d[k]) });
+}
+
+/** A book's PDF, the way round it is read. */
+export const openBookPdf = async (bytes, meta, more) => (meta && meta.turned ? turnedDoc(await openPdf(bytes, more)) : openPdf(bytes, more));
 
 export async function readMeta(doc, fileName) {
   let title = '';
@@ -131,7 +174,7 @@ export async function readOutline(doc) {
           let dest = it.dest;
           if (typeof dest === 'string') dest = await doc.getDestination(dest);
           if (Array.isArray(dest) && dest[0]) {
-            page = typeof dest[0] === 'number' ? dest[0] + 1 : (await doc.getPageIndex(dest[0])) + 1;
+            page = typeof dest[0] === 'number' ? (doc.back ? doc.back(dest[0] + 1) : dest[0] + 1) : (await doc.getPageIndex(dest[0])) + 1;
           }
         } catch {}
         out.push({ title: (it.title || '').trim(), page, depth });
@@ -146,91 +189,47 @@ export async function readOutline(doc) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The render queue. Every page render goes through here, one at a time, so only one big canvas exists at once; for a scan
-// whose pages take long to unpack, two at a time (`lanes`), each in a worker of its own (pages.js).
-
-class RenderQueue {
-  constructor() {
-    this.jobs = [];
-    this.lanes = 1;
-    this.running = new Map(); // lane → job
-  }
-  push(job) {
-    // job: { key, priority, ahead?, run: async (lane) => any }
-    const existing = this.jobs.find((j) => j.key === job.key);
-    if (existing) {
-      existing.priority = Math.min(existing.priority, job.priority);
-      existing.ahead = existing.ahead && job.ahead;
-      return existing.promise;
-    }
-    for (const j of this.running.values()) if (j.key === job.key) return j.promise;
-    job.promise = new Promise((res, rej) => {
-      job.resolve = res;
-      job.reject = rej;
-    });
-    this.jobs.push(job);
-    this.pump();
-    return job.promise;
-  }
-  cancelWhere(pred) {
-    this.jobs = this.jobs.filter((j) => {
-      if (pred(j)) {
-        j.reject(new Error('cancelled'));
-        return false;
-      }
-      return true;
-    });
-  }
-  pump() {
-    while (this.jobs.length && this.running.size < this.lanes) {
-      this.jobs.sort((a, b) => a.priority - b.priority);
-      const job = this.jobs.shift();
-      let lane = 0;
-      while (this.running.has(lane)) lane++;
-      this.running.set(lane, job);
-      this.work(job, lane);
-    }
-  }
-  async work(job, lane) {
-    try {
-      job.resolve(await job.run(lane));
-    } catch (e) {
-      job.reject(e);
-    }
-    // yield to the frame loop between renders
-    await new Promise((r) => setTimeout(r, 0));
-    this.running.delete(lane);
-    this.pump();
-  }
-}
-
-export const renderQueue = new RenderQueue();
+// The queue every page render goes through, one at a time, is in renderqueue.js of its own; it is had from here too.
+export { renderQueue } from './renderqueue.js';
 
 /**
  * Render a page into a canvas whose size fits `boxW × boxH` (the book's page box, so pages of
  * other sizes are letterboxed on paper instead of stretched). press: its type as printed on this paper (press.js); the
- * canvas then says how many letters that were (`typed`).
+ * canvas then says how many letters that were (`typed`). job: the queue's, that the render can be stopped through.
  */
-export async function renderPageToCanvas(doc, pageNum, boxW, boxH, { background = '#ffffff', press = null } = {}) {
+export async function renderPageToCanvas(doc, pageNum, boxW, boxH, { background = '#ffffff', press = null, job = null } = {}) {
   const page = await doc.getPage(pageNum);
   const vp1 = page.getViewport({ scale: 1 });
   const scale = Math.min(boxW / vp1.width, boxH / vp1.height);
   const vp = page.getViewport({ scale });
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(boxW);
-  canvas.height = Math.round(boxH);
-  const ctx = canvas.getContext('2d'); // (not `alpha: false`: letters would get a flat screen's coloured fringes)
+  const canvas = makeCanvas(Math.round(boxW), Math.round(boxH));
+  const ctx = canvas.getContext('2d', { willReadFrequently: IN_WORKER }); // (not `alpha: false`: letters would get a flat screen's coloured fringes)
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const ox = Math.round((canvas.width - vp.width) / 2);
   const oy = Math.round((canvas.height - vp.height) / 2);
   ctx.save();
   ctx.translate(ox, oy);
-  const draw = () => page.render({ canvasContext: ctx, viewport: vp, intent: 'display', annotationMode: pdfjsLib.AnnotationMode.ENABLE }).promise;
-  if (press) canvas.typed = await printing(doc, ctx, press, pageNum, draw);
-  else await draw();
+  let task = null;
+  const draw = () => {
+    task = page.render({ canvasContext: ctx, viewport: vp, intent: 'display', annotationMode: pdfjsLib.AnnotationMode.ENABLE });
+    if (job) {
+      if (job.gone) task.cancel(); // (given up while the page was being got)
+      job.stop = () => task.cancel();
+    }
+    return task.promise;
+  };
+  try {
+    if (press) canvas.typed = await printing(doc, ctx, press, pageNum, draw);
+    else await draw();
+  } catch (e) {
+    canvas.width = canvas.height = 0; // (not finished: its paper is given back at once)
+    throw e;
+  } finally {
+    if (job) job.stop = null;
+    page.cleanup(); // (what the page had for the drawing, whether it was finished or stopped)
+  }
   ctx.restore();
-  page.cleanup();
   if (canvas.width - vp.width >= 2) paperBeyond(canvas, ox, vp.width, true);
   if (canvas.height - vp.height >= 2) paperBeyond(canvas, oy, vp.height, false);
   return canvas;
@@ -238,7 +237,8 @@ export async function renderPageToCanvas(doc, pageNum, boxW, boxH, { background 
 
 /**
  * A page of another shape than the book's leaves a strip free on two sides: its own paper goes on there, as it is along its
- * edge (a scan's yellowed margin, a slide's ground), so that no white bar shows.
+ * edge (a scan's yellowed margin, a slide's ground), so that no white bar shows. (Looked at in several depths, the middle one
+ * counts: a frame drawn along the edge is not the paper.)
  */
 function paperBeyond(canvas, from, size, across) {
   const ctx = canvas.getContext('2d');
@@ -246,26 +246,31 @@ function paperBeyond(canvas, from, size, across) {
   const H = canvas.height;
   const long = across ? H : W;
   const n = Math.max(2, Math.round(long / 40));
-  const c = document.createElement('canvas');
-  c.width = across ? 1 : n;
-  c.height = across ? n : 1;
+  const c = makeCanvas(across ? 1 : n, across ? n : 1);
   const x = c.getContext('2d', { willReadFrequently: true });
   x.imageSmoothingQuality = 'high';
   ctx.imageSmoothingQuality = 'high';
-  const deep = Math.max(3, Math.round((across ? W : H) * 0.012));
+  const DEPTHS = 7;
+  const looks = makeCanvas(across ? DEPTHS : n, across ? n : DEPTHS);
+  const lx = looks.getContext('2d', { willReadFrequently: true });
+  lx.imageSmoothingQuality = 'high';
+  const deep = Math.max(DEPTHS, Math.round((across ? W : H) * 0.035));
   for (const far of [false, true]) {
     const gap = far ? (across ? W : H) - (from + size) : from;
     if (gap < 1) continue;
     const at = Math.round(far ? from + size - deep - 2 : from + 2);
     // (cut out first: shrunk straight from the page, what lies beside the strip would get into it)
-    const cut = document.createElement('canvas');
-    cut.width = across ? deep : W;
-    cut.height = across ? H : deep;
+    const cut = makeCanvas(across ? deep : W, across ? H : deep);
     cut.getContext('2d').drawImage(canvas, across ? -at : 0, across ? 0 : -at);
-    x.drawImage(cut, 0, 0, c.width, c.height);
+    lx.drawImage(cut, 0, 0, looks.width, looks.height);
     cut.width = cut.height = 1;
+    const seen = lx.getImageData(0, 0, looks.width, looks.height).data;
+    const im = x.createImageData(c.width, c.height);
+    for (let i = 0; i < n; i++) {
+      const spots = Array.from({ length: DEPTHS }, (_, k) => 4 * (across ? i * DEPTHS + k : k * n + i)).sort((a, b) => seen[a] + seen[a + 1] + seen[a + 2] - seen[b] - seen[b + 1] - seen[b + 2]);
+      for (let k = 0; k < 4; k++) im.data[i * 4 + k] = seen[spots[DEPTHS >> 1] + k];
+    }
     // where something dark lies along the edge (a scanner's shadow, a rule, letters) the lighter paper beside it goes on
-    const im = x.getImageData(0, 0, c.width, c.height);
     const lum = (i) => im.data[i * 4] + im.data[i * 4 + 1] + im.data[i * 4 + 2];
     const order = [...Array(n).keys()].sort((a, b) => lum(b) - lum(a));
     const usual = order[Math.floor(n * 0.35)];
@@ -287,9 +292,7 @@ function paperBeyond(canvas, from, size, across) {
 export function marginTone(canvas) {
   const w = 40;
   const h = Math.max(8, Math.round((w * canvas.height) / canvas.width));
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
+  const c = makeCanvas(w, h);
   const x = c.getContext('2d', { willReadFrequently: true });
   x.drawImage(canvas, 0, 0, w, h);
   const px = x.getImageData(0, 0, w, h).data;
@@ -324,9 +327,7 @@ export function toneOf(samples) {
 export function innerMargin(canvas, right) {
   const w = 160;
   const h = Math.max(40, Math.round((w * canvas.height) / canvas.width));
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
+  const c = makeCanvas(w, h);
   const x = c.getContext('2d', { willReadFrequently: true });
   x.imageSmoothingQuality = 'high';
   x.drawImage(canvas, 0, 0, w, h);
@@ -417,5 +418,6 @@ export function rgbToHsl(r, g, b) {
 }
 
 export async function canvasToBlob(canvas, type = 'image/jpeg', quality = 0.86) {
+  if (!canvas.toBlob) return canvas.convertToBlob({ type, quality }); // (in a worker)
   return new Promise((resolve) => canvas.toBlob((b) => resolve(b), type, quality));
 }

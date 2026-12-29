@@ -193,7 +193,20 @@ pub fn run() {
     let mut builder = tauri::Builder::default();
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let window_state_flags = tauri_plugin_window_state::StateFlags::SIZE
+        | tauri_plugin_window_state::StateFlags::POSITION
+        | tauri_plugin_window_state::StateFlags::MAXIMIZED;
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
+        // Remember the window's size, position and maximized state between
+        // launches; the size in tauri.conf.json is only the first-launch
+        // default. Without this the window always reopened at 1280x840.
+        builder = builder.plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(window_state_flags)
+                .build(),
+        );
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -209,7 +222,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .setup(|app| {
+        .setup(move |app| {
             let initial_open_files = extract_open_file_paths(std::env::args().skip(1));
             app.manage(PendingOpenFiles::new(initial_open_files));
 
@@ -227,10 +240,15 @@ pub fn run() {
 
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.with_webview(|webview| unsafe {
-                        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
+                        use webview2_com::Microsoft::Web::WebView2::Win32::{
+                            ICoreWebView2Settings3, ICoreWebView2Settings5,
+                        };
                         use windows_core::Interface;
                         if let Ok(core) = webview.controller().CoreWebView2() {
                             if let Ok(settings) = core.Settings() {
+                                if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
+                                    let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(false);
+                                }
                                 if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
                                     let _ = settings5.SetIsPinchZoomEnabled(false);
                                 }
@@ -238,6 +256,13 @@ pub fn run() {
                         }
                     });
                 }
+            }
+
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if let Some(window) = app.get_webview_window("main") {
+                use tauri_plugin_window_state::WindowExt;
+                let _ = window.restore_state(window_state_flags);
+                let _ = window.show();
             }
 
             Ok(())

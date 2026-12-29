@@ -86,7 +86,7 @@ void main() {
   // glass hides little, but what shines on it covers what is behind
   a = max(a, min(1.0, max(c.r, max(c.g, c.b))));
   if (a < 0.004) discard;
-  gl_FragColor = vec4(sparrrOut(c / a) * a, a) * show;
+  gl_FragColor = vec4(folioOut(c / a) * a, a) * show;
 }`;
 
 const FLAME_VERT = /* glsl */ `
@@ -167,7 +167,7 @@ void main() {
     c = c / max(a, 1e-3);
     vec3 bl = vec3(0.16, 0.26, 0.9) * min(1.0, blue * 0.9 * gain) * 0.4;
     float ab = min(0.4, blue * 0.5 * gain);
-    c = sparrrOut(min(vec3(1.0), c)) * a + bl * (1.0 - a);
+    c = folioOut(min(vec3(1.0), c)) * a + bl * (1.0 - a);
     a = a + ab * (1.0 - a);
   }
   // its glow in the air (and in your eye)
@@ -176,7 +176,7 @@ void main() {
   c += color * vec3(1.0, 0.78, 0.45) * g * (1.0 - 0.8 * a);
   // the wick glows on when it has gone out
   if (ember > 0.0) c += vec3(1.0, 0.24, 0.05) * ember * exp(-dot(vP - d * dot(vP, d), vP - d * dot(vP, d)) * 60.0);
-  c += step(0.002, c.r) * (sparrrHash(gl_FragCoord.xy + 7.0) - 0.5) / 255.0;
+  c += step(0.002, c.r) * (folioHash(gl_FragCoord.xy + 7.0) - 0.5) / 255.0;
   gl_FragColor = vec4(c, a) * show;
 }`;
 
@@ -197,7 +197,7 @@ float thread(float seed) {
   float y = vS.y;
   float up = min(1.0, y / 15.0);
   float t = since * 6.5;
-  float x = up * (0.85 * sin(y * 0.55 - t * 0.5 + seed * 5.0) + 0.5 * sin(y * 1.15 - t * 0.9 + seed * 11.0) * up) + (sparrrNoise(vec2(y * 0.4 - t * 0.35, seed * 9.0)) - 0.5) * 2.4 * up * up;
+  float x = up * (0.85 * sin(y * 0.55 - t * 0.5 + seed * 5.0) + 0.5 * sin(y * 1.15 - t * 0.9 + seed * 11.0) * up) + (folioNoise(vec2(y * 0.4 - t * 0.35, seed * 9.0)) - 0.5) * 2.4 * up * up;
   float w = 0.06 + 0.42 * up * up + 0.1 * up * sin(y * 0.8 - t + seed * 3.0);
   float q = (vS.x - x) / max(0.05, w);
   return exp(-q * q) * 0.075 / max(0.075, w);
@@ -208,7 +208,7 @@ void main() {
   s *= front * smoothstep(0.0, 0.3, since) * (1.0 - smoothstep(1.4, 4.4, since)) * (1.0 - smoothstep(9.0, 15.0, vS.y));
   float a = min(0.5, s * 0.55);
   if (a < 0.003) discard;
-  gl_FragColor = vec4(sparrrOut(day * 0.75 + vec3(0.05)) * a, a) * show;
+  gl_FragColor = vec4(folioOut(day * 0.75 + vec3(0.05)) * a, a) * show;
 }`;
 
 const clear = { transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.DoubleSide };

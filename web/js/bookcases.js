@@ -14,7 +14,7 @@ export const BOOKCASE_FRAME_LABELS = {
 };
 export const DEFAULT_BOOKCASE_ID = 'bc-default';
 export const DEFAULT_BOOKCASE_NAME = 'Main bookcase';
-export const BOOKCASES_KEY = 'sparrr.bookcases';
+export const BOOKCASES_KEY = 'folio.bookcases';
 
 function defaultStorage() {
   try {

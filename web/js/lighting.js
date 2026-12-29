@@ -28,7 +28,7 @@ export const LIGHTS = {
   rain: { label: 'Rainy window', warmth: [5600, 7500, 6500], brightness: [0.5, 1.3, 1], liveliness: [0, 1.5, 0.8], side: -1, on: 'Open the curtains', off: 'Draw the curtains' },
 };
 
-const LS_KEY = 'sparrr.light.v1';
+const LS_KEY = 'folio.light.v1';
 function defaults() {
   const s = {};
   for (const [id, L] of Object.entries(LIGHTS)) {
@@ -400,7 +400,7 @@ export class Lighting {
         s.shade(R.rims.value[i], R.reach.value[i]);
         R.soles.value[i].set(...s.sole);
         R.there.value.setComponent(i, s.there);
-        foot.set(s.feet[0].x, s.feet[0].y, s.feet[0].z, this.at < 0.5 ? s.scale : 0);
+        foot.set(s.feet[0].x, s.feet[0].y, s.feet[0].z, this.at < 0.5 && this.app.shelf.standing ? s.scale : 0);
       } else foot.set(0, 0, 0, 0);
       const P = R.flameP.value[i];
       const size = s.size * s.scale * (s.far || 1);

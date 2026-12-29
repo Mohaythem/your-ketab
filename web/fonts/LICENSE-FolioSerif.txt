@@ -1,6 +1,8 @@
-Sparrr Display is cut from Noto Serif Display (fewer letters, one narrow weight).
+Folio Serif and Folio Caps are cut from GFS Didot (fewer letters, a narrower space between words, small capitals
+in place of small letters in Folio Caps).
 
-Copyright 2016 Google Inc. All Rights Reserved. Noto is a trademark of Google Inc.
+Copyright (c) 2007, Greek Font Society (www.greekfontsociety.org | gfs@greekfontsociety.org),
+with Reserved Font Name 'GFS Didot'.
 
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

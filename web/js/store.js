@@ -8,15 +8,22 @@
 //   covers { id, blob }                 — JPEG of page 1, rendered once at import
 //   marks  { key:"<id>|<page>", bookId, page, strokes[] }
 
+import { carryFiles, carryLibrary, forget, LIBRARY_STORES, oldFile } from './legacy.js';
 import { drop } from './pagestore.js';
 import { drop as dropText } from './textstore.js';
 
-const DB_NAME = 'sparrr-library';
+const DB_NAME = 'folio-library';
 const DB_VERSION = 1;
 let dbp = null;
+let copying = Promise.resolve(); // the books' files being carried over behind the library (legacy.js)
+
+/** When the books' files kept under the old name have all been copied (the library itself is up before that). */
+export const copied = () => copying;
 
 function open() {
   if (dbp) return dbp;
+  // (what an earlier version kept under another name is carried over before anything reads it: the library's own
+  // records first, which is quick, and the books' files after, which is not: see legacy.js)
   dbp = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
@@ -31,14 +38,20 @@ function open() {
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => {
-      // a newer version of the database (from a newer Sparrr) still opens, at its own version
+      // a newer version of the database (from a newer Folio) still opens, at its own version
       if (req.error && req.error.name === 'VersionError') {
         const again = indexedDB.open(DB_NAME);
         again.onsuccess = () => resolve(again.result);
         again.onerror = () => reject(again.error);
       } else reject(req.error);
     };
-  });
+  })
+    .then((db) => carryLibrary(db, LIBRARY_STORES))
+    .then((db) => {
+      // (the books' files are copied behind the library, not in front of it: the room is up while they come)
+      copying = carryFiles(db).catch(() => {});
+      return db;
+    });
   return dbp;
 }
 
@@ -102,12 +115,14 @@ export async function addBook(book, fileBlob, coverBlob, made = null) {
 }
 
 export function getFile(id) {
-  return tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id))).then((r) => r && r.blob);
+  return tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id)))
+    .then(async (r) => (r && r.blob) || (await oldFile(id))?.blob || undefined); // (one still being copied: read where it was kept)
 }
 
 /** … with what it was made from, if it was made here. */
 export function getMade(id) {
-  return tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id)));
+  return tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id)))
+    .then(async (r) => r || (await oldFile(id))); // (one still being copied: read where it was kept)
 }
 
 /** The same book, set anew: its PDF, its places and all its marks (Map(page → strokes), or null: as they are) at once. */
@@ -117,7 +132,7 @@ export async function resetBook(book, fileBlob, made, marks = null, coverBlob = 
   const keys = marks
     ? await tx(['marks'], 'readonly', (t) => reqP(t.objectStore('marks').index('bookId').getAllKeys(IDBKeyRange.only(book.id))))
     : [];
-  return tx(['books', 'files', 'covers', 'marks'], 'readwrite', (t) => {
+  await tx(['books', 'files', 'covers', 'marks'], 'readwrite', (t) => {
     t.objectStore('books').put(book);
     t.objectStore('files').put({ id: book.id, blob: fileBlob, ...made });
     if (coverBlob) t.objectStore('covers').put({ id: book.id, blob: coverBlob });
@@ -126,7 +141,10 @@ export async function resetBook(book, fileBlob, made, marks = null, coverBlob = 
     if (marks) for (const [page, strokes] of marks) if (strokes.length) m.put({ key: `${book.id}|${page}`, bookId: book.id, page, strokes });
     commit(t);
   });
+  if (marks) await forget([['marks', marksOf(book.id)]]); // (not brought back from the old library, legacy.js)
 }
+
+const marksOf = (id) => IDBKeyRange.bound(`${id}|`, `${id}|\uffff`);
 
 export function getCover(id) {
   return tx(['covers'], 'readonly', (t) => reqP(t.objectStore('covers').get(id))).then((r) => r && r.blob);
@@ -138,13 +156,20 @@ export async function deleteBook(id) {
   const keys = await tx(['marks'], 'readonly', (t) =>
     reqP(t.objectStore('marks').index('bookId').getAllKeys(IDBKeyRange.only(id))),
   );
-  return tx(['books', 'files', 'covers', 'marks'], 'readwrite', (t) => {
+  await tx(['books', 'files', 'covers', 'marks'], 'readwrite', (t) => {
     t.objectStore('books').delete(id);
     t.objectStore('files').delete(id);
     t.objectStore('covers').delete(id);
     const m = t.objectStore('marks');
     for (const k of keys) m.delete(k);
   });
+  // (deleted here, deleted in the old library too, or it would be brought back as missing; legacy.js)
+  await forget([
+    ['books', id],
+    ['files', id],
+    ['covers', id],
+    ['marks', marksOf(id)],
+  ]);
 }
 
 export async function getMarks(bookId) {
@@ -163,7 +188,7 @@ export function putMarks(bookId, page, strokes) {
     if (!strokes || !strokes.length) s.delete(key);
     else s.put({ key, bookId, page, strokes });
     commit(t);
-  });
+  }).then(() => (strokes && strokes.length ? undefined : forget([['marks', key]]))); // (erased here: erased there too)
 }
 
 /** How many pages of each book carry marks: Map(bookId → count). Keys only, so it stays cheap. */
