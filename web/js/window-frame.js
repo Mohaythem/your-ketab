@@ -58,7 +58,12 @@ export class WindowFrame {
       });
     }
 
-    this._onResize = () => this.syncMaximized();
+    this._maxed = null;
+    this._resizeT = 0;
+    this._onResize = () => {
+      clearTimeout(this._resizeT);
+      this._resizeT = setTimeout(() => this.syncMaximized(), 120);
+    };
     this.winObj.addEventListener('resize', this._onResize);
     this.syncMaximized();
   }
@@ -67,8 +72,11 @@ export class WindowFrame {
     if (!this.active || !this.maxBtn || typeof this.win.isMaximized !== 'function') return false;
     try {
       const maxed = !!(await this.win.isMaximized());
-      setIcon(this.maxBtn, maxed ? 'winRestore' : 'winMax', maxed ? 'Restore' : 'Maximize');
-      this.doc.body.dataset.maximized = maxed ? 'true' : 'false';
+      if (maxed !== this._maxed) {
+        this._maxed = maxed;
+        setIcon(this.maxBtn, maxed ? 'winRestore' : 'winMax', maxed ? 'Restore' : 'Maximize');
+        this.doc.body.dataset.maximized = maxed ? 'true' : 'false';
+      }
       return maxed;
     } catch {
       return false;

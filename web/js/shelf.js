@@ -245,7 +245,7 @@ export class Shelf {
   }
 
   /** Build the books near where each visible row stands, nearest first; let the far ones go. Returns whether any changed. */
-  manageBuilt() {
+  manageBuilt(limit = BUILD_PER_FRAME) {
     const keep = new Set([this.app.reader.entry, this.hiddenEntry, this.lift && this.lift.entry].filter(Boolean));
     const want = [];
     for (let ri = 0; ri < this.rows.length; ri++) {
@@ -259,8 +259,8 @@ export class Shelf {
       });
     }
     want.sort((a, b) => a.dist - b.dist);
-    for (const w of want.slice(0, BUILD_PER_FRAME)) this.buildModel(w.e);
-    this.pendingBuilds = Math.max(0, want.length - BUILD_PER_FRAME);
+    for (const w of want.slice(0, limit)) this.buildModel(w.e);
+    this.pendingBuilds = Math.max(0, want.length - limit);
     return want.length > 0;
   }
 
@@ -582,7 +582,7 @@ export class Shelf {
 
   step(dir) {
     const t = performance.now();
-    if (t - this.lastStep < 150) return;
+    if (t - this.lastStep < 115) return;
     this.lastStep = t;
     this.select(Math.round(this.pTarget) + dir);
   }
@@ -762,7 +762,7 @@ export class Shelf {
     // the bookcase eases to its shelf
     if (!this.rowDragging) {
       const before = this.rowPos;
-      this.rowPos = dt > 0 ? smoothDamp(this.rowPos, this.r, this.rowV, 0.26, dt) : this.r;
+      this.rowPos = dt > 0 ? smoothDamp(this.rowPos, this.r, this.rowV, 0.2, dt) : this.r;
       if (Math.abs(this.rowPos - this.r) < 0.0008 && Math.abs(this.rowV.v) < 0.002) this.rowPos = this.r;
       if (Math.abs(this.rowPos - before) > 1e-6) moving = true;
     } else moving = true;
@@ -773,8 +773,9 @@ export class Shelf {
       moving = true;
     }
     for (let ri = 0; ri < this.rows.length; ri++) if (this.updateRow(this.rows[ri], ri, dt)) moving = true;
-    if (this.manageBuilt()) moving = true;
-    if (this.manageCovers()) moving = true;
+    const fast = this.dragging || Math.abs(this.pv.v) > 1.2 || Math.abs(this.rowV.v) > 0.4;
+    if (this.manageBuilt(fast ? 1 : BUILD_PER_FRAME)) moving = true;
+    if (!fast && this.manageCovers()) moving = true;
     // arranged books glide in from where they stood
     for (const e of this.all.values())
       if (e.off) {
@@ -886,7 +887,7 @@ export class Shelf {
     let moving = false;
     if (current) {
       const before = row.p;
-      if (dt > 0) row.p = smoothDamp(row.p, row.pTarget, row.pv, this.dragging ? 0.06 : this.gliding ? 0.22 : 0.12, dt);
+      if (dt > 0) row.p = smoothDamp(row.p, row.pTarget, row.pv, this.dragging ? 0.055 : this.gliding ? 0.17 : 0.1, dt);
       if (Math.abs(row.p - before) > 1e-5) moving = true;
       if (Math.abs(row.p - row.pTarget) < 0.0005 && Math.abs(row.pv.v) < 0.001) {
         row.p = row.pTarget;
@@ -906,7 +907,7 @@ export class Shelf {
 
     // yaws: face-out amount from distance to the continuous position (only on the current shelf, and not
     // while a book is being carried)
-    const smoothT = this.gliding ? 0.36 : this.dragging ? 0.12 : 0.2;
+    const smoothT = this.gliding ? 0.27 : this.dragging ? 0.1 : 0.16;
     const faceAllowed = current && !this.lift;
     for (let i = 0; i < n; i++) {
       const e = row.entries[i];

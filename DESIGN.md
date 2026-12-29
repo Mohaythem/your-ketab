@@ -294,13 +294,13 @@ Your Ketab uses **zero traditional shadow maps**. Instead, `Stage` evaluates exa
 All spatial motion uses physical critically-damped springs (`smoothDamp()` in `web/js/anim.js`), timed cubic/sine envelopes, and real paper dynamics — never linear slides or abrupt snaps:
 
 - **Shelf Motion (`web/js/shelf.js`):**
-  - Horizontal shelf tracking: `smoothTime = 0.06s` (dragging), `0.22s` (gliding), `0.12s` (settling); face-out book pulls forward `FACE_PULL = 5` units (`SHELF_Z = -36`, `SPINE_GAP = 0.36`, `FACE_GAP = 0.7`, `SECTION_GAP = 2.6`).
-  - Book face-out yaw (`π/2 → 0`): `smoothTime = 0.36s` (gliding), `0.12s` (dragging), `0.20s` (settling). The active book on the current shelf stands face-out and pulled forward while its neighbours and other shelves stand as spines; a turn in progress keeps the render loop awake (`|yaw − target| > 1e-4`), so the idle nap cannot leave a cover half-open.
-  - Bookcase vertical row switch (`ROW_SPACING = 24.5`): `smoothTime = 0.26s`.
+  - Horizontal shelf tracking: `smoothTime = 0.055s` (dragging), `0.17s` (gliding), `0.10s` (settling); face-out book pulls forward `FACE_PULL = 5` units (`SHELF_Z = -36`, `SPINE_GAP = 0.36`, `FACE_GAP = 0.7`, `SECTION_GAP = 2.6`).
+  - Book face-out yaw (`π/2 → 0`): `smoothTime = 0.27s` (gliding), `0.10s` (dragging), `0.16s` (settling). The active book on the current shelf stands face-out and pulled forward while its neighbours and other shelves stand as spines; a turn in progress keeps the render loop awake (`|yaw − target| > 1e-4`), so the idle nap cannot leave a cover half-open.
+  - Bookcase vertical row switch (`ROW_SPACING = 24.5`): `smoothTime = 0.20s`.
   - Arrangement reflow glide: exponential decay `exp(-dt * 5.5)`.
 - **Open / Close Choreography (`web/js/reader.js`):**
-  - **Open:** Lift off shelf `0.42s` (`easeOutCubic`) → travel to reading pose `0.30s..1.45s` (`easeInOutCubic`) → covers open `0.45s..1.45s` (`easeInOutSine`) → shelf neighbors part `0.15s..1.15s` (`easeInOutCubic`). Opens `3` leaves short (`OPEN.short = 3`) so the final leaves turn naturally to your place once covers land.
-  - **Close:** Covers shut `0.60s` (`easeInOutCubic`) → return travel `0.24s..1.04s` (`easeInOutCubic`) → settle into slot `0.97s..1.42s` (`easeOutCubic`) → shelf gap closes `0.35s..1.25s`; completes at `1.47s`.
+  - **Open:** Lift off shelf `0.34s` (`easeOutCubic`) → travel to reading pose `0.24s..1.16s` (`easeInOutCubic`) → covers open `0.36s..1.16s` (`easeInOutSine`) → shelf neighbors part `0.12s..0.92s` (`easeInOutCubic`). Opens `3` leaves short (`OPEN.short = 3`) so the final leaves turn naturally to your place once covers land.
+  - **Close:** Covers shut `0.48s` (`easeInOutCubic`) → return travel `0.19s..0.83s` (`easeInOutCubic`) → settle into slot `0.78s..1.14s` (`easeOutCubic`) → shelf gap closes `0.28s..1.00s`; completes at `1.18s`.
 - **Curved Turning Leaves (`web/js/turning.js`, `web/js/bend.js`):**
   - Hinged gutter cross-section chain resting on stack height curves (`tops`) with progressive edge bend (`s^1.6`) and conical corner-peel roll (`PEEL.tilt = 0.55 rad`, `cone = 0.9`, `depth = 2.2 cm`) that unrolls across vertical (`SWAP = 0.16`).
   - Tapped turn duration `TURN = 0.82s` (scaled `0.88×..1.2×` by paper lightness `airy`), up to `MOST = 4` airborne leaves staggered by `APART = 0.055s`. Jumps over `> 3` spreads turn together as a cohesive arched page block (`web/js/jump.js`).

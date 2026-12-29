@@ -30,8 +30,8 @@ import { Thumbs } from './thumbs.js';
 import { clamp, lerp, seg, easeInOutCubic, easeOutCubic, easeInOutSine, smoothDamp, smoothstep } from './anim.js';
 
 // (s) A book opens a few leaves short of your place, as a hand opens it; those last ones fall over after the cover.
-const OPEN = { lift: 0.42, travelAt: 0.3, travel: 1.15, coverAt: 0.45, cover: 1.0, gapAt: 0.15, gap: 1.0, short: 3 };
-const CLOSE = { swing: 0.6, travelAt: 0.24, travel: 0.8, settleAt: 0.97, settle: 0.45, gapAt: 0.35, gap: 0.9, done: 1.47 };
+const OPEN = { lift: 0.34, travelAt: 0.24, travel: 0.92, coverAt: 0.36, cover: 0.8, gapAt: 0.12, gap: 0.8, short: 3 };
+const CLOSE = { swing: 0.48, travelAt: 0.19, travel: 0.64, settleAt: 0.78, settle: 0.36, gapAt: 0.28, gap: 0.72, done: 1.18 };
 
 /**
  * How deep a book's pages dive into the fold (BlockShape; 1: as deep as they like). Printed close to the spine, as a tightly
@@ -113,13 +113,18 @@ export class Reader {
   }
 
   /** … and its shaders compiled, while nothing else is going on: the first book then opens without a hitch. One
-   * material a frame, so the shelf does not stop for the lot of them at once (a compile stops the frame it is in). */
+   * material a frame, pausing if the user starts moving the shelf or opens a book so shader compilation never stalls
+   * active motion. */
   async warm() {
     if (this.model) return;
     this.prepare();
     const { app } = this;
     const leaf = this.pool[0];
     for (const m of [leaf.restMat, leaf.airMat, ...Object.values(this.model.mats)]) {
+      while (!this.active && (app.shelf.dragging || app.shelf.gliding || Math.abs(app.shelf.pv.v) > 0.08)) {
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      if (this.active) return;
       const g = new THREE.Group();
       g.add(new THREE.Mesh(leaf.geometry, m));
       await app.renderer.compileAsync(g, app.camera, app.scene).catch(() => {});

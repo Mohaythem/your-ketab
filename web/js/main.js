@@ -161,6 +161,7 @@ class App {
     this._loop = false; // the frame loop, once init has everything in place
     this._raf = 0; // a frame asked for and not yet come
     this._nap = 0; // the timer that looks round while the loop sleeps (frame)
+    this._woke = false; // first frame after waking from idle nap uses a clean 1/60 step
     this._awakeUntil = 0; // frames kept going a little past a press (init)
     this.clock = 0; // app time in seconds (scaled), drives every animation
     this.timeScale = 1; // debugging: < 1 for slow motion
@@ -220,7 +221,7 @@ class App {
     store.persist();
     // (what a press sets in motion may start a moment after it: the loop goes on a little past the last of it)
     for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart']) window.addEventListener(type, () => this.wake(), { capture: true, passive: true });
-    window.addEventListener('pointerdown', () => (this._awakeUntil = performance.now() + 600), { capture: true, passive: true });
+    for (const type of ['pointerdown', 'wheel', 'keydown']) window.addEventListener(type, () => (this._awakeUntil = performance.now() + 900), { capture: true, passive: true });
     // (the library is read before the room is drawn: a frame drawn during the reading holds its callbacks behind its own
     // shaders and texture uploads, and the reading waits for them. The room's first frame is its most expensive one, so
     // the loop starts here and the boot screen stays over the room until that frame has been drawn)
@@ -279,11 +280,12 @@ class App {
   warmWhenSettled() {
     const began = performance.now();
     const check = () => {
-      if (this.reader.model) return; // already prepared (a book was opened)
-      if (!this.reader.active && (this.shelf.pendingBuilds === 0 || performance.now() - began > 8000)) this.reader.warm();
-      else setTimeout(check, 300);
+      if (this.reader.model || this.reader.active) return; // already prepared or opening
+      const shelfStill = !this.shelf.dragging && !this.shelf.gliding && Math.abs(this.shelf.pv.v) < 0.05 && Math.abs(this.shelf.rowV.v) < 0.05;
+      if (shelfStill && (this.shelf.pendingBuilds === 0 || performance.now() - began > 8000)) this.reader.warm();
+      else setTimeout(check, 400);
     };
-    setTimeout(check, 1500);
+    setTimeout(check, 1800);
   }
 
   // ================================================================= renderer & scene
@@ -2260,11 +2262,12 @@ class App {
     clearTimeout(this._nap);
     this._nap = 0;
     if (this._raf) return;
-    this.lastT = performance.now() / 1000 - 1 / 60; // (as though a frame had just gone by: nothing leaps as it starts)
+    this._woke = true;
     this.arm();
   }
 
   frame(tms) {
+    this._raf = 0;
     let again = true; // (a frame that fails is not the last: the error is left to the browser, as before)
     try {
       if (!document.hidden) again = this.tick(tms);
@@ -2274,7 +2277,6 @@ class App {
       // invalidate, a touch wakes it), or looks round four times a second. A room where nothing happens is then not
       // gone over frame by frame, which a battery notices over a long sitting.
       else if (!this._nap) {
-        this._raf = 0;
         this._nap = setTimeout(() => this.wake(), 250);
       }
     }
@@ -2283,7 +2285,8 @@ class App {
   /** One frame's work. → whether the frame after it is wanted straight away. */
   tick(tms) {
     const t = tms / 1000;
-    const gap = t - this.lastT;
+    const gap = this._woke ? 1 / 60 : t - this.lastT;
+    this._woke = false;
     const dt = Math.min(0.05, Math.max(0, gap)) * this.timeScale;
     this.lastT = t;
     if (this.lightOnly && gap < 1) this.strain += ((gap > 0.025 ? 1 : 0) - this.strain) * 0.08;
