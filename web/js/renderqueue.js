@@ -17,7 +17,11 @@ export class RenderQueue {
       existing.ahead = existing.ahead && job.ahead;
       return existing.promise;
     }
-    for (const j of this.running.values()) if (j.key === job.key && !j.gone) return j.promise;
+    for (const j of this.running.values())
+      if (j.key === job.key && !j.gone) {
+        j.ahead = j.ahead && job.ahead;
+        return j.promise;
+      }
     job.promise = new Promise((res, rej) => {
       job.resolve = res;
       job.reject = rej;

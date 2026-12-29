@@ -81,3 +81,40 @@ test('asked for again while it is at work, a render is not made twice', async ()
   assert.deepEqual([await a, await b], ['once', 'once']);
   assert.equal(runs, 1);
 });
+
+test('a running readAhead job promoted by a real page request is not cancelled as ahead', async () => {
+  const q = queue();
+  let stopped = 0;
+  const pAhead = q.push({
+    key: 'b:11:1600:',
+    page: 11,
+    priority: 10,
+    ahead: true,
+    run: async (lane, job) => {
+      job.stop = () => stopped++;
+      await sleep(30);
+      return 'page-11';
+    },
+  });
+  await sleep(5);
+  // Real foreground request attaches to the already-running readAhead job
+  const pReal = q.push({ key: 'b:11:1600:', page: 11, priority: 1, ahead: false, run: async () => 'duplicate' });
+  assert.equal(pReal, pAhead);
+  // Next spread turn cancels all ahead jobs — must NOT cancel promoted page 11
+  q.cancelWhere((j) => j.ahead);
+  assert.equal(await pReal, 'page-11');
+  assert.equal(stopped, 0);
+});
+
+test('pages.js self-heals a visible leaf if its render is cancelled while still on screen', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const src = fs.readFileSync(path.join(root, 'web/js/pages.js'), 'utf8');
+  assert.match(
+    src,
+    /if\s*\(e\s*&&\s*e\.message\s*===\s*'cancelled'\)\s*\{[\s\S]*this\.leafOf\.has\(this\.leafWith\(n\)\)\)\s*this\.requestPage\(n,\s*0,\s*height\)/,
+    'pages.js must re-request a cancelled page if it is currently on an active visible leaf',
+  );
+});

@@ -151,7 +151,13 @@ export class Pages {
       .catch((e) => {
         if (rec.pending !== height) return; // (a finer one has been asked for since)
         rec.pending = 0;
-        if (rec.tex || this.visit !== visit || (e && (e.message === 'stale' || e.message === 'cancelled')) || (rec.fails = (rec.fails || 0) + 1) > 4) return;
+        if (rec.tex || this.visit !== visit) return;
+        if (e && e.message === 'cancelled') {
+          // If this page is currently visible on an active leaf, never leave it stuck on placeholder after a cancellation race
+          if (this.leafOf && this.leafOf.has(this.leafWith(n))) this.requestPage(n, 0, height);
+          return;
+        }
+        if ((e && e.message === 'stale') || (rec.fails = (rec.fails || 0) + 1) > 4) return;
         console.warn('page', n, e);
         setTimeout(() => this.visit === visit && this.pages.get(n) === rec && !rec.tex && this.requestPage(n, 0, Math.round(height * (rec.fails > 1 ? 0.6 : 1))), 400 * rec.fails);
       });
