@@ -109,7 +109,7 @@ export class Pages {
   pageTexture(n) {
     const rec = this.pages.get(n);
     if (rec && rec.tex) return rec.tex;
-    this.requestPage(n, 3);
+    this.requestPage(n, 0);
     return this.placeholder;
   }
 
@@ -391,8 +391,12 @@ export class Pages {
     const l = 2 * this.s + this.d.from - 1;
     const lo = l - (two ? 4 : 2);
     const hi = l + (two ? 5 : 3);
+    // Keep the opening target spread protected (both LTR and RTL) so opening/jumping never evicts its left or right page
+    const lT = this.sTarget != null ? 2 * this.sTarget + this.d.from - 1 : l;
+    const keepLo = Math.min(lo, lT - 2);
+    const keepHi = Math.max(hi, lT + 3);
     for (const [n, rec] of this.pages) {
-      if ((n < lo || n > hi) && rec.tex) {
+      if ((n < keepLo || n > keepHi) && rec.tex) {
         let inUse = false;
         if (this.leafOf.has(this.leafWith(n))) inUse = true;
         if (!inUse) {

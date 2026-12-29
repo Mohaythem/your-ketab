@@ -117,4 +117,6 @@ test('pages.js self-heals a visible leaf if its render is cancelled while still 
     /if\s*\(e\s*&&\s*e\.message\s*===\s*'cancelled'\)\s*\{[\s\S]*this\.leafOf\.has\(this\.leafWith\(n\)\)\)\s*this\.requestPage\(n,\s*0,\s*height\)/,
     'pages.js must re-request a cancelled page if it is currently on an active visible leaf',
   );
+  assert.match(src, /pageTexture\(n\)\s*\{[\s\S]*this\.requestPage\(n,\s*0\);/, 'visible leaf pageTexture must request missing pages at top priority 0');
+  assert.match(src, /const\s+lT\s*=\s*this\.sTarget\s*!=\s*null[\s\S]*keepLo\s*=\s*Math\.min\(lo,\s*lT\s*-\s*2\)[\s\S]*keepHi\s*=\s*Math\.max\(hi,\s*lT\s*\+\s*3\)/, 'evictPages must protect sTarget spread during opening/jumping for both LTR and RTL');
 });
