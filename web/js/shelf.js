@@ -77,6 +77,9 @@ export class Shelf {
     this.rowSpacing = ROW_SPACING;
     this.dark = false;
     this.lift = null;
+    this.rushing = false;
+    this._liftX = null;
+    this._maxYawStep = 0;
     this.pendingBuilds = 0; // near books still waiting for their model (manageBuilt): background work waits for these
   }
 
@@ -259,8 +262,9 @@ export class Shelf {
       });
     }
     want.sort((a, b) => a.dist - b.dist);
-    for (const w of want.slice(0, BUILD_PER_FRAME)) this.buildModel(w.e);
-    this.pendingBuilds = Math.max(0, want.length - BUILD_PER_FRAME);
+    const perFrame = this.dragging || this.rowDragging ? 1 : BUILD_PER_FRAME;
+    for (const w of want.slice(0, perFrame)) this.buildModel(w.e);
+    this.pendingBuilds = Math.max(0, want.length - perFrame);
     return want.length > 0;
   }
 
@@ -758,23 +762,27 @@ export class Shelf {
 
   // ------------------------------------------------------------------ frame
   update(dt, force = false) {
-    let moving = force;
+    let geomMoving = force;
+    let reflowMoving = false;
+    this._maxYawStep = 0;
     // the bookcase eases to its shelf
     if (!this.rowDragging) {
       const before = this.rowPos;
       this.rowPos = dt > 0 ? smoothDamp(this.rowPos, this.r, this.rowV, 0.26, dt) : this.r;
       if (Math.abs(this.rowPos - this.r) < 0.0008 && Math.abs(this.rowV.v) < 0.002) this.rowPos = this.r;
-      if (Math.abs(this.rowPos - before) > 1e-6) moving = true;
-    } else moving = true;
+      if (Math.abs(this.rowPos - before) > 1e-6) geomMoving = true;
+    } else geomMoving = true;
     // carrying a book to an edge scrolls the row under it
     if (this.lift && this.lift.edge && dt > 0) {
       this.pTarget = clamp(this.pTarget + this.lift.edge * dt * 7, 0, Math.max(0, this.entries.length - 1));
       this.reorderLifted();
-      moving = true;
+      geomMoving = true;
     }
-    for (let ri = 0; ri < this.rows.length; ri++) if (this.updateRow(this.rows[ri], ri, dt)) moving = true;
-    if (this.manageBuilt()) moving = true;
-    if (this.manageCovers()) moving = true;
+    const liftMoved = this.lift ? this.lift.x !== this._liftX : this._liftX !== null;
+    this._liftX = this.lift ? this.lift.x : null;
+    if (liftMoved) geomMoving = true;
+    for (let ri = 0; ri < this.rows.length; ri++) if (this.updateRow(this.rows[ri], ri, dt)) geomMoving = true;
+    const assetBusy = this.manageBuilt() || this.manageCovers();
     // arranged books glide in from where they stood
     for (const e of this.all.values())
       if (e.off) {
@@ -782,16 +790,18 @@ export class Shelf {
         if (e.off.lengthSq() < 1e-4) e.off = null;
         else {
           e.slot.position.add(e.off);
-          moving = true;
+          geomMoving = true;
+          reflowMoving = true;
         }
       }
     // (how far it has gone since the last frame: books along it, shelves up or down)
     const gone = Math.abs(this.p - this.pWas) + 4 * Math.abs(this.rowPos - this.rowWas);
     this.pWas = this.p;
     this.rowWas = this.rowPos;
-    if (this.app.stage) this.app.stage.rushing = dt > 0 && gone > 4 * dt;
-    this.layBoxes(moving);
-    return moving || this.dragging;
+    const rushingMotion = this.dragging || this.rowDragging || gone > 0.25 * dt || this._maxYawStep > 0.15 * dt || liftMoved || reflowMoving;
+    this.rushing = dt > 0 && rushingMotion;
+    this.layBoxes(geomMoving);
+    return geomMoving || assetBusy || this.dragging || this.rowDragging;
   }
 
   /**
@@ -915,9 +925,11 @@ export class Shelf {
       const target = (Math.PI / 2) * (1 - f);
       const prev = e.yaw;
       e.yaw = dt > 0 ? smoothDamp(e.yaw, target, e.yawV, smoothT, dt) : target;
+      const yawStep = Math.abs(e.yaw - prev);
+      if (yawStep > this._maxYawStep) this._maxYawStep = yawStep;
       // (a turn not yet finished keeps the loop awake: a frame where the yaw barely moved is not the end of it, and
       // the loop naps between frames that say nothing is moving — which left a cover standing half-open)
-      if (Math.abs(e.yaw - prev) > 1e-5 || Math.abs(e.yaw - target) > 1e-4) moving = true;
+      if (yawStep > 1e-5 || Math.abs(e.yaw - target) > 1e-4) moving = true;
       // covers for books near the centre are taken a few a frame (manageCovers); here they are only let go:
       // the shelf you look at lets go of covers far from the middle too (before, only other shelves did, so
       // browsing a long shelf kept every cover passed on the GPU)

@@ -400,7 +400,7 @@ export class Lighting {
         s.shade(R.rims.value[i], R.reach.value[i]);
         R.soles.value[i].set(...s.sole);
         R.there.value.setComponent(i, s.there);
-        foot.set(s.feet[0].x, s.feet[0].y, s.feet[0].z, this.at < 0.5 ? s.scale : 0);
+        foot.set(s.feet[0].x, s.feet[0].y, s.feet[0].z, this.at < 0.5 && this.app.shelf.standing ? s.scale : 0);
       } else foot.set(0, 0, 0, 0);
       const P = R.flameP.value[i];
       const size = s.size * s.scale * (s.far || 1);

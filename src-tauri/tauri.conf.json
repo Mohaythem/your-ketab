@@ -23,7 +23,7 @@
         "visible": false,
         "decorations": false,
         "zoomHotkeysEnabled": false,
-        "additionalBrowserArgs": "--enable-gpu-rasterization --ignore-gpu-blocklist --use-angle=d3d11"
+        "additionalBrowserArgs": "--enable-gpu-rasterization --ignore-gpu-blocklist --use-angle=d3d11 --force-high-performance-gpu"
       }
     ],
     "security": {

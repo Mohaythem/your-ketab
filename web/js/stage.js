@@ -18,6 +18,8 @@ const BEND = 11; // … and how gently the ground turns up into it
 
 const QUAD = `out vec2 vS;
 void main() { vS = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+const QUAD_FAR = `out vec2 vS;
+void main() { vS = position.xy; gl_Position = vec4(position.xy, 0.999, 1.0); }`;
 
 // where the ray through a pixel meets the ground or the wall
 const GROUND = /* glsl */ `
@@ -343,9 +345,10 @@ void main() {
     float lies;
     p = groundAt(view(), n, lies);
     for (int i = 0; i < 2; i++) {
-      float q = length(p.xz - feet[i].xz) / max(feet[i].w, 0.01);
+      if (feet[i].w <= 0.0) continue; // uniform control flow: safe for fwidth() in pastRims
+      float q = length(p.xz - feet[i].xz) / feet[i].w;
       float k = pastRims(i, q);
-      if (feet[i].w <= 0.0 || lies < 0.5 || abs(p.y - feet[i].y) > 0.5) continue;
+      if (lies < 0.5 || abs(p.y - feet[i].y) > 0.5) continue;
       // (and its shadow by the window's light: the same round, moved over by its height)
       float over = length(p.xz + keyDir.xz / max(keyDir.y, 0.1) * soles[i].z * feet[i].w - feet[i].xz) / feet[i].w - soles[i].x;
       s.r *= 1.0 - there[i] * max(0.94 * underSole(soles[i], q), 0.34 * (1.0 - smoothstep(-0.9, 0.9, over)));
@@ -366,12 +369,12 @@ void main() {
   float veil = 1.0 - m;
   outColor = vec4(add + step(0.002, dot(add, vec3(1.0))) * dither, veil + step(0.002, veil) * dither) * strength;
 }`,
-        // (the first thing drawn, before the books: a veil, though it goes with the solid things)
-        { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor },
+        // (drawn at the end of the opaque pass behind all opaque books/planks via Early-Z, and before transparent titles/lamps)
+        { vertexShader: QUAD_FAR, transparent: false, depthTest: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor },
       ),
     );
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = -10;
+    this.mesh.renderOrder = 1;
     this.cam = new THREE.Camera();
     this.stale = true;
   }

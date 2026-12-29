@@ -281,7 +281,7 @@ class App {
 
   // ================================================================= renderer & scene
   initRenderer() {
-    const r = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    const r = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     r.setClearColor(0x000000, 0);
     r.outputColorSpace = THREE.SRGBColorSpace;
@@ -2046,7 +2046,17 @@ class App {
       }
       return;
     }
-    if (e.pointerType === 'mouse' && !e.buttons) this.shelfHover(e.clientX, e.clientY);
+    if (e.pointerType === 'mouse' && !e.buttons && e.target === this.canvas) {
+      this._hoverPos = [e.clientX, e.clientY];
+      if (!this._hoverRaf) {
+        this._hoverRaf = requestAnimationFrame(() => {
+          this._hoverRaf = 0;
+          if (!this._hoverPos || this.reader.isOpen || this.shelfPointer) return;
+          const [hx, hy] = this._hoverPos;
+          this.shelfHover(hx, hy);
+        });
+      }
+    }
   }
 
   onPointerUp(e) {
@@ -2255,7 +2265,7 @@ class App {
 
     let busy = false;
     if (this.shelf.update(dt)) busy = true;
-    if (this.stage && !this.reader.isOpen) this.stage.rushing = this._resizing || this.stage.rush;
+    if (this.stage) this.stage.rushing = this._resizing || this.shelf.rushing || (this.reader.isOpen && this.reader.phase !== 'reading');
     if (this.reader.update(dt, this.clock)) busy = true;
     if (this.magnifier.enabled && this.magnifier.update(dt)) busy = true;
     const lightFps = this.lighting.update(dt);

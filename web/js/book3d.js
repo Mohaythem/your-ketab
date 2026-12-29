@@ -423,7 +423,7 @@ const BOARD_EDGE = 0.06;
 const BOARD_ROLL = 3;
 const BOARD_ARC = 6;
 
-export function boardGeometry(W, H, bt, fore, hurt = null) {
+export function boardGeometry(W, H, bt, fore, hurt = null, closed = false) {
   const h = bt / 2;
   const E = BOARD_EDGE;
   // the outline round the corners, CCW seen from +z: (+x,−y) → (+x,+y) → (−x,+y) → (−x,−y)
@@ -508,7 +508,8 @@ export function boardGeometry(W, H, bt, fore, hurt = null) {
     }
   };
   fan(E, -h, -1, uvOuter, groups[2], true);
-  fan(E, h, 1, uvInner, groups[1], false);
+  if (closed) fan(E, h, 1, (x, y) => [(x + W / 2) / 3, (y + H / 2) / H], groups[0], false);
+  else fan(E, h, 1, uvInner, groups[1], false);
   if (hurt && hurt.wear > 0)
     for (let i = 0; i < pos.length; i += 3) knocked(hurt, pos[i], pos[i + 1], W, H, fore, fore).forEach((v, k) => (pos[i + k] += v));
   const g = new THREE.BufferGeometry();
@@ -517,9 +518,16 @@ export function boardGeometry(W, H, bt, fore, hurt = null) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   const idx = [...groups[0], ...groups[1], ...groups[2]];
   g.setIndex(idx);
-  g.addGroup(0, groups[0].length, 0);
-  g.addGroup(groups[0].length, groups[1].length, 1);
-  g.addGroup(groups[0].length + groups[1].length, groups[2].length, 2);
+  let off = 0;
+  if (groups[0].length) {
+    g.addGroup(off, groups[0].length, 0);
+    off += groups[0].length;
+  }
+  if (groups[1].length) {
+    g.addGroup(off, groups[1].length, 1);
+    off += groups[1].length;
+  }
+  if (groups[2].length) g.addGroup(off, groups[2].length, 2);
   return g;
 }
 
@@ -531,16 +539,26 @@ export class BookModel {
     this.d = d;
     this.group = new THREE.Group();
     this.group.name = 'book';
-    this.back = new THREE.Mesh(boardGeometry(d.Wc, d.Hc, d.bt, 1), [mats.cloth, mats.endpaper, mats.back]);
+    this.back = new THREE.Mesh(boardGeometry(d.Wc, d.Hc, d.bt, 1, null, true), [mats.cloth, mats.endpaper, mats.back]);
     this.back.position.set(d.jb + d.Wc / 2, 0, -d.bt / 2);
-    this.front = new THREE.Mesh(boardGeometry(d.Wc, d.Hc, d.bt, -1), [mats.cloth, mats.endpaper, mats.cover]);
+    this.front = new THREE.Mesh(boardGeometry(d.Wc, d.Hc, d.bt, -1, null, true), [mats.cloth, mats.endpaper, mats.cover]);
     this.front.position.set(d.jb + d.Wc / 2, 0, d.tp + d.bt / 2);
     this.front.rotation.y = Math.PI;
     this.block = new THREE.Mesh(blockGeometry(d), mats.edge);
     this.spine = new SpineMesh(d, mats.spine, mats.cloth, mats.headband);
     this.spine.update(Math.PI, 0);
+    this.enableShelfCulling();
     this.group.add(this.back, this.front, this.block, this.spine.mesh);
     if (this.spine.band) this.group.add(this.spine.band.mesh);
+  }
+
+  enableShelfCulling() {
+    this.spine.geometry.computeBoundingSphere();
+    this.spine.mesh.frustumCulled = true;
+    if (this.spine.band) {
+      this.spine.band.geometry.computeBoundingSphere();
+      this.spine.band.mesh.frustumCulled = true;
+    }
   }
 
   /** Its corners and the ends of its spine, knocked about by use. hurt: { wear, seed }. */
@@ -550,11 +568,12 @@ export class BookModel {
     if (this.hurt || hurt.wear > 0)
       for (const [m, fore] of [[this.back, 1], [this.front, -1]]) {
         m.geometry.dispose();
-        m.geometry = boardGeometry(Wc, Hc, bt, fore, hurt);
+        m.geometry = boardGeometry(Wc, Hc, bt, fore, hurt, true);
       }
     this.hurt = this.spine.hurt = hurt;
     this.spine.key = '';
     this.spine.update(Math.PI, 0);
+    this.enableShelfCulling();
   }
 
   /** Meshes used for picking on the shelf. */
