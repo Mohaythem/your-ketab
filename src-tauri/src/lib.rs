@@ -222,7 +222,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .setup(|app| {
+        .setup(move |app| {
             let initial_open_files = extract_open_file_paths(std::env::args().skip(1));
             app.manage(PendingOpenFiles::new(initial_open_files));
 

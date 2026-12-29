@@ -16,7 +16,9 @@ const OLD = ['sparrr', 'Sparrr', 'SPARRR', 'SPARRRA'];
 // where the old name is dealt with, and nowhere else
 const DEALT = new Set([
   'web/js/legacy.js',
+  'web/index.html', // (reads legacy theme key synchronously before first paint, ahead of legacy.js)
   'scripts/regress.mjs', // (it makes what the old version left, to see it carried over)
+  'tests/boot-safety.test.mjs',
   'tests/legacy-settings.test.mjs',
   'tests/legacy-library.test.mjs',
   'tests/legacy-caches.test.mjs',

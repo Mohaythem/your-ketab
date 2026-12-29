@@ -47,6 +47,11 @@
   --l: env(safe-area-inset-left, 0px);
   --r: env(safe-area-inset-right, 0px);
 }
+:root[data-theme='dark'] {
+  --bg: #000000;
+  --fg: #f4f4f0;
+  color-scheme: dark;
+}
 /* (--bg and --fg are eased by palette.js as the wall is painted or a lamp comes on; everything else follows them) */
 body {
   --panel: color-mix(in srgb, var(--bg) 20%, #fff);

@@ -254,14 +254,15 @@ class App {
 
   /**
    * Until the near books are all built (pendingBuilds), a few a frame behind the loading sign. A hidden
-   * window gets no frames and builds nothing, so it does not wait: the sign still goes, as before, and the
-   * books build when the window is shown.
+   * window gets no frames and builds nothing, so it does not wait; a safety ceiling (maxWaitMs) ensures
+   * the boot screen always clears even if WebGL or a broken book stalls pendingBuilds.
    */
-  shelfStanding() {
+  shelfStanding(maxWaitMs = 8000) {
     if (!this.shelf.pendingBuilds || document.hidden) return Promise.resolve();
+    const began = performance.now();
     return new Promise((done) => {
       const check = () => {
-        if (!this.shelf.pendingBuilds || document.hidden) done();
+        if (!this.shelf.pendingBuilds || document.hidden || performance.now() - began >= maxWaitMs) done();
         else setTimeout(check, 50);
       };
       setTimeout(check, 50);
@@ -1002,6 +1003,7 @@ class App {
 
   /** The theme's colours, or a book's ('color'). */
   setTheme(look, now = false) {
+    document.documentElement.dataset.theme = this.theme;
     this.ui.setTheme(this.theme);
     this.palette.set(this.theme, look, now);
     this.invalidate();
