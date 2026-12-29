@@ -28,9 +28,13 @@ test('window geometry is remembered between launches', () => {
     );
   }
 
-  // The config size stays as the first-launch default the plugin overrides.
+  // The config size stays as the first-launch default the plugin overrides,
+  // and the window starts hidden until its saved geometry is restored to avoid a startup jump.
   const conf = JSON.parse(read('src-tauri/tauri.conf.json'));
   const [main] = conf.app.windows;
   assert.equal(main.width, 1280);
   assert.equal(main.height, 840);
+  assert.equal(main.visible, false);
+  assert.match(lib, /window\.restore_state\(/);
+  assert.match(lib, /window\.show\(\)/);
 });

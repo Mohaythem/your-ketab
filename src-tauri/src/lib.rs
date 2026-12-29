@@ -193,17 +193,18 @@ pub fn run() {
     let mut builder = tauri::Builder::default();
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let window_state_flags = tauri_plugin_window_state::StateFlags::SIZE
+        | tauri_plugin_window_state::StateFlags::POSITION
+        | tauri_plugin_window_state::StateFlags::MAXIMIZED;
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         // Remember the window's size, position and maximized state between
         // launches; the size in tauri.conf.json is only the first-launch
         // default. Without this the window always reopened at 1280x840.
         builder = builder.plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::SIZE
-                        | tauri_plugin_window_state::StateFlags::POSITION
-                        | tauri_plugin_window_state::StateFlags::MAXIMIZED,
-                )
+                .with_state_flags(window_state_flags)
                 .build(),
         );
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -250,6 +251,13 @@ pub fn run() {
                         }
                     });
                 }
+            }
+
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if let Some(window) = app.get_webview_window("main") {
+                use tauri_plugin_window_state::WindowExt;
+                let _ = window.restore_state(window_state_flags);
+                let _ = window.show();
             }
 
             Ok(())

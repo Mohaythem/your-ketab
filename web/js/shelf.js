@@ -158,8 +158,12 @@ export class Shelf {
         sections: lr.sections ? lr.sections.map((x) => ({ ...x })) : null,
         editableSections: !!lr.editableSections,
       });
-      // each shelf keeps its place; otherwise the selected book (or the start)
-      let idx = old ? clamp(Math.round(old.pTarget), 0, Math.max(0, entries.length - 1)) : 0;
+      // each shelf keeps its place; otherwise the selected book, or a balanced center when opening as spines
+      let idx = old
+        ? clamp(Math.round(old.pTarget), 0, Math.max(0, entries.length - 1))
+        : !selectId && !this.revealed && entries.length > 1
+          ? Math.min((entries.length - 1) / 2, 6)
+          : 0;
       const want = selectId || (prevSel && prevSel.meta.id);
       const wi = want ? entries.findIndex((x) => x.meta.id === want) : -1;
       if (wi >= 0 && (!old || selectId || prevKey === lr.key)) idx = wi;
@@ -203,7 +207,7 @@ export class Shelf {
         if (off.lengthSq() > 1e-4) e.off = off;
       }
     this.onRowChange && this.onRowChange(this.row);
-    const sel = this.entries[this.selected];
+    const sel = this.revealed ? this.entries[this.selected] : null;
     if (sel) this.onSelect && this.onSelect(sel, this.selected);
   }
 
@@ -277,9 +281,8 @@ export class Shelf {
   manageCovers() {
     const row = this.row;
     const pc = clamp(row.p, 0, Math.max(0, row.entries.length - 1));
-    // a cover is only ever seen on a face-out book: until one is chosen, the book in the middle is stamped (so the
-    // first turn finds its cover ready) and the books either side wait for the turn that would show them
-    const reach = this.revealed ? 4.5 : 0.5;
+    // pre-stamp covers for visible books near the middle so clicking any spine turns a finished cover
+    const reach = 4.5;
     const want = [];
     row.entries.forEach((e, i) => {
       const dist = Math.abs(i - pc);
@@ -562,13 +565,15 @@ export class Shelf {
     return this.entries.length;
   }
 
-  select(i, { instant = false } = {}) {
+  select(i, { instant = false, reveal = true } = {}) {
     if (!this.entries.length) return;
     i = clamp(Math.round(i), 0, this.entries.length - 1);
-    // choosing a book is what turns it face-out (the only thing that does on a shelf just opened)
-    this.revealed = true;
-    const chosen = this.entries[i];
-    if (chosen && chosen.model) this.ensureCover(chosen); // (stamped while its spine still faces you: the turn shows a finished cover)
+    if (reveal) {
+      // choosing a book is what turns it face-out (the only thing that does on a shelf just opened)
+      this.revealed = true;
+      const chosen = this.entries[i];
+      if (chosen && chosen.model) this.ensureCover(chosen); // (stamped while its spine still faces you: the turn shows a finished cover)
+    }
     this.pTarget = i;
     this.gliding = true;
     if (instant) {
@@ -600,7 +605,7 @@ export class Shelf {
     this.pTarget = clamp(this.pTarget + delta * 0.0042, -0.35, this.entries.length - 1 + 0.35);
     clearTimeout(this.wheelTimer);
     this.wheelTimer = setTimeout(() => {
-      this.select(Math.round(this.pTarget));
+      this.select(Math.round(this.pTarget), { reveal: this.revealed });
     }, 140);
     this.app.invalidate();
   }
@@ -624,7 +629,7 @@ export class Shelf {
     this.dragging = false;
     const worldPerPx = this.app.worldPerPx(SHELF_Z);
     const fling = (-vxPx * worldPerPx) / 3.06; // books per second
-    this.select(Math.round(this.pTarget + fling * 0.22));
+    this.select(Math.round(this.pTarget + fling * 0.22), { reveal: this.revealed });
   }
 
   // the bookcase: up and down between shelves
@@ -903,12 +908,12 @@ export class Shelf {
     }
     const pc = clamp(row.p, 0, n - 1);
 
-    // selection follows the nearest book
+    // selection follows the nearest book only once a book is revealed
     if (current) {
-      const sel = clamp(Math.round(pc), 0, n - 1);
+      const sel = this.revealed ? clamp(Math.round(pc), 0, n - 1) : -1;
       if (sel !== row.selected) {
         row.selected = sel;
-        this.onSelect && this.onSelect(row.entries[sel], sel);
+        if (sel >= 0) this.onSelect && this.onSelect(row.entries[sel], sel);
       }
     }
 

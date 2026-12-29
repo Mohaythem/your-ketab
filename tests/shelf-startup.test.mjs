@@ -26,6 +26,7 @@ function room() {
     height: 800,
     camera: { fov: 50 },
     cameraBase: { x: 0, y: 0, z: 40 },
+    worldPerPx: () => 0.05,
     reader: { isOpen: false },
     maxAniso: 4,
     invalidate() {},
@@ -55,13 +56,32 @@ function shelfOn(l = layout(), selectId = null) {
 const spines = (row) => row.entries.every((e) => Math.abs(e.yaw - SPINE) < 1e-9);
 const faceOut = (row, i) => Math.abs(row.entries[i].yaw) < 1e-9;
 
-test('a shelf opens on its first row, at its first book, every book a spine', () => {
+test('a shelf opens on its first row, centered symmetrically, every book a spine and none selected', () => {
   const s = shelfOn();
   assert.equal(s.r, 0, 'the first shelf');
-  assert.equal(s.row.pTarget, 0, 'the first book');
+  assert.equal(s.row.pTarget, 1.5, 'centered across the 4 books instead of leaving the left half empty');
   assert.equal(s.revealed, false);
+  assert.equal(s.selected, -1, 'no phantom book is selected while all books are spines');
   for (const row of s.rows) assert.ok(spines(row), `row ${row.key} stands as spines`);
   assert.ok(s.rows[1].entries.every((e) => e.yaw === SPINE), 'and the shelf below, too');
+});
+
+test('scrolling or dragging across spines keeps them spine-out without flipping a book face-out', async () => {
+  const s = shelfOn();
+  s.dragStart();
+  s.dragMove(-40);
+  s.dragEnd(0);
+  s.update(0, true);
+  assert.equal(s.revealed, false, 'dragEnd keeps books as spines');
+  assert.equal(s.selected, -1);
+  assert.ok(spines(s.rows[0]));
+
+  s.wheel(120);
+  await new Promise((res) => setTimeout(res, 200));
+  s.update(0, true);
+  assert.equal(s.revealed, false, 'wheel settle keeps books as spines');
+  assert.equal(s.selected, -1);
+  assert.ok(spines(s.rows[0]));
 });
 
 test('choosing a book turns it face-out, and only it', () => {

@@ -402,7 +402,7 @@ class App {
   }
 
   // ================================================================= library
-  async loadLibrary(selectId, { animate = false } = {}) {
+  async loadLibrary(selectId, { animate = false, reveal = !!selectId } = {}) {
     this.metas = await store.listBooks();
     // books from before one type system for every spine were given a random style (serif, mono or sans): they
     // take the house style once; a style picked later in Details stays
@@ -438,9 +438,9 @@ class App {
       saveShelves(this.shelves);
     }
     // (a book asked for by name is chosen: it comes face-out, on its own shelf. Nothing asked for — at launch —
-    // leaves every book a spine, on the first shelf, at the first place: the book read last is not brought
-    // face-out, and the shelf it stood on is not gone to)
-    this.shelf.revealed = !!selectId;
+    // leaves every book a spine, on the first shelf: the book read last is not brought face-out, and the shelf it
+    // stood on is not gone to)
+    this.shelf.revealed = !!reveal;
     try {
       this.arrange(selectId, { animate });
     } catch (e) {
@@ -1202,10 +1202,11 @@ class App {
       return;
     }
     await store.deleteBook(meta.id);
+    const wasRevealed = this.shelf.revealed;
     const row = this.shelf.entries;
     const idx = this.shelf.selected;
-    const next = row[idx + 1] || row[idx - 1];
-    await this.loadLibrary(next && next.meta.id !== meta.id ? next.meta.id : null);
+    const next = idx >= 0 ? row[idx + 1] || row[idx - 1] : null;
+    await this.loadLibrary(next && next.meta.id !== meta.id ? next.meta.id : null, { reveal: wasRevealed });
   }
 
   /** Delete several books at once (the index's select mode): the open one closes first; the library reloads once. */
@@ -1218,8 +1219,9 @@ class App {
       return;
     }
     for (const m of metas) await store.deleteBook(m.id);
+    const wasRevealed = this.shelf.revealed;
     const cur = this.currentMeta();
-    await this.loadLibrary(cur && !ids.has(cur.id) ? cur.id : null);
+    await this.loadLibrary(cur && !ids.has(cur.id) ? cur.id : null, { reveal: wasRevealed });
   }
 
   async exportBook(meta) {
@@ -1889,9 +1891,6 @@ class App {
       { passive: false, capture: true },
     );
     window.addEventListener('keydown', (e) => this.onKey(e));
-    // is Ctrl (⌘) really held? a pinch on a touchpad only says so (see wheelZoom)
-    for (const type of ['keydown', 'keyup']) window.addEventListener(type, (e) => (this.ctrlDown = e.ctrlKey || e.metaKey), true);
-    window.addEventListener('blur', () => (this.ctrlDown = false));
     window.addEventListener('pagehide', () => this.saveNow());
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.saveNow();

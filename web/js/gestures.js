@@ -534,50 +534,30 @@ export class Gestures {
       return;
     }
     const now = performance.now();
-    // (a wheel says lines or pages as well as pixels; two fingers on a touchpad say pixels, many times over, and their
-    // momentum goes on long after the fingers have stopped)
     const scale = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
     const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * scale;
-    const small = Math.abs(d) < 50; // (a finger's scroll: many little events, one gesture)
     this.wheelAcc = (this.wheelAcc || 0) + d;
     clearTimeout(this.wheelReset);
-    // the gesture is over when nothing has come for a moment: what came before is then forgotten, and the next one
-    // may turn a page of its own
     this.wheelReset = setTimeout(() => {
       this.wheelAcc = 0;
-      this.wheelTurned = false;
     }, 200);
-    // one gesture turns one page: a swipe that coasts on for a second is still the one swipe it began as
-    if (small && this.wheelTurned) return;
-    if (!small && now - (this.wheelLast || 0) < 380) return; // (a finger's gesture is already locked above; the gate is for notches)
+    if (this.wheelLast != null && now - this.wheelLast < 380) return;
     if (this.wheelAcc > 50) {
       this.wheelAcc = 0;
       this.wheelLast = now;
-      this.wheelTurned = true;
       this.next();
     } else if (this.wheelAcc < -50) {
       this.wheelAcc = 0;
       this.wheelLast = now;
-      this.wheelTurned = true;
       this.prev();
     }
   }
 
 
   // =============================================================== zoom helpers
-  /**
-   * How far one wheel event zooms. A mouse wheel says some 100 a notch, two fingers pinching on a touchpad 1 to 10 many
-   * times over, and a browser sends both as "wheel with Ctrl": with the key really down it's the wheel (or a scroll),
-   * without it a pinch. Where the key's press went elsewhere, no single event gets further than a notch.
-   */
+  /** How far one Ctrl+wheel event zooms (smooth, symmetric, bounded to one notch). */
   wheelZoom(e) {
     const d = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
-    // A pinch is told apart by its size, not by whether Ctrl is really down: on Windows a touchpad pinch
-    // synthesizes a Ctrl keydown too (WebView2), so trusting ctrlDown read every pinch as a Ctrl-scroll at
-    // a thousandth a unit — a pinch that did nothing. Pinch events are small (1–10, many of them); a real
-    // Ctrl+wheel notch is ~100.
-    if (e.ctrlKey && Math.abs(d) < 50) return clamp(d * 0.014, -0.35, 0.35);
-    if (this.app.ctrlDown) return clamp(d * 0.001, -0.25, 0.25);
     return NOTCH * Math.tanh((d * 0.01) / NOTCH);
   }
 
