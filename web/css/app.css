@@ -251,7 +251,10 @@ body[data-mode='reading'] .cap,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+.ib:active:not(:disabled) {
+  transform: scale(0.93);
 }
 .ib:active,
 .ib[aria-expanded='true'],
@@ -314,6 +317,9 @@ body[data-mode='reading'] .cap,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+body[data-custom-frame='true'] #bar-name {
+  max-width: min(34vw, 420px);
 }
 /* what was found, to step through: in the bar's middle, while there is a search */
 #finder {
@@ -471,12 +477,13 @@ body[data-theme='dark'] #tray-mini canvas {
 #bar,
 #tray,
 #tray-mini {
-  transition: opacity 0.28s ease, transform 0.34s cubic-bezier(0.3, 0.9, 0.3, 1);
+  transition: opacity 0.3s ease, transform 0.34s cubic-bezier(0.3, 0.9, 0.3, 1);
 }
 body[data-mode='reading'][data-chrome='hidden'] #bar,
 body[data-mode='reading'][data-chrome='hidden'] #tray {
   opacity: 0;
   pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.4, 0, 1, 1);
 }
 body[data-mode='reading'][data-chrome='hidden'] #bar {
   transform: translateY(-14px);

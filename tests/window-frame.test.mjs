@@ -118,3 +118,12 @@ test('WindowFrame stays inactive in web browsers and wires controls in Tauri des
   assert.equal(deskDoc.body.dataset.maximized, 'false');
   assert.equal(deskDoc.els['win-max'].getAttribute('aria-label'), 'Maximize');
 });
+
+test('browser right-click menu is suppressed globally outside editable text inputs', () => {
+  const mainJs = read('web/js/main.js');
+  assert.match(
+    mainJs,
+    /document\.addEventListener\('contextmenu',\s*\(e\)\s*=>\s*\{\s*if\s*\(!e\.target\?\.closest\?\.\('input, textarea, \[contenteditable\]'\)\)\s*e\.preventDefault\(\);\s*\}\);/,
+    'main.js must suppress browser contextmenu everywhere except text inputs',
+  );
+});

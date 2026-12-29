@@ -295,8 +295,7 @@ All spatial motion uses physical critically-damped springs (`smoothDamp()` in `w
 
 - **Shelf Motion (`web/js/shelf.js`):**
   - Horizontal shelf tracking: `smoothTime = 0.06s` (dragging), `0.22s` (gliding), `0.12s` (settling); face-out book pulls forward `FACE_PULL = 5` units (`SHELF_Z = -36`, `SPINE_GAP = 0.36`, `FACE_GAP = 0.7`, `SECTION_GAP = 2.6`).
-  - Book face-out yaw (`π/2 → 0`): `smoothTime = 0.36s` (gliding), `0.12s` (dragging), `0.20s` (settling).
-  - **Spines until chosen:** the shelf opens on its first shelf symmetrically centered (`Math.min((n - 1) / 2, 6)`) with every book a spine (`Shelf.revealed = false`, `selected = -1`); horizontal scrolling or dragging across spines keeps them spine-out without flipping a book face-out. A book turns face-out only when explicitly chosen (`select`), near visible covers (`reach = 4.5`) pre-stamp gently across frames so any clicked spine turns already finished, and `goToRow` turns the shelf left back to spines. A turn in progress keeps the loop awake (`|yaw − target| > 1e-4`), so the idle nap cannot leave a cover half-open.
+  - Book face-out yaw (`π/2 → 0`): `smoothTime = 0.36s` (gliding), `0.12s` (dragging), `0.20s` (settling). The active book on the current shelf stands face-out and pulled forward while its neighbours and other shelves stand as spines; a turn in progress keeps the render loop awake (`|yaw − target| > 1e-4`), so the idle nap cannot leave a cover half-open.
   - Bookcase vertical row switch (`ROW_SPACING = 24.5`): `smoothTime = 0.26s`.
   - Arrangement reflow glide: exponential decay `exp(-dt * 5.5)`.
 - **Open / Close Choreography (`web/js/reader.js`):**

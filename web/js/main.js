@@ -405,7 +405,7 @@ class App {
   }
 
   // ================================================================= library
-  async loadLibrary(selectId, { animate = false, reveal = !!selectId } = {}) {
+  async loadLibrary(selectId, { animate = false } = {}) {
     this.metas = await store.listBooks();
     // books from before one type system for every spine were given a random style (serif, mono or sans): they
     // take the house style once; a style picked later in Details stays
@@ -440,10 +440,10 @@ class App {
       saveBookcases(this.bookcases);
       saveShelves(this.shelves);
     }
-    // (a book asked for by name is chosen: it comes face-out, on its own shelf. Nothing asked for — at launch —
-    // leaves every book a spine, on the first shelf: the book read last is not brought face-out, and the shelf it
-    // stood on is not gone to)
-    this.shelf.revealed = !!reveal;
+    if (!selectId) {
+      const recent = [...this.metas].sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0))[0];
+      selectId = recent ? recent.id : null;
+    }
     try {
       this.arrange(selectId, { animate });
     } catch (e) {
@@ -1206,11 +1206,10 @@ class App {
       return;
     }
     await store.deleteBook(meta.id);
-    const wasRevealed = this.shelf.revealed;
     const row = this.shelf.entries;
     const idx = this.shelf.selected;
-    const next = idx >= 0 ? row[idx + 1] || row[idx - 1] : null;
-    await this.loadLibrary(next && next.meta.id !== meta.id ? next.meta.id : null, { reveal: wasRevealed });
+    const next = row[idx + 1] || row[idx - 1];
+    await this.loadLibrary(next && next.meta.id !== meta.id ? next.meta.id : null);
   }
 
   /** Delete several books at once (the index's select mode): the open one closes first; the library reloads once. */
@@ -1223,9 +1222,8 @@ class App {
       return;
     }
     for (const m of metas) await store.deleteBook(m.id);
-    const wasRevealed = this.shelf.revealed;
     const cur = this.currentMeta();
-    await this.loadLibrary(cur && !ids.has(cur.id) ? cur.id : null, { reveal: wasRevealed });
+    await this.loadLibrary(cur && !ids.has(cur.id) ? cur.id : null);
   }
 
   async exportBook(meta) {
@@ -1846,7 +1844,10 @@ class App {
     watch();
     document.addEventListener('gesturestart', (e) => e.preventDefault());
     document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
-    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    // suppress browser context menu across app chrome & canvas, while keeping Cut/Copy/Paste inside text inputs
+    document.addEventListener('contextmenu', (e) => {
+      if (!e.target?.closest?.('input, textarea, [contenteditable]')) e.preventDefault();
+    });
     const input = document.getElementById('file-input');
     input.addEventListener('change', () => {
       const files = [...(input.files || [])];

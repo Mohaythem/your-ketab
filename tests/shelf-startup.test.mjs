@@ -1,6 +1,5 @@
-// The shelf opens as spines: no book is face-out until one is chosen, and a shelf you leave turns its books
-// back to spines. The books' art needs a canvas, so the models are left out here; the yaws, the row and the
-// reveal are what these read.
+// The shelf opens with its active book face-out on the current shelf while neighbours and other shelves stand
+// as spines. Leaving a shelf turns its face-out book back to a spine, and near books build a few a frame.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import './helpers/three.mjs';
@@ -47,7 +46,7 @@ const layout = () => ({
 
 function shelfOn(l = layout(), selectId = null) {
   const s = new Shelf(room());
-  s.buildModel = () => {}; // (spine and cover art are stamped on a canvas: the yaws don't need them)
+  s.buildModel = () => {};
   s.ensureCover = () => {};
   s.setLayout(l, selectId);
   return s;
@@ -56,64 +55,41 @@ function shelfOn(l = layout(), selectId = null) {
 const spines = (row) => row.entries.every((e) => Math.abs(e.yaw - SPINE) < 1e-9);
 const faceOut = (row, i) => Math.abs(row.entries[i].yaw) < 1e-9;
 
-test('a shelf opens on its first row, centered symmetrically, every book a spine and none selected', () => {
+test('a shelf opens with its selected book face-out and other books and rows as spines', () => {
   const s = shelfOn();
   assert.equal(s.r, 0, 'the first shelf');
-  assert.equal(s.row.pTarget, 1.5, 'centered across the 4 books instead of leaving the left half empty');
-  assert.equal(s.revealed, false);
-  assert.equal(s.selected, -1, 'no phantom book is selected while all books are spines');
-  for (const row of s.rows) assert.ok(spines(row), `row ${row.key} stands as spines`);
-  assert.ok(s.rows[1].entries.every((e) => e.yaw === SPINE), 'and the shelf below, too');
-});
-
-test('scrolling or dragging across spines keeps them spine-out without flipping a book face-out', async () => {
-  const s = shelfOn();
-  s.dragStart();
-  s.dragMove(-40);
-  s.dragEnd(0);
-  s.update(0, true);
-  assert.equal(s.revealed, false, 'dragEnd keeps books as spines');
-  assert.equal(s.selected, -1);
-  assert.ok(spines(s.rows[0]));
-
-  s.wheel(120);
-  await new Promise((res) => setTimeout(res, 200));
-  s.update(0, true);
-  assert.equal(s.revealed, false, 'wheel settle keeps books as spines');
-  assert.equal(s.selected, -1);
-  assert.ok(spines(s.rows[0]));
+  assert.equal(s.selected, 0);
+  assert.ok(faceOut(s.rows[0], 0), 'the first book stands face-out');
+  assert.ok(s.rows[0].entries.slice(1).every((e) => e.yaw === SPINE), 'its neighbours stand as spines');
+  assert.ok(spines(s.rows[1]), 'other shelves stand as spines');
 });
 
 test('choosing a book turns it face-out, and only it', () => {
   const s = shelfOn();
   s.select(2, { instant: true });
   s.update(0, true);
-  assert.equal(s.revealed, true);
   assert.equal(s.selected, 2);
   assert.ok(faceOut(s.row, 2), 'the chosen book is face-out');
   assert.ok(s.rows[0].entries.filter((e, i) => i !== 2).every((e) => e.yaw === SPINE), 'the others stay spines');
 });
 
-test('the shelf you leave goes back to spines, and coming back finds it at the place it was left', () => {
+test('leaving a shelf turns its book back to a spine, and the new shelf brings its own book face-out', () => {
   const s = shelfOn();
   s.select(3, { instant: true });
   s.update(0, true);
-  assert.ok(faceOut(s.row, 3));
+  assert.ok(faceOut(s.rows[0], 3));
   s.goToRow(1);
   s.update(0, true);
-  assert.equal(s.revealed, false, 'leaving the shelf puts the books back to spines');
-  assert.ok(spines(s.rows[0]), 'the shelf left stands as spines');
-  assert.ok(spines(s.rows[1]), 'and the one come to opens as spines');
+  assert.ok(spines(s.rows[0]), 'the shelf left turns back to spines');
+  assert.ok(faceOut(s.rows[1], 0), 'the shelf arrived at shows its selected book face-out');
   s.goToRow(0);
   s.update(0, true);
-  assert.ok(spines(s.rows[0]), 'coming back finds it as spines, at the place it was left');
-  assert.equal(s.row.pTarget, 3);
+  assert.equal(s.row.pTarget, 3, 'coming back finds the place it was left');
+  assert.ok(faceOut(s.rows[0], 3));
 });
 
-test('a book asked for by name still brings its own shelf forward, face-out, once the shelf shows faces', () => {
-  const s = shelfOn();
-  s.revealed = true; // (what loadLibrary does for a book asked for by name: it is chosen)
-  s.setLayout(layout(), 'b2');
+test('a book asked for by name opens its own shelf with that book face-out', () => {
+  const s = shelfOn(layout(), 'b2');
   s.update(0, true);
   assert.equal(s.r, 1, 'the shelf that holds it');
   assert.equal(s.row.pTarget, 1);
@@ -123,7 +99,7 @@ test('a book asked for by name still brings its own shelf forward, face-out, onc
 
 test('the near books build a few a frame, and pendingBuilds counts what is left', () => {
   const s = new Shelf(room());
-  s.buildModel = (e) => (e.model = {}); // (the art is stamped on a canvas: the counting does not need it)
+  s.buildModel = (e) => (e.model = {});
   s.ensureCover = () => {};
   s.setLayout(layout());
   const built = () => [...s.all.values()].filter((e) => e.model).length;
@@ -136,13 +112,4 @@ test('the near books build a few a frame, and pendingBuilds counts what is left'
   }
   assert.equal(s.pendingBuilds, 0, 'until the shelf stands complete');
   assert.equal(built(), 7);
-});
-
-test('standing the books again does not reveal a book that was not chosen', () => {
-  const s = shelfOn();
-  s.setLayout(layout(), 'a3'); // (a relayout keeps the book at the middle: it is not a choice)
-  s.update(0, true);
-  assert.equal(s.revealed, false);
-  assert.ok(spines(s.rows[0]), 'still spines');
-  assert.equal(s.row.pTarget, 2, 'at the place it was left');
 });
