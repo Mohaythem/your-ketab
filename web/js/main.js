@@ -158,11 +158,6 @@ class App {
     this.dirty = 3;
     this.lastT = performance.now() / 1000;
     this.pending = null;
-    this._loop = false; // the frame loop, once init has everything in place
-    this._raf = 0; // a frame asked for and not yet come
-    this._nap = 0; // the timer that looks round while the loop sleeps (frame)
-    this._woke = false; // first frame after waking from idle nap uses a clean 1/60 step
-    this._awakeUntil = 0; // frames kept going a little past a press (init)
     this.clock = 0; // app time in seconds (scaled), drives every animation
     this.timeScale = 1; // debugging: < 1 for slow motion
     this.tapMs = 450; // longest press that still counts as a tap
@@ -219,14 +214,10 @@ class App {
     this.lighting.restore(); // the room light left on last time
     this.ui.syncLight(this.lighting);
     store.persist();
-    // (what a press sets in motion may start a moment after it: the loop goes on a little past the last of it)
-    for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart']) window.addEventListener(type, () => this.wake(), { capture: true, passive: true });
-    for (const type of ['pointerdown', 'wheel', 'keydown']) window.addEventListener(type, () => (this._awakeUntil = performance.now() + 900), { capture: true, passive: true });
     // (the library is read before the room is drawn: a frame drawn during the reading holds its callbacks behind its own
     // shaders and texture uploads, and the reading waits for them. The room's first frame is its most expensive one, so
     // the loop starts here and the boot screen stays over the room until that frame has been drawn)
-    this._loop = true;
-    this.wake();
+    requestAnimationFrame((t) => this.frame(t));
     await new Promise((done) => {
       const late = setTimeout(done, 2000); // (a window that is hidden gets no frame: the screen still goes)
       requestAnimationFrame(() => {
@@ -403,7 +394,6 @@ class App {
 
   invalidate() {
     this.dirty = Math.max(this.dirty, 2);
-    this.wake();
   }
 
   // ================================================================= library
@@ -2251,42 +2241,11 @@ class App {
   }
 
   // ================================================================= loop
-  /** A frame asked for, to come when the browser has one. */
-  arm() {
-    this._raf = requestAnimationFrame((t) => this.frame(t));
-  }
-
-  /** Something is to be seen: the frame now (not at the next look round), and after it only what asks for it. */
-  wake() {
-    if (!this._loop) return;
-    clearTimeout(this._nap);
-    this._nap = 0;
-    if (this._raf) return;
-    this._woke = true;
-    this.arm();
-  }
-
   frame(tms) {
-    this._raf = 0;
-    let again = true; // (a frame that fails is not the last: the error is left to the browser, as before)
-    try {
-      if (!document.hidden) again = this.tick(tms);
-    } finally {
-      if (again) this.arm();
-      // else nothing needs the frame after this one: the loop sleeps until something does (wake: what moves calls
-      // invalidate, a touch wakes it), or looks round four times a second. A room where nothing happens is then not
-      // gone over frame by frame, which a battery notices over a long sitting.
-      else if (!this._nap) {
-        this._nap = setTimeout(() => this.wake(), 250);
-      }
-    }
-  }
-
-  /** One frame's work. → whether the frame after it is wanted straight away. */
-  tick(tms) {
+    requestAnimationFrame((t) => this.frame(t));
+    if (document.hidden) return;
     const t = tms / 1000;
-    const gap = this._woke ? 1 / 60 : t - this.lastT;
-    this._woke = false;
+    const gap = t - this.lastT;
     const dt = Math.min(0.05, Math.max(0, gap)) * this.timeScale;
     this.lastT = t;
     if (this.lightOnly && gap < 1) this.strain += ((gap > 0.025 ? 1 : 0) - this.strain) * 0.08;
@@ -2295,14 +2254,8 @@ class App {
     this.clock += dt;
 
     let busy = false;
-    if (this.stage) this.stage._deferRush = true;
     if (this.shelf.update(dt)) busy = true;
-    if (this.stage) {
-      this.stage._deferRush = false;
-      const pv = typeof this.shelf.pv === 'number' ? this.shelf.pv : this.shelf.pv?.v || 0;
-      const rv = typeof this.shelf.rowV === 'number' ? this.shelf.rowV : this.shelf.rowV?.v || 0;
-      this.stage.rushing = !this.reader.isOpen && (this._resizing || this.stage._shelfRush || Math.abs(pv) > 0.35 || Math.abs(rv) > 0.15);
-    }
+    if (this.stage && !this.reader.isOpen) this.stage.rushing = this._resizing || this.stage.rush;
     if (this.reader.update(dt, this.clock)) busy = true;
     if (this.magnifier.enabled && this.magnifier.update(dt)) busy = true;
     const lightFps = this.lighting.update(dt);
@@ -2344,18 +2297,12 @@ class App {
       this.dirty = 1;
       this.lightOnly = true;
     }
-    // While the library is still being read the room behind the loading sign needs no more than a few frames a
-    // second: drawing every frame on a slow device starves the very reading it waits for (each expensive frame
-    // queues ahead of the store's answers), and the sign's own spinner is the compositor's, not this loop's.
-    if (this.dirty > 0 && (this.ready || !this.lastRenderT || t - this.lastRenderT >= 0.1)) {
+    if (this.dirty > 0) {
       this.lastRenderT = t;
       this.dirty--;
       this.draw();
     }
-    // what wants the frame after this one: something in motion, something left to draw, a light that is never still
-    // (a candle keeps the light controls in step too), the window settling, a peek to keep in place, a book to open
-    // once the shelf has, or a press not long past
-    return !!(busy || this.dirty > 0 || lightFps || this.lighting.candleLit || this._resizing || this.peek || this.pending || performance.now() < this._awakeUntil);
+    if (this.reader.isOpen && this.reader.carrier) this.reader.carrier.step(busy);
   }
 
   /** What there is to see, onto the canvas. */

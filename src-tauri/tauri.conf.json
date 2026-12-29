@@ -23,7 +23,7 @@
         "visible": false,
         "decorations": false,
         "zoomHotkeysEnabled": false,
-        "additionalBrowserArgs": "--enable-gpu-rasterization --ignore-gpu-blocklist --use-angle=d3d11 --enable-zero-copy"
+        "additionalBrowserArgs": "--enable-gpu-rasterization --ignore-gpu-blocklist --use-angle=d3d11"
       }
     ],
     "security": {
