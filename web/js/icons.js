@@ -20,6 +20,9 @@ export const ICON = {
   help: svg(`<circle cx="12" cy="12" r="8.6"/><path d="M9.5 9.6a2.6 2.6 0 1 1 3.8 2.4c-.9.5-1.3 1-1.3 1.8"/>${dot(12, 16.7, 1.05)}`),
   // to act
   close: svg('<path d="M6.4 6.4l11.2 11.2M17.6 6.4 6.4 17.6"/>'),
+  winMin: svg('<path d="M6.5 12h11"/>'),
+  winMax: svg('<rect x="6.5" y="6.5" width="11" height="11" rx="1.6"/>'),
+  winRestore: svg('<rect x="6" y="8.2" width="9.8" height="9.8" rx="1.5"/><path d="M8.8 8.2V6.7A1.5 1.5 0 0 1 10.3 5.2h7A1.5 1.5 0 0 1 18.8 6.7v7a1.5 1.5 0 0 1-1.5 1.5h-1.5"/>'),
   check: svg('<path d="M4.8 12.6l4.7 4.7L19.4 7"/>'),
   trash: svg('<path d="M4.4 6.8h15.2M9.3 6.6V4.4h5.4v2.2M6.4 7l.9 12.8h9.4L17.6 7M10.2 10.6v5.6M13.8 10.6v5.6"/>'),
   select: svg('<circle cx="12" cy="12" r="8.6"/><path d="M8.2 12.4l2.6 2.6 5-5.5"/>'),

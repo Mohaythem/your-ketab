@@ -84,7 +84,7 @@ export class PanelUI {
       if (!this.panelMode) return;
       const t = e.target;
       if (!t || this.panel.contains(t)) return;
-      if (t.closest && t.closest('#now-btn, #find-btn, #details-btn, #type-btn, #settings-btn, #bar-name, #find-what, .pop, dialog, [role="dialog"], #toast')) return;
+      if (t.closest && t.closest('#now-btn, #find-btn, #details-btn, #type-btn, #settings-btn, #bar-name, #find-what, #win-drag, .win-btn, .pop, dialog, [role="dialog"], #toast')) return;
       this.closePanel();
     });
   }

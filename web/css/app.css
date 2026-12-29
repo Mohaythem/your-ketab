@@ -185,6 +185,8 @@ body[data-mode='reading'] .s {
   pointer-events: none;
 }
 .cap {
+  position: relative;
+  z-index: 1;
   display: flex;
   justify-self: start;
   border-radius: 23px;
@@ -193,6 +195,42 @@ body[data-mode='reading'] .s {
 .cap:last-child {
   grid-column: 3;
   justify-self: end;
+}
+#bar-name {
+  position: relative;
+  z-index: 1;
+}
+#win-drag,
+.win-sep,
+.ib.win-btn {
+  display: none;
+}
+body[data-custom-frame='true'] #win-drag {
+  display: block;
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--t) + 55px);
+  z-index: 0;
+  pointer-events: auto;
+}
+body[data-custom-frame='true'] .win-sep {
+  display: block;
+  width: 1px;
+  height: 18px;
+  align-self: center;
+  margin: 0 2px;
+  background: var(--fill2);
+  pointer-events: none;
+}
+body[data-custom-frame='true'] .ib.win-btn {
+  display: inline-flex;
+  min-width: 40px;
+}
+@media (hover: hover) {
+  body[data-custom-frame='true'] .win-close:hover:not(:disabled) {
+    color: var(--flag);
+    background: color-mix(in srgb, var(--flag) 13%, transparent);
+  }
 }
 body[data-mode='reading'] .cap,
 #bar-name,
