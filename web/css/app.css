@@ -138,36 +138,6 @@ svg {
   touch-action: none;
   outline: none;
 }
-/* while the library is read and the shelf built: one steady sign of life over the room (nothing is seen
-   half-built), faded out once the shelf stands complete and is presented (main.js init) */
-#boot {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  background: var(--bg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  font: 15px system-ui, sans-serif;
-  color: var(--fg, #444);
-  pointer-events: none;
-  transition: opacity 0.35s ease;
-}
-#boot.gone {
-  opacity: 0;
-}
-#boot span {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 2px solid currentColor;
-  border-top-color: transparent;
-  animation: boot-spin 0.9s linear infinite;
-}
-@keyframes boot-spin {
-  to { transform: rotate(360deg); }
-}
 body[data-mode='shelf'] .r,
 body[data-mode='reading'] .s {
   display: none;

@@ -7,26 +7,13 @@ import { fileURLToPath } from 'node:url';
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(rootDir, rel), 'utf8');
 
-test('shelfStanding clears #boot after a safety timeout even if pendingBuilds stalls', async () => {
+test('no blocking #boot loading overlay exists on startup', () => {
+  const html = read('web/index.html');
+  const css = read('web/css/app.css');
   const mainJs = read('web/js/main.js');
-  const m = mainJs.match(/shelfStanding\([^)]*\)\s*\{[\s\S]*?\n  \}/);
-  assert.ok(m, 'shelfStanding method must exist in web/js/main.js');
-  assert.match(m[0], /maxWaitMs\s*=\s*8000/, 'shelfStanding must define a bounded safety timeout');
-
-  // Execute the method body against a stalled shelf (pendingBuilds stuck at 5)
-  const fn = new Function(
-    'document',
-    'performance',
-    `return ({ ${m[0]} }).shelfStanding;`,
-  )(
-    { hidden: false },
-    performance,
-  );
-
-  const t0 = performance.now();
-  await fn.call({ shelf: { pendingBuilds: 5 } }, 120);
-  const elapsed = performance.now() - t0;
-  assert.ok(elapsed >= 100 && elapsed < 1000, `expected timeout ~120ms, got ${elapsed.toFixed(1)}ms`);
+  assert.doesNotMatch(html, /id="boot"/, 'index.html must not render a blocking #boot loading overlay');
+  assert.doesNotMatch(css, /#boot\b/, 'app.css must not keep dead #boot styles');
+  assert.doesNotMatch(mainJs, /shelfStanding\s*\(/, 'main.js must not block startup on shelfStanding()');
 });
 
 test('dark theme is applied before first paint in index.html and app.css', () => {

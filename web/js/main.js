@@ -215,52 +215,12 @@ class App {
     this.ui.syncLight(this.lighting);
     store.persist();
     // (the library is read before the room is drawn: a frame drawn during the reading holds its callbacks behind its own
-    // shaders and texture uploads, and the reading waits for them. The room's first frame is its most expensive one, so
-    // the loop starts here and the boot screen stays over the room until that frame has been drawn)
+    // shaders and texture uploads, and the reading waits for them)
     requestAnimationFrame((t) => this.frame(t));
-    await new Promise((done) => {
-      const late = setTimeout(done, 2000); // (a window that is hidden gets no frame: the screen still goes)
-      requestAnimationFrame(() => {
-        clearTimeout(late);
-        done();
-      });
-    });
-    // The near books build a few a frame (manageBuilt), so at the first frame most of the shelf is still
-    // unbuilt: letting the loading sign go then showed the rest arriving two at a time. It stays — over the
-    // room, so nothing is seen half-built — until the shelf stands complete.
-    await this.shelfStanding();
     this.warmWhenSettled();
     this.initExternalOpen();
     this.initAutoUpdateCheck();
     this.ready = true; // (the room is up and the library is in it: what a test waits for)
-    // The loading sign goes once the shelf has actually been presented — two frames on, so the first of them
-    // is on screen — and fades rather than vanishing the instant the library is read, which showed a frozen
-    // shelf for a beat whenever that first frame was still being drawn.
-    const boot = document.getElementById('boot');
-    if (boot)
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          boot.classList.add('gone');
-          setTimeout(() => boot.remove(), 450);
-        }),
-      );
-  }
-
-  /**
-   * Until the near books are all built (pendingBuilds), a few a frame behind the loading sign. A hidden
-   * window gets no frames and builds nothing, so it does not wait; a safety ceiling (maxWaitMs) ensures
-   * the boot screen always clears even if WebGL or a broken book stalls pendingBuilds.
-   */
-  shelfStanding(maxWaitMs = 8000) {
-    if (!this.shelf.pendingBuilds || document.hidden) return Promise.resolve();
-    const began = performance.now();
-    return new Promise((done) => {
-      const check = () => {
-        if (!this.shelf.pendingBuilds || document.hidden || performance.now() - began >= maxWaitMs) done();
-        else setTimeout(check, 50);
-      };
-      setTimeout(check, 50);
-    });
   }
 
   /**
