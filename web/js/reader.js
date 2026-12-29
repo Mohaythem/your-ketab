@@ -257,13 +257,17 @@ export class Reader {
       this.prefetchSpread(this.sTarget, 0); // (those there are, already)
     });
     Promise.all([this.bringDoc(), known])
-      .then(([[doc, painter]]) => {
-        if (!this.active || this.visit !== visit) return this.letDocsGo([doc], painter ? [painter] : []);
-        if (painter) this.painters.push(painter);
+      .then(([[doc, blob]]) => {
+        if (!this.active || this.visit !== visit) return this.letDocsGo([doc], []);
         this.doc = doc;
         this.docs = [doc];
         this.readText(doc);
-        if (this.meta.size / d.pages > 24e3) this.moreHands(); // (pictures of pages, then)
+        // Hire the off-thread painter in parallel without ever blocking initial page rendering
+        Painter.hire(blob, this.meta).then((painter) => {
+          if (!this.active || this.visit !== visit) return painter && painter.leave();
+          if (painter) this.painters.push(painter);
+          if (this.meta.size / d.pages > 24e3) this.moreHands(); // (pictures of pages, then)
+        });
         // your place first, then the pages seen while opening
         this.prefetchSpread(this.sTarget, 0);
         this.requestPage(d.from + 1, 1);
@@ -287,12 +291,13 @@ export class Reader {
   }
 
 
-  /** Its PDF, and somebody who paints its pages in the background: [doc, painter or null]. */
+  /** Its PDF document and raw file blob: [doc, blob]. */
   async bringDoc() {
     const extBlob = this.app.externalBlobs && this.app.externalBlobs.get(this.meta.id);
     const blob = extBlob || (await store.getFile(this.meta.id));
     if (!blob) throw new Error('The PDF file for this book is missing.');
-    return Promise.all([blob.arrayBuffer().then((buf) => openBookPdf(buf, this.meta)), Painter.hire(blob, this.meta)]);
+    const doc = await openBookPdf(await blob.arrayBuffer(), this.meta);
+    return [doc, blob];
   }
   letDocsGo(docs, painters) {
     for (const doc of docs) doc.destroy();

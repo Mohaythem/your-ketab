@@ -1,7 +1,7 @@
 // Paints a PDF's pages in a thread of its own, so that the one which moves the book never waits for a page (painter.js asks
 // for them). pdf.js wants a document for two things: its typefaces, which a worker has too, and filters, which it hasn't: a
 // page that needs one (a see-through picture with a mask of greys) is handed back, to be painted on the main thread.
-import { canvasToBlob, innerMargin, makeCanvas, marginTone, openBookPdf, ownWorker, renderPageToCanvas } from './pdfdoc.js';
+import { canvasToBlob, innerMargin, makeCanvas, marginTone, openBookPdf, renderPageToCanvas } from './pdfdoc.js';
 
 let doc = null;
 let filtered = false;
@@ -18,7 +18,9 @@ const ownerDocument = { fonts: self.fonts, createElement: () => makeCanvas(1, 1)
 
 const jobs = {
   async open({ file, turned }) {
-    doc = await openBookPdf(await file.arrayBuffer(), { turned }, { ownerDocument, worker: ownWorker(), FilterFactory: Filters, useWorkerFetch: true });
+    // Run pdf.js in-worker (LoopbackPort) instead of spawning a nested module Worker:
+    // painter-worker.js is already off the main thread, and nested Workers stall on WebView2 custom schemes.
+    doc = await openBookPdf(await file.arrayBuffer(), { turned }, { ownerDocument, FilterFactory: Filters, useWorkerFetch: true });
     return [{}];
   },
 

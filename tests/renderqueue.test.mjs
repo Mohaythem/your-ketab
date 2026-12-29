@@ -120,3 +120,17 @@ test('pages.js self-heals a visible leaf if its render is cancelled while still 
   assert.match(src, /pageTexture\(n\)\s*\{[\s\S]*this\.requestPage\(n,\s*0\);/, 'visible leaf pageTexture must request missing pages at top priority 0');
   assert.match(src, /const\s+lT\s*=\s*this\.sTarget\s*!=\s*null[\s\S]*keepLo\s*=\s*Math\.min\(lo,\s*lT\s*-\s*2\)[\s\S]*keepHi\s*=\s*Math\.max\(hi,\s*lT\s*\+\s*3\)/, 'evictPages must protect sTarget spread during opening/jumping for both LTR and RTL');
 });
+
+test('painter-worker runs pdf.js without nested Worker, painter.js has timeout, and reader.js never blocks openBookPdf on Painter.hire', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const workerSrc = fs.readFileSync(path.join(root, 'web/js/painter-worker.js'), 'utf8');
+  const painterSrc = fs.readFileSync(path.join(root, 'web/js/painter.js'), 'utf8');
+  const readerSrc = fs.readFileSync(path.join(root, 'web/js/reader.js'), 'utf8');
+
+  assert.doesNotMatch(workerSrc, /ownWorker\s*\(/, 'painter-worker.js must not spawn a nested module Worker (stalls on WebView2 custom schemes)');
+  assert.match(painterSrc, /setTimeout\([\s\S]*painter timeout/, 'painter.js ask() must guard against hung worker requests');
+  assert.doesNotMatch(readerSrc, /Promise\.all\(\[[^\]]*Painter\.hire/, 'reader.js bringDoc() must not block openBookPdf on Painter.hire');
+});

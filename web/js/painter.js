@@ -12,7 +12,7 @@ export class Painter {
     let painter = null;
     try {
       painter = new Painter();
-      await painter.ask('open', { file, turned: !!(meta && meta.turned) });
+      await painter.ask('open', { file, turned: !!(meta && meta.turned) }, null, 10000);
       return painter;
     } catch (e) {
       console.warn('painter', e);
@@ -22,7 +22,7 @@ export class Painter {
   }
 
   constructor() {
-    this.asked = new Map(); // number → { resolve, reject, more }
+    this.asked = new Map(); // number → { resolve, reject, more, timer }
     this.count = 0;
     this.worker = new Worker(new URL('./painter-worker.js', import.meta.url), { type: 'module' });
     this.worker.onmessage = ({ data: { id, more, error, ...out } }) => {
@@ -32,6 +32,7 @@ export class Painter {
         this.asked.delete(id);
         return job.more(out);
       }
+      clearTimeout(job.timer);
       if (error || out.filtered || !job.more) this.asked.delete(id);
       if (error) job.reject(new Error(error));
       else job.resolve(out);
@@ -42,11 +43,18 @@ export class Painter {
     };
   }
 
-  ask(what, how, more = null) {
+  ask(what, how, more = null, timeoutMs = 20000) {
     return new Promise((resolve, reject) => {
       if (!this.worker) return reject(new Error('gone'));
       const id = ++this.count;
-      this.asked.set(id, { resolve, reject, more });
+      const timer = setTimeout(() => {
+        const job = this.asked.get(id);
+        if (!job) return;
+        this.asked.delete(id);
+        if (job.more) job.more({});
+        job.reject(new Error(`painter timeout (${what})`));
+      }, timeoutMs);
+      this.asked.set(id, { resolve, reject, more, timer });
       this.worker.postMessage({ id, what, ...how });
     });
   }
@@ -59,14 +67,15 @@ export class Painter {
     if (!this.worker) return null;
     let more;
     const later = new Promise((r) => (more = r));
-    const out = await this.ask('page', how, more).catch((e) => (console.warn('painter', how.n, e), null));
+    const out = await this.ask('page', how, more, 20000).catch((e) => (console.warn('painter', how.n, e), null));
     return out && !out.filtered ? { ...out, later } : null;
   }
 
   leave(why = new Error('gone')) {
     if (this.worker) this.worker.terminate();
     this.worker = null;
-    for (const { reject, more } of this.asked.values()) {
+    for (const { reject, more, timer } of this.asked.values()) {
+      clearTimeout(timer);
       reject(why);
       if (more) more({});
     }
