@@ -5,7 +5,7 @@
 //            shelf?, shelfName? (one of your shelves), order? (your own order) }
 //   files  { id, blob, src?, srcName?, map? } — the PDF; for a book made here (textbook.js) also the text or EPUB it was made
 //            from, and where each line of it went
-//   covers { id, blob }                 — JPEG of page 1, rendered once at import
+//   covers { id, blob }                 — JPEG of page 1, rendered once at import; under "<id>|own" a picture you chose yourself
 //   marks  { key:"<id>|<page>", bookId, page, strokes[] }
 
 import { carryFiles, carryLibrary, forget, LIBRARY_STORES, oldFile } from './legacy.js';
@@ -82,14 +82,18 @@ export async function persist() {
   return false;
 }
 
-export function listBooks() {
-  return tx(['books'], 'readonly', (t) => reqP(t.objectStore('books').getAll()));
-}
+const allBooks = () => tx(['books'], 'readonly', (t) => reqP(t.objectStore('books').getAll()));
+
+export const listBooks = () => allBooks().then((all) => all.filter((m) => !m.gone));
+
+/** Books that were removed (meta.gone: when), and are kept for as long as that can be taken back. */
+export const goneBooks = () => allBooks().then((all) => all.filter((m) => m.gone));
 
 // (`commit`: written even if the app is closed the next moment)
 const commit = (t) => t.commit && t.commit();
 
 export function putBook(book) {
+  if (book.lent) return Promise.resolve(); // (the lexicon stands on no shelf)
   return tx(['books'], 'readwrite', (t) => {
     t.objectStore('books').put(book);
     commit(t);
@@ -107,11 +111,34 @@ export function putBooks(books) {
 
 /** made: { src, srcName, map }, for a book made here. */
 export async function addBook(book, fileBlob, coverBlob, made = null) {
-  return tx(['books', 'files', 'covers'], 'readwrite', (t) => {
-    t.objectStore('books').put(book);
-    t.objectStore('files').put({ id: book.id, blob: fileBlob, ...(made || {}) });
-    if (coverBlob) t.objectStore('covers').put({ id: book.id, blob: coverBlob });
-  });
+  const add = () =>
+    tx(['books', 'files', 'covers'], 'readwrite', (t) => {
+      t.objectStore('books').put(book);
+      t.objectStore('files').put({ id: book.id, blob: fileBlob, ...(made || {}) });
+      if (coverBlob) t.objectStore('covers').put({ id: book.id, blob: coverBlob });
+    });
+  try {
+    return await add();
+  } catch (err) {
+    // no room left: what lies in the bin makes some
+    const gone = err && err.name === 'QuotaExceededError' ? await goneBooks() : [];
+    if (!gone.length) throw err;
+    for (const m of gone) await deleteBook(m.id);
+    return add();
+  }
+}
+
+/** A file that is no book of the shelf's (a dictionary's). */
+export function putFile(id, blob) {
+  return tx(['files'], 'readwrite', (t) => void t.objectStore('files').put({ id, blob }));
+}
+
+/** The names of the files that begin so (the dictionaries'). */
+export function fileKeys(prefix) {
+  return tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff'))));
+}
+export function dropFiles(prefix) {
+  return tx(['files'], 'readwrite', (t) => void t.objectStore('files').delete(IDBKeyRange.bound(prefix, prefix + '\uffff')));
 }
 
 export function getFile(id) {
@@ -146,8 +173,32 @@ export async function resetBook(book, fileBlob, made, marks = null, coverBlob = 
 
 const marksOf = (id) => IDBKeyRange.bound(`${id}|`, `${id}|\uffff`);
 
+/** The same PDF, read from its other end: its places, and its marks for the pages as they are called now. */
+export async function turnBook(book, marks) {
+  drop(book.id);
+  dropText(book.id);
+  const keys = await tx(['marks'], 'readonly', (t) => reqP(t.objectStore('marks').index('bookId').getAllKeys(IDBKeyRange.only(book.id))));
+  await tx(['books', 'marks'], 'readwrite', (t) => {
+    t.objectStore('books').put(book);
+    const m = t.objectStore('marks');
+    for (const k of keys) m.delete(k);
+    for (const [page, strokes] of marks) if (strokes.length) m.put({ key: `${book.id}|${page}`, bookId: book.id, page, strokes });
+    commit(t);
+  });
+  await forget([['marks', marksOf(book.id)]]); // (not brought back from the old library, legacy.js)
+}
+
 export function getCover(id) {
   return tx(['covers'], 'readonly', (t) => reqP(t.objectStore('covers').get(id))).then((r) => r && r.blob);
+}
+
+/** The picture you put on a book yourself. */
+export const getOwnCover = (id) => getCover(`${id}|own`);
+export function putOwnCover(id, blob) {
+  return tx(['covers'], 'readwrite', (t) => {
+    t.objectStore('covers').put({ id: `${id}|own`, blob });
+    commit(t);
+  });
 }
 
 export async function deleteBook(id) {
@@ -160,6 +211,7 @@ export async function deleteBook(id) {
     t.objectStore('books').delete(id);
     t.objectStore('files').delete(id);
     t.objectStore('covers').delete(id);
+    t.objectStore('covers').delete(`${id}|own`);
     const m = t.objectStore('marks');
     for (const k of keys) m.delete(k);
   });
@@ -201,4 +253,3 @@ export async function countMarks() {
   }
   return out;
 }
-

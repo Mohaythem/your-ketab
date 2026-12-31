@@ -112,6 +112,9 @@ export function authorName(a) {
   if (!full) return null;
   const words = full.replace(/\s+/g, ' ').split(' ').filter((w) => !SUFFIX.test(w));
   if (words.length === 1) return { surname: words[0], display: words[0], full };
+  // (“Lucian of Samosata”, “Pliny the Elder”: that isn't a family)
+  const by = words.findIndex((w, k) => k > 0 && /^(?:of|the)$/i.test(w));
+  if (by > 0) return { surname: words[by - 1], display: words.slice(0, by).join(' '), full };
   let i = words.length - 1;
   let display = words[i];
   while (i > 1 && PARTICLE.has(words[i - 1].toLowerCase())) display = `${words[--i]} ${display}`;
@@ -233,9 +236,15 @@ export function newShelfId() {
  * What stands where. Returns { mode: 'row' | 'case', rows: [{ key, label, metas, sections }], bookcases? } where sections
  * are [{ label, from, to }] (indices into metas, `to` exclusive), only for grouped rows.
  */
-export function layout(metas, { group = 'none', order = 'added', reverse = false, shelves = [], bookcases = [], marks = new Map() } = {}) {
+export function layout(metas, { group = 'none', order = 'added', reverse = false, shelves = [], bookcases = null, marks = new Map() } = {}) {
   const sort = (list) => sortBooks(list, order, reverse, marks);
   if (group === 'shelves') {
+    if (bookcases === null) {
+      const rows = shelves.map((s) => shelfRow(s, metas.filter((m) => m.shelf === s.id), sort));
+      const loose = metas.filter((m) => !m.shelf || !shelves.some((s) => s.id === m.shelf));
+      if (loose.length || !rows.length) rows.push({ key: 'shelf:none', shelfId: null, label: shelves.length ? 'Not on a shelf' : 'All books', metas: sort(loose) });
+      return { mode: 'case', rows };
+    }
     const migrated = migrateBookcasesAndShelves(bookcases, shelves);
     const rows = [];
     const layoutBookcases = [];

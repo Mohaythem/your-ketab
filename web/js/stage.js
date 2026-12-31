@@ -1,5 +1,5 @@
-// What the books stand on, and the wall behind: a seamless sweep of paper in the page's own colour (or, with a plank
-// or in a bookcase, a wall). It is drawn over the page's flat background (main.js clears to it) as a veil: the shade under and beside the
+// What the books stand on, and the wall behind: a seamless sweep of paper in the page's own colour (or what the table is
+// made of: table.js). It is drawn over the page's flat background (main.js clears to it) as a veil: the shade under and beside the
 // books, the window's soft shadow, a lamp's pool of light, and the books mirrored faintly in the satin ground.
 //
 // Every book is an upright box, so all of that can be written down instead of being drawn into shadow maps: what share
@@ -9,6 +9,8 @@
 
 import * as THREE from 'three';
 import { COMMON } from './bookmats.js';
+import { SHELF_SCALE } from './book3d.js';
+import { TOP_GLSL, topUniforms } from './table.js';
 import { roomLight, ROOM_LIGHT_GLSL, PAST_RIMS_GLSL, SOLE_GLSL, OPEN, DAY } from './roomlight.js';
 
 const MAX = 24; // boxes at once
@@ -28,7 +30,6 @@ uniform mat4 unproject; // the screen to the room
 uniform vec3 eye;
 uniform float floors[${FLOORS}]; // heights, the current one first
 uniform vec4 ground; // from z, to z; 1 a sweep, 0 a wall close behind; how much the ground mirrors
-uniform float ledge; // how thick the boards are that come out of the wall itself (0: there are none, or real ones)
 vec3 view() {
   vec4 q = unproject * vec4(vS, 1.0, 1.0);
   return normalize(q.xyz / q.w - eye);
@@ -38,20 +39,6 @@ vec3 groundAt(vec3 v, out vec3 n, out float lies) {
   vec3 p = eye + v * tw;
   float base = floors[0];
   lies = 0.0;
-  if (ledge > 0.0) { // their front edges, and from below their undersides
-    vec3 f = eye + v * ((ground.y - eye.z) / min(v.z, -1e-4));
-    for (int i = 0; i < ${FLOORS}; i++) {
-      if (f.y <= floors[i] && f.y > floors[i] - ledge) {
-        n = vec3(0.0, 0.0, 1.0);
-        return f + vec3(0.0, 0.0, 0.02);
-      }
-      vec3 u = eye + v * ((floors[i] - ledge - eye.y) / max(v.y, 1e-4));
-      if (v.y > 1e-4 && u.z > ground.x && u.z < ground.y) {
-        n = vec3(0.0, -1.0, 0.0);
-        return u - vec3(0.0, 0.02, 0.0);
-      }
-    }
-  }
   for (int i = 0; i < ${FLOORS}; i++) {
     if (v.y > -1e-4 || lies > 0.5) break;
     float t = (floors[i] - eye.y) / v.y;
@@ -230,7 +217,7 @@ void main() {
       float t = B.y < 0.0 ? B.x : B.y;
       vec2 e = vec2(abs(A.z) * B.x + abs(A.w) * t, 0.5 * (B.w - B.z));
       float dz = abs(A.w) * B.x + abs(A.z) * t;
-      float gap = A.y - dz - p.z; // (a plank touches the wall)
+      float gap = A.y - dz - p.z; // (what touches the wall)
       hide(vec2(p.x - A.x, p.y - 0.5 * (B.w + B.z)), e, gap > 0.6 ? gap : 0.0, A.y + dz - p.z);
     }
     // (books side by side each take their own part of a light: together all of it, with no chink between them)
@@ -290,11 +277,10 @@ export class Stage {
     this.uniforms = {
       ...roomLight,
       ...OPEN,
+      ...topUniforms,
       unproject: { value: new THREE.Matrix4() },
       eye: { value: new THREE.Vector3() },
       floors: { value: [0, 0, 0] },
-      ledge: { value: 0 },
-      lips: { value: Array.from({ length: FLOORS }, () => new THREE.Vector2(-9, -9)) }, // where on the screen a board's front begins and ends
       ground: { value: new THREE.Vector4(-100, 100, 1, 0) },
       boxA: { value: v4() },
       boxB: { value: v4() },
@@ -319,6 +305,10 @@ export class Stage {
 layout(location = 0) out vec4 outColor;
 ${COMMON}
 ${ROOM_LIGHT_GLSL.replaceAll('texture2D', 'texture')}
+#define FOLIO_TEX texture
+#define FOLIO_GRAD textureGrad
+#define SCALE ${SHELF_SCALE.toFixed(3)}
+${TOP_GLSL}
 ${GROUND}
 ${LAY}
 uniform sampler2D tMirror;
@@ -327,19 +317,18 @@ uniform vec3 under;
 uniform float strength;
 uniform vec3 levels; // the tint of the day left in the room
 uniform float black; // 1: a black ground, which shows nothing by day
-uniform vec2 lips[${FLOORS}];
 void main() {
   vec2 uv = vS * 0.5 + 0.5;
-  if (ledge > 0.0) { // a board's edges are crisp, though the small picture isn't: look it up on this side of them
-    float px = 0.8 / float(textureSize(tShare, 0).y);
-    for (int i = 0; i < ${FLOORS}; i++) {
-      vec2 d = uv.yy - lips[i];
-      if (abs(d.x) < px) uv.y = lips[i].x + (d.x < 0.0 ? -px : px);
-      if (abs(d.y) < px) uv.y = lips[i].y + (d.y < 0.0 ? -px : px);
-    }
-  }
   vec4 s = texture(tShare, uv);
   vec3 p = vec3(0.0);
+  vec3 own = paint;
+  if (top > 0.5) {
+    // what it is made of, as far as it lies; behind the books it goes over into the wall
+    vec3 n;
+    float lies;
+    vec3 g = groundAt(view(), n, lies);
+    own = mix(paint, topAt(g.xz / SCALE, paint), smoothstep(ground.x + 5.0, ground.x + 15.0, g.z) * n.y);
+  }
   if (beamOn > 0.5 || shadeCone.x > -2.0 || feet[0].w + feet[1].w > 0.0) {
     vec3 n;
     float lies;
@@ -358,7 +347,8 @@ void main() {
   }
   vec3 lamps = stageLamps(s, p);
   vec3 day = levels * s.r * mix(vec3(0.95, 1.0, 1.06), vec3(1.0), smoothstep(0.35, 1.0, s.r)); // (cooler where the window's light doesn't reach)
-  vec3 want = mix(paint * (day + lamps), vec3(0.03, 0.027, 0.023) * lamps, black) * (1.0 - s.a) + texture(tMirror, uv).rgb * (day + lamps) * s.a;
+  // (in a black room it is seen by the lamps, and hardly by day)
+  vec3 want = mix(own * (day + lamps), own == paint ? vec3(0.03, 0.027, 0.023) * lamps : own * (0.3 * day + lamps), black) * (1.0 - s.a) + texture(tMirror, uv).rgb * (day + lamps) * s.a;
   want = folioEase(want);
   want = mix(want * 12.92, 1.055 * pow(max(want, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, want));
   // as a veil over the page: what it darkens, and what it adds
@@ -408,10 +398,9 @@ void main() {
     this.stale = true;
   }
 
-  /** What they stand on. rows: the visible shelves' heights; back, front: from the wall to the boards' front edge; ledge: how thick boards of the wall's own are. */
-  stand({ rows, sweep, back, front, mirror, ledge = 0 }) {
+  /** What they stand on. rows: how high (the current one first); sweep: the ground turns up into the wall; back, front: from the wall to the table's front edge; mirror: how much of the books it shows. */
+  stand({ rows, sweep, back, front, mirror }) {
     const u = this.uniforms;
-    u.ledge.value = ledge;
     u.floors.value = [0, 1, 2].map((i) => rows[i] ?? -1e4);
     if (sweep) u.ground.value.set(back - SWEEP, 1e4, 1, mirror);
     else u.ground.value.set(back, front, 0, mirror);
@@ -434,12 +423,6 @@ void main() {
     camera.updateMatrixWorld();
     u.unproject.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
     u.eye.value.copy(camera.position);
-    if (u.ground.value.z < 0.5) {
-      u.lips.value.forEach((l, i) => {
-        const y = (k) => _day.set(camera.position.x, u.floors.value[i] - k, u.ground.value.y).project(camera).y * 0.5 + 0.5;
-        l.set(y(0), y(u.ledge.value));
-      });
-    }
     const was = renderer.getRenderTarget();
     renderer.setRenderTarget(small);
     renderer.render(this.pass, this.cam);
