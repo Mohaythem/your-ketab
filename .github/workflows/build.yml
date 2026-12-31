@@ -126,7 +126,7 @@ jobs:
           while IFS= read -r -d '' f; do
             cp -f "$f" "release-out/$(basename "$f")"
           done < <(find release-artifacts -type f \( \
-            -name '*.exe' -o -name '*.msi' -o -name '*.deb' -o -name '*.AppImage' \
+            -name '*.exe' -o -name '*.msi' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' \
             -o -name 'your-ketab-windows-x86_64.exe' -o -name 'your-ketab-linux-x86_64' \
           \) -print0 | sort -z)
 
