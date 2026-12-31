@@ -11,6 +11,7 @@ import * as store from './store.js';
 import { CLOTHS, CLOTH_NAMES } from './textures.js';
 import { flagsOf } from './markers.js';
 import { Numbers, fold } from './text.js';
+import { folderHintOf, loadRecent } from './recent.js';
 import { $, DESKTOP, books, choose, esc, field, fill, slider, typing, clearing, wantsDesktop } from './ui-common.js';
 import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 
@@ -72,6 +73,14 @@ export class PanelUI {
     // (a book's own head scrolls away: then its name stands beside the ×, on a strip of its own)
     this.panelBody.addEventListener('scroll', () => this.panel.toggleAttribute('data-scrolled', this.panelBody.scrollTop > 12), { passive: true });
     this.panel.addEventListener('keydown', (e) => e.key !== 'Escape' && e.target.matches('input, select') && e.stopPropagation());
+    // light-dismiss #panel on outside click (matching popover behavior, while letting panel-toggle buttons handle toggling cleanly)
+    document.addEventListener('pointerdown', (e) => {
+      if (!this.panelMode) return;
+      const t = e.target;
+      if (!t || this.panel.contains(t)) return;
+      if (t.closest && t.closest('#now-btn, #find-btn, #details-btn, #type-btn, #settings-btn, #dict-btn, #case-btn, #bar-name, #find-what, #win-drag, .win-btn, .pop, dialog, [role="dialog"], #toast')) return;
+      this.closePanel();
+    });
   }
 
   openPanel(mode, name, html, tools = '') {
@@ -116,10 +125,21 @@ export class PanelUI {
     const app = this.app;
     const metas = app.sortedMetas();
     const cur = app.currentMeta();
+    const recent = (app.recent = loadRecent());
+    const recentHtml = recent.length
+      ? `<section id="recent-sec"><h3>Recent</h3><ul class="rows recent-rows" id="recent-books">${recent
+          .map((r) => {
+            const label = r.title || r.name || 'Untitled';
+            const hint = folderHintOf(r.path);
+            return `<li class="recent-item"><button type="button" class="recent-open" data-recent-path="${esc(r.path)}"><span class="recent-ic" aria-hidden="true">${ICON.file}</span><span class="w"><b>${esc(label)}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</span></button><button type="button" class="recent-rm" data-recent-rm="${esc(r.path)}" aria-label="Remove ${esc(label)} from Recent" title="Remove from Recent">${ICON.close}</button></li>`;
+          })
+          .join('')}</ul></section>`
+      : '';
     const body = this.openPanel(
       'index',
-      books(metas.length),
+      metas.length ? books(metas.length) : recent.length ? 'Recent' : books(0),
       `<div class="confirm" id="bulk-confirm" style="margin:4px 0 12px" hidden><button type="button" class="btn red" data-act="yes" aria-label="Delete them">${ICON.trash}<b class="count"></b>${ICON.check}</button><button type="button" class="btn" data-act="no" aria-label="Keep them">${ICON.close}</button></div>
+       ${recentHtml}
        <ul class="rows books" id="found-folders" hidden></ul>
        <ul class="rows books" id="all-books">${metas
          .map((m) => {
@@ -135,6 +155,24 @@ export class PanelUI {
        <button type="button" class="ib" data-act="select" aria-label="Tick several" title="Tick several" aria-pressed="false">${ICON.select}</button>`,
     );
     const list = body.querySelector('#all-books');
+    const recentList = body.querySelector('#recent-books');
+    if (recentList) {
+      recentList.addEventListener('click', (e) => {
+        const rm = e.target.closest('[data-recent-rm]');
+        if (rm) {
+          e.stopPropagation();
+          const left = app.removeRecentFile && app.removeRecentFile(rm.dataset.recentRm);
+          rm.closest('li')?.remove();
+          if (!left || !left.length) body.querySelector('#recent-sec')?.remove();
+          return;
+        }
+        const rec = e.target.closest('[data-recent-path]');
+        if (rec) {
+          this.closePanel();
+          app.openExternalFile && app.openExternalFile(rec.dataset.recentPath);
+        }
+      });
+    }
     const here = list.querySelector('.here');
     if (here) here.scrollIntoView({ block: 'center' });
     store.goneBooks().then((gone) => {
@@ -916,6 +954,8 @@ export class PanelUI {
   onOpened() {
     this.pokeChrome();
     this.dismissZoneHint(true);
+    // Do not show tap-zone rectangles when opening directly into a saved zoomed spot
+    if (this.app.reader.nearSpot || this.app.reader.zoomed) return;
     const el = document.getElementById('zone-hint');
     if (!el) return;
     const box = this.app.reader.openBookScreenBounds && this.app.reader.openBookScreenBounds();

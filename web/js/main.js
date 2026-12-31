@@ -1231,6 +1231,15 @@ class App {
   async putAside(metas) {
     for (const m of metas) m.gone = Date.now();
     await store.putBooks(metas);
+    // Prune shelves that just became completely empty (reconcileShelves restores them automatically on Undo/unbin)
+    const goneIds = new Set(metas.map((m) => m.id));
+    const affectedShelves = new Set(metas.map((m) => m.shelf).filter(Boolean));
+    if (affectedShelves.size) {
+      const remaining = this.metas.filter((m) => !m.gone && !goneIds.has(m.id));
+      const before = this.shelves.length;
+      this.shelves = this.shelves.filter((s) => !affectedShelves.has(s.id) || remaining.some((m) => m.shelf === s.id));
+      if (this.shelves.length !== before) saveShelves(this.shelves);
+    }
     this.ui.undoable(`${ICON.trash}${metas.length > 1 ? `<b>${metas.length}</b>` : ''}`, `Removed: ${metas.length === 1 ? metas[0].title : metas.length}`, () => this.unbin(metas));
   }
 

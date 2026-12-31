@@ -111,3 +111,15 @@ test('find/worker.js degrades cleanly when optional catalogue corpora are absent
   assert.equal(fs.existsSync(path.join(webDir, 'assets/about')), false, 'large about corpora should not be bundled');
   assert.match(workerJs, /catch\s*(?:\([^)]*\))?\s*\{/, 'find/worker.js should handle missing optional assets gracefully');
 });
+
+test('Your Ketab UX invariants: panel light-dismiss, Recent in index, zoomed zone-hint guard, and empty shelf prune on delete', () => {
+  const panelJs = read('web/js/ui-panel.js');
+  const fitJs = read('web/js/reader-fit.js');
+  const mainJs = read('web/js/main.js');
+
+  assert.match(panelJs, /light-dismiss #panel on outside click[\s\S]*this\.closePanel\(\)/, 'ui-panel.js must dismiss open panel on outside click');
+  assert.match(panelJs, /#recent-books[\s\S]*data-recent-path/, 'ui-panel.js openIndex must include Recent external files section');
+  assert.match(panelJs, /if\s*\(this\.app\.reader\.nearSpot\s*\|\|\s*this\.app\.reader\.zoomed\)\s*return;/, 'ui-panel.js onOpened must suppress #zone-hint when opening zoomed');
+  assert.match(fitJs, /this\.spreadPages\(this\.sTarget \?\? this\.s\)/, 'reader-fit.js openBookScreenBounds must project target spread');
+  assert.match(mainJs, /Prune shelves that just became completely empty/, 'main.js putAside must prune shelves emptied by book deletion');
+});
