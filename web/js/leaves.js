@@ -21,8 +21,14 @@
 
 export const fromOf = (meta) => meta.from ?? 1;
 
+/** Legacy v0.2.92/v0.3.0 books stored meta.turned as boolean true; Folio 1.0.5 stores the PDF page count. */
+const turnedN = (meta) => (typeof meta.turned === 'number' ? meta.turned : meta.turned ? meta.pages || 0 : 0);
+
 /** What the PDF itself calls page n of a book that is read from its other end (and the other way round). */
-export const realPage = (meta, n) => (meta.turned ? meta.turned + 1 - n : n);
+export const realPage = (meta, n) => {
+  const t = turnedN(meta);
+  return t ? t + 1 - n : n;
+};
 
 /** The first page there is inside. */
 export const firstInside = (from) => (from > 1 ? 2 : 1);
@@ -54,15 +60,19 @@ export function readTo(meta) {
 export const startOf = (meta) => (meta.turned ? spreadOf(fromOf(meta), meta.pages) : meta.rtl ? leavesOf(meta.pages, fromOf(meta)) : 0);
 
 /** Is page 1 on the outside, and not a page inside as well? */
-const outside = (meta) => !!meta.look && meta.look.coverMode === 'image' && meta.turned > 1 && meta.cut !== 1;
+const outside = (meta) => !!meta.look && meta.look.coverMode === 'image' && turnedN(meta) > 1 && meta.cut !== 1;
 /** How many pages there are inside a book read from the other end. */
-export const pagesFor = (meta) => (meta.turned ? meta.turned - +outside(meta) : meta.pages);
+export const pagesFor = (meta) => {
+  const t = turnedN(meta);
+  return t ? t - +outside(meta) : meta.pages;
+};
 
 /** What `from` should be, by the cover it has. */
 export function fromFor(meta) {
-  if (meta.turned) {
+  const t = turnedN(meta);
+  if (t) {
     // (its odd pages on the left; where a cover was put before a typeset book, the even ones)
-    const odd = meta.turned % 2 === 1;
+    const odd = t % 2 === 1;
     return meta.cut === 2 && outside(meta) ? +odd : +!odd;
   }
   if (!meta.look || meta.look.coverMode !== 'image' || !(meta.pages > 1)) return 1;

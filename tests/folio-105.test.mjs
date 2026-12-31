@@ -86,6 +86,14 @@ test('leaves.js realPage, pagesFor, fromFor, and startOf support turned RTL and 
 
   const turnedWithCover = { pages: 9, turned: 10, rtl: true, look: { coverMode: 'image' } };
   assert.equal(pagesFor(turnedWithCover), 9);
+
+  // Legacy boolean meta.turned === true from v0.2.92/v0.3.0 must never produce negative page numbers
+  const legacyTurned = { pages: 18, turned: true, rtl: true };
+  assert.equal(realPage(legacyTurned, 10), 9);
+  assert.equal(pagesFor(legacyTurned), 18);
+
+  // pdfdoc.js must re-export makeCanvas for painter-worker.js
+  assert.match(read('web/js/pdfdoc.js'), /export\s*\{\s*makeCanvas\s*\}/, 'pdfdoc.js must export makeCanvas for painter-worker.js');
 });
 
 test('Settings panel includes Release Notes button opening GitHub releases with Tauri + browser fallback', () => {

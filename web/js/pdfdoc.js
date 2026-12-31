@@ -4,6 +4,7 @@
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
 import { onRight } from './leaves.js';
 import { makeCanvas, printing, Sheets } from './press.js';
+export { makeCanvas };
 
 const base = new URL('../vendor/pdfjs/', import.meta.url).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs';

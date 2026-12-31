@@ -623,7 +623,8 @@ export class Numbers {
     this.N = meta.pages;
   }
   logical(n) {
-    return this.meta.turned ? this.meta.turned + 1 - n : this.meta.rtl ? this.N - n + 1 : n;
+    const t = typeof this.meta.turned === 'number' ? this.meta.turned : this.meta.turned || this.meta.rtl ? this.N : 0;
+    return t ? t + 1 - n : n;
   }
   /** (all of it is told by the PDF's own pages: a book read from right to left is counted from its other end) */
   off(n) {
