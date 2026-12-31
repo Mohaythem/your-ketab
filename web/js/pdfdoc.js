@@ -3,8 +3,7 @@
 
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
 import { onRight } from './leaves.js';
-import { printing, Sheets } from './press.js';
-import { RTL } from './type/rtl.js';
+import { makeCanvas, printing, Sheets } from './press.js';
 
 const base = new URL('../vendor/pdfjs/', import.meta.url).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs';
@@ -12,30 +11,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs';
 // Chromium paints every canvas on the graphics chip, in the same queue as the book: a page being painted there holds up the
 // page being turned, for a third of a second at times. So there, and in Firefox, the pages to come are painted by the
 // processor, in a worker (painter.js), and go over to the chip bit by bit (pagetex.js). Safari has a queue for each.
-export const PAINTS_ITSELF = typeof navigator !== 'undefined' && /(Chrome|Firefox)\//.test(navigator.userAgent);
+export const PAINTS_ITSELF = /(Chrome|Firefox)\//.test(navigator.userAgent);
 const IN_WORKER = typeof document === 'undefined';
-
-/** A canvas, on the page or in a worker (which has no page). */
-export function makeCanvas(w, h) {
-  if (typeof document === 'undefined') return new OffscreenCanvas(w, h);
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  return c;
-}
-
-class WorkerSheets extends Sheets {
-  create(width, height) {
-    const prev = globalThis.document;
-    globalThis.document = { createElement: () => new OffscreenCanvas(width, height) };
-    try {
-      return super.create(width, height);
-    } finally {
-      if (prev === undefined) delete globalThis.document;
-      else globalThis.document = prev;
-    }
-  }
-}
 
 const DOC_OPTS = {
   cMapUrl: base + 'cmaps/',
@@ -44,7 +21,7 @@ const DOC_OPTS = {
   isEvalSupported: false,
   disableAutoFetch: true,
   enableXfa: false,
-  CanvasFactory: IN_WORKER ? WorkerSheets : Sheets,
+  CanvasFactory: Sheets,
   // (for a painter, pdf.js mustn't put a scan's pictures onto the chip, from where they would have to be read back)
   ...(IN_WORKER && { isOffscreenCanvasSupported: false, isImageDecoderSupported: false }),
 };
@@ -65,9 +42,22 @@ export function turnedDoc(doc) {
   const own = { real: doc, back, getPage: (n) => doc.getPage(back(n)), getPageIndex: async (ref) => doc.numPages - 1 - (await doc.getPageIndex(ref)) };
   return new Proxy(doc, { get: (d, k) => (k in own ? own[k] : typeof d[k] === 'function' ? d[k].bind(d) : d[k]) });
 }
-
 /** A book's PDF, the way round it is read. */
-export const openBookPdf = async (bytes, meta, more) => (meta && meta.turned ? turnedDoc(await openPdf(bytes, more)) : openPdf(bytes, more));
+export const openBookPdf = async (bytes, meta, more) => (meta.turned ? turnedDoc(await openPdf(bytes, more)) : openPdf(bytes, more));
+
+/** “Le PÃ¨re Goriot”: UTF-8 that somebody took for Latin letters, as it was meant. “??????”: nothing. */
+export function mended(s) {
+  if (/^[?\s.,;:()-]*\?[?\s.,;:()-]*$/.test(s)) return '';
+  if (!/[\u00c2-\u00f4][\u0080-\u00bf\u20ac\u201a-\u201e\u2020-\u2022\u2026\u2030\u2039\u203a\u2018-\u201d\u2013\u2014\u02c6\u02dc\u2122\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192]/.test(s)) return s;
+  const WIN = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';
+  const bytes = [...s].map((c) => (WIN.includes(c) ? 0x80 + WIN.indexOf(c) : c.charCodeAt(0)));
+  if (bytes.some((b) => b > 255)) return s;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(bytes));
+  } catch {
+    return s;
+  }
+}
 
 export async function readMeta(doc, fileName) {
   let title = '';
@@ -82,7 +72,7 @@ export async function readMeta(doc, fileName) {
       author = author || (md.metadata.get('dc:creator') || '').toString().trim();
     }
   } catch {}
-  const clean = (s) => s.replace(/\s+/g, ' ').replace(/^untitled$/i, '').trim();
+  const clean = (s) => mended(s).replace(/\s+/g, ' ').replace(/^untitled$/i, '').trim();
   title = clean(title);
   author = clean(author);
   // Titles like "Microsoft Word - foo.docx" or file paths are useless — prefer the file name.
@@ -132,35 +122,6 @@ export function prettyFileName(name = 'Untitled') {
   );
 }
 
-/** Is this a book read from right to left — Arabic, Hebrew? Its own words say: a few pages spread
- *  through it, and the names it goes by where its pages have no words to take (a scan). */
-export async function readsRightToLeft(doc, named = '') {
-  const count = (text) => {
-    let rtl = 0;
-    let ltr = 0;
-    for (const c of text) {
-      if (RTL.test(c)) rtl++;
-      else if (/\p{Script=Latin}/u.test(c)) ltr++;
-    }
-    return [rtl, ltr];
-  };
-  let [rtl, ltr] = [0, 0];
-  try {
-    const n = doc.numPages;
-    const at = [...new Set([0.15, 0.35, 0.55, 0.75, 0.92].map((k) => Math.max(1, Math.round(k * n))))];
-    for (const p of at) {
-      const { items } = await (await doc.getPage(p)).getTextContent();
-      const [r, l] = count(items.map((it) => it.str || '').join(' '));
-      rtl += r;
-      ltr += l;
-      if (rtl + ltr > 4000) break;
-    }
-  } catch {}
-  if (rtl + ltr >= 40) return rtl > ltr;
-  const [r, l] = count(named.replace(/\.pdf\b/gi, ''));
-  return r >= 3 && r >= l * 0.4;
-}
-
 export async function readOutline(doc) {
   try {
     const outline = await doc.getOutline();
@@ -189,50 +150,121 @@ export async function readOutline(doc) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The queue every page render goes through, one at a time, is in renderqueue.js of its own; it is had from here too.
-export { renderQueue } from './renderqueue.js';
+// The render queue. Every page render goes through here, one at a time, so only one big canvas exists at once; for a scan
+// whose pages take long to unpack, two at a time (`lanes`), each in a worker of its own (pages.js).
+
+class RenderQueue {
+  constructor() {
+    this.jobs = [];
+    this.lanes = 1;
+    this.running = new Map(); // lane → job
+  }
+  push(job) {
+    // job: { key, priority, ahead?, run: async (lane) => any }
+    const existing = this.jobs.find((j) => j.key === job.key);
+    if (existing) {
+      existing.priority = Math.min(existing.priority, job.priority);
+      existing.ahead = existing.ahead && job.ahead;
+      return existing.promise;
+    }
+    for (const j of this.running.values()) if (j.key === job.key) return j.promise;
+    job.promise = new Promise((res, rej) => {
+      job.resolve = res;
+      job.reject = rej;
+    });
+    this.jobs.push(job);
+    this.pump();
+    return job.promise;
+  }
+  cancelWhere(pred) {
+    this.jobs = this.jobs.filter((j) => {
+      if (pred(j)) {
+        j.reject(new Error('cancelled'));
+        return false;
+      }
+      return true;
+    });
+  }
+  pump() {
+    while (this.jobs.length && this.running.size < this.lanes) {
+      this.jobs.sort((a, b) => a.priority - b.priority);
+      const job = this.jobs.shift();
+      let lane = 0;
+      while (this.running.has(lane)) lane++;
+      this.running.set(lane, job);
+      this.work(job, lane);
+    }
+  }
+  async work(job, lane) {
+    try {
+      job.resolve(await job.run(lane));
+    } catch (e) {
+      job.reject(e);
+    }
+    // yield to the frame loop between renders
+    await new Promise((r) => setTimeout(r, 0));
+    this.running.delete(lane);
+    this.pump();
+  }
+}
+
+export const renderQueue = new RenderQueue();
 
 /**
  * Render a page into a canvas whose size fits `boxW × boxH` (the book's page box, so pages of
  * other sizes are letterboxed on paper instead of stretched). press: its type as printed on this paper (press.js); the
- * canvas then says how many letters that were (`typed`). job: the queue's, that the render can be stopped through.
+ * canvas then says how many letters that were (`typed`). It says as well whether there are any (`words`), and if not, how fine
+ * the page's pictures are (`native`). part: { x0, y0, x1, y1 } only that much of it (0 … 1, from the upper left); the canvas
+ * then says how much it is (`piece`). wanted: asked now and then while it's being painted: false, and it stops (an error).
  */
-export async function renderPageToCanvas(doc, pageNum, boxW, boxH, { background = '#ffffff', press = null, job = null } = {}) {
+export async function renderPageToCanvas(doc, pageNum, boxW, boxH, { background = '#ffffff', press = null, part = null, wanted = null } = {}) {
   const page = await doc.getPage(pageNum);
   const vp1 = page.getViewport({ scale: 1 });
   const scale = Math.min(boxW / vp1.width, boxH / vp1.height);
   const vp = page.getViewport({ scale });
-  const canvas = makeCanvas(Math.round(boxW), Math.round(boxH));
+  boxW = Math.round(boxW);
+  boxH = Math.round(boxH);
+  const ox = Math.round((boxW - vp.width) / 2);
+  const oy = Math.round((boxH - vp.height) / 2);
+  // (a part: not of the strips beside a page of another shape, see paperBeyond)
+  const x0 = part ? Math.max(ox, Math.floor(part.x0 * boxW)) : 0;
+  const y0 = part ? Math.max(oy, Math.floor(part.y0 * boxH)) : 0;
+  const x1 = part ? Math.min(boxW - ox, Math.ceil(part.x1 * boxW)) : boxW;
+  const y1 = part ? Math.min(boxH - oy, Math.ceil(part.y1 * boxH)) : boxH;
+  if (x1 - x0 < 16 || y1 - y0 < 16) return null;
+  const canvas = makeCanvas(x1 - x0, y1 - y0);
   const ctx = canvas.getContext('2d', { willReadFrequently: IN_WORKER }); // (not `alpha: false`: letters would get a flat screen's coloured fringes)
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const ox = Math.round((canvas.width - vp.width) / 2);
-  const oy = Math.round((canvas.height - vp.height) / 2);
   ctx.save();
-  ctx.translate(ox, oy);
-  let task = null;
+  ctx.translate(ox - x0, oy - y0);
   const draw = () => {
-    task = page.render({ canvasContext: ctx, viewport: vp, intent: 'display', annotationMode: pdfjsLib.AnnotationMode.ENABLE });
-    if (job) {
-      if (job.gone) task.cancel(); // (given up while the page was being got)
-      job.stop = () => task.cancel();
-    }
+    const task = page.render({ canvasContext: ctx, viewport: vp, intent: 'display', annotationMode: pdfjsLib.AnnotationMode.ENABLE });
+    if (wanted) task.onContinue = (on) => (wanted() ? on() : task.cancel());
     return task.promise;
   };
-  try {
-    if (press) canvas.typed = await printing(doc, ctx, press, pageNum, draw);
-    else await draw();
-  } catch (e) {
-    canvas.width = canvas.height = 0; // (not finished: its paper is given back at once)
-    throw e;
-  } finally {
-    if (job) job.stop = null;
-    page.cleanup(); // (what the page had for the drawing, whether it was finished or stopped)
-  }
+  const { count, all, lines } = await printing(doc, ctx, press, pageNum, draw);
+  if (press) canvas.typed = count;
+  canvas.words = all > 0 || lines > 12; // (a scan has a frame or a ground at the most)
   ctx.restore();
+  if (!canvas.words) canvas.native = finest(page);
+  page.cleanup();
+  if (part) {
+    canvas.piece = { x0: x0 / boxW, y0: y0 / boxH, x1: x1 / boxW, y1: y1 / boxH };
+    return canvas;
+  }
   if (canvas.width - vp.width >= 2) paperBeyond(canvas, ox, vp.width, true);
   if (canvas.height - vp.height >= 2) paperBeyond(canvas, oy, vp.height, false);
   return canvas;
+}
+
+/** How many dots high the finest picture on a page is; 0: none. */
+function finest(page) {
+  let most = 0;
+  try {
+    for (const [, it] of page.objs) if (it && it.width && it.height) most = Math.max(most, it.height, it.width);
+  } catch {}
+  return most;
 }
 
 /**
@@ -415,6 +447,34 @@ export function rgbToHsl(r, g, b) {
     h /= 6;
   }
   return [h, s, l];
+}
+
+const RTL_RE = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/;
+export async function readsRightToLeft(doc, named = '') {
+  const count = (text) => {
+    let rtl = 0;
+    let ltr = 0;
+    for (const c of text) {
+      if (RTL_RE.test(c)) rtl++;
+      else if (/\p{Script=Latin}/u.test(c)) ltr++;
+    }
+    return [rtl, ltr];
+  };
+  let [rtl, ltr] = [0, 0];
+  try {
+    const n = doc.numPages;
+    const at = [...new Set([0.15, 0.35, 0.55, 0.75, 0.92].map((k) => Math.max(1, Math.round(k * n))))];
+    for (const p of at) {
+      const { items } = await (await doc.getPage(p)).getTextContent();
+      const [r, l] = count(items.map((it) => it.str || '').join(' '));
+      rtl += r;
+      ltr += l;
+      if (rtl + ltr > 4000) break;
+    }
+  } catch {}
+  if (rtl + ltr >= 40) return rtl > ltr;
+  const [r, l] = count(named.replace(/\.pdf\b/gi, ''));
+  return r >= 3 && r >= l * 0.4;
 }
 
 export async function canvasToBlob(canvas, type = 'image/jpeg', quality = 0.86) {

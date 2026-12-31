@@ -7,8 +7,8 @@
 
 import * as THREE from 'three';
 import { clamp, hash01 } from './anim.js';
+import { bindingKind } from './binding.js';
 import { luminance, hexToRgb, FONTS } from './textures.js';
-import { RTL } from './type/rtl.js';
 
 const TAU = Math.PI * 2;
 const FOIL = '#f00';
@@ -469,12 +469,22 @@ export function titleParts(title) {
   return m ? [m[1].trim(), m[2].replace(/^[([]\s*(.*?)\s*[)\]]$/, '$1').trim()] : [t, ''];
 }
 
+/** What a name comes down to: Thoreau, De Quincey, Lucian (of Samosata), Pliny (the Elder). */
+export function familyName(p) {
+  if (p.includes(',')) return p.split(',')[0];
+  const words = p.replace(/\s+(jr|sr|i{1,3})\.?$/i, '').split(' ').filter(Boolean);
+  const from = words.findIndex((w, i) => i > 0 && /^(?:of|the)$/i.test(w));
+  if (from > 0) return words.slice(0, from).join(' ');
+  let i = words.length - 1;
+  while (i > 1 && /^(?:De|Van|Von|Du|La|Le|Di|Da|Del|Della|St\.?|Saint|Ben|Al|El|Ter|Ten|Mac)$/.test(words[i - 1])) i--;
+  return words.slice(i).join(' ');
+}
 /** An author, from the whole name to the shortest a spine may have room for: the family name. */
 function names(author) {
   const all = String(author || '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
   if (!all) return [];
   const people = all.split(/\s*(?:;|&| and | und )\s*/).filter(Boolean);
-  const family = people.map((p) => (p.includes(',') ? p.split(',')[0] : p.replace(/\s+(jr|sr|i{1,3})\.?$/i, '').split(' ').pop()));
+  const family = people.map(familyName);
   const out = [people.join(' · ')];
   for (const s of [family.length < 3 ? family.join(' · ') : family[0] + ' et al.', family[0]]) if (s.length < out.at(-1).length) out.push(s);
   return out;
@@ -489,15 +499,19 @@ const FACE = {
 };
 // (type is measured and drawn at a hundred times its size in cm: a canvas rounds small sizes)
 const BIG = 100;
+// (Arabic letters hang together, and both they and Hebrew ones run the other way: such a line is written in one)
+const FROM_RIGHT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+const HAN = /[\u2e80-\u303f\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+const trackOf = (text, face) => (FROM_RIGHT.test(text) ? 0 : FACE[face].track);
 function width(x, text, face, size) {
   x.font = FACE[face].font(BIG);
-  // Arabic and Hebrew letters join and run right to left: no tracking between them, and the
-  // whole run is measured (and below, written) at once, so the browser shapes it as it should look
-  const track = RTL.test(text) ? 0 : FACE[face].track * (Array.from(text).length - 1);
-  return (x.measureText(text).width / BIG + track) * size;
+  return ((x.measureText(text).width / BIG) + trackOf(text, face) * (Array.from(text).length - 1)) * size;
 }
-/** Write at (px, py): the middle of the letters' height at py; align 0 left … 0.5 middle … 1 right. */
-function write(x, text, face, size, px, py, align = 0) {
+/**
+ * Write at (px, py): the middle of the letters' height at py; align 0 left … 0.5 middle … 1 right. down: this line runs down a
+ * spine; Chinese signs stand upright in it, one under the other, whatever else there is lies on its side.
+ */
+function write(x, text, face, size, px, py, align = 0, down = false) {
   const F = FACE[face];
   const all = width(x, text, face, size);
   x.save();
@@ -509,12 +523,25 @@ function write(x, text, face, size, px, py, align = 0) {
   // letter by letter where it is spaced (with the kerning of each pair)
   let at = 0;
   const cs = Array.from(text);
-  if (F.track < 0.03 || RTL.test(text)) x.fillText(text, 0, 0);
+  const stand = down && HAN.test(text);
+  if (FROM_RIGHT.test(text)) {
+    x.direction = 'rtl';
+    x.fillText(text, 0, 0);
+  } else if (F.track < 0.03 && !stand) x.fillText(text, 0, 0);
   else
     cs.forEach((c, i) => {
-      x.fillText(c, at, 0);
+      if (stand && /[\u3400-\u9fff\u3040-\u30ff\uf900-\ufaff\uac00-\ud7af]/.test(c)) {
+        const w = x.measureText(c).width;
+        x.save();
+        x.translate(at + w / 2, -F.up * BIG);
+        x.rotate(-Math.PI / 2);
+        x.textAlign = 'center';
+        x.textBaseline = 'middle';
+        x.fillText(c, 0, 0);
+        x.restore();
+      } else x.fillText(c, at, 0);
       const pair = i < cs.length - 1 ? x.measureText(c + cs[i + 1]).width - x.measureText(cs[i + 1]).width : 0;
-      at += pair + F.track * BIG;
+      at += pair + trackOf(text, face) * BIG;
     });
   x.restore();
   return all;
@@ -557,7 +584,16 @@ function labelOf(look, seed) {
   return best[Math.floor(hash01(seed, 5) * 2)];
 }
 const GOLD = '#d9ab5f';
-const foilOf = (look) => (luminance(look.cloth) < 0.3 ? look.accent : look.ink);
+const contrast = (a, b) => {
+  const [p, q] = [luminance(a) + 0.05, luminance(b) + 0.05];
+  return p > q ? p / q : q / p;
+};
+/** What a binding is lettered with: its own foil, if that can be read on it; else pale gold, white or black, whichever can. */
+export const foilOf = (look) => {
+  const own = luminance(look.cloth) < 0.3 ? look.accent : look.ink;
+  const all = [own, '#f3dfae', '#1b1917', '#f6f1e6'];
+  return all.find((c) => contrast(c, look.cloth) >= 3.6) || all.sort((a, b) => contrast(b, look.cloth) - contrast(a, look.cloth))[0];
+};
 
 /** What stamps a spine: how its styles are called by the ones who look after a book's details (ui.js). */
 export const SPINES = [
@@ -565,6 +601,15 @@ export const SPINES = [
   { key: 'mono', label: 'Label' },
   { key: 'sans', label: 'Compartments' },
 ];
+
+/** Where a leather spine in compartments has its raised bands, from the head down (cm; H: its height), or none. */
+export function cordsOf(look, H, face) {
+  if (bindingKind(look) !== 'leather' || look.spineStyle !== 'sans') return null;
+  const k = H / 23;
+  const box = 2 * Math.min(0.5 * k, face * 0.27) + 1.7 * k;
+  const end = 1.35 * k;
+  return [end, end + box, H - end - box, H - end];
+}
 
 /**
  * A spine's artwork. arc: the width it covers, round the curve; face: the width seen from the front, which the lettering
@@ -595,12 +640,26 @@ export function spineArt(meta, look, arc, H, face, aniso, res = 66) {
   };
   coat(x, FOIL);
   const small = Math.min(0.5 * k, flat * 0.27);
-  let from = lines(0.62 * k, 1) + 0.62 * k;
-  let to = lines(H - 0.62 * k, -1);
-  device(to - 0.5 * k - small, small);
-  to -= 0.5 * k + 2 * small + 0.62 * k;
+  const cords = cordsOf(look, H, face);
+  let from = 0;
+  let to = 0;
+  if (cords) {
+    // raised bands, a gold line on either side of each: between the two at the head and the two at the tail a device
+    for (const y of cords) for (const d of [-1, 1]) x.fillRect(0, y + d * 0.36 - 0.02 * k, arc, 0.04 * k);
+    x.fillRect(0, 0.3 * k, arc, 0.04 * k);
+    x.fillRect(0, H - 0.34 * k, arc, 0.04 * k);
+    device((cords[0] + cords[1]) / 2, small);
+    device((cords[2] + cords[3]) / 2, small);
+    from = cords[1] + 0.36 + 0.6 * k;
+    to = cords[2] - 0.36 - 0.6 * k;
+  } else {
+    from = lines(0.62 * k, 1) + 0.62 * k;
+    to = lines(H - 0.62 * k, -1);
+    device(to - 0.5 * k - small, small);
+    to -= 0.5 * k + 2 * small + 0.62 * k;
+  }
 
-  if (style === 'sans') {
+  if (style === 'sans' && !cords) {
     // compartments between double lines, as on a tooled leather spine: a device, author and title, a device
     const pair = [0.035, -0.08, 0.035];
     const box = 2 * small + 1.05 * k;
@@ -646,7 +705,7 @@ export function spineArt(meta, look, arc, H, face, aniso, res = 66) {
     return out([{ text: cut(x, main, 'roman', text * 0.58, room), face: 'roman', size: text * 0.58, y: 0 }]);
   };
   const put = (T, at) => {
-    for (const r of T.rows) write(x, r.text, r.face, r.size, r.dx === undefined ? at + T.long / 2 : at + r.dx, r.y, r.dx === undefined ? 0.5 : 0);
+    for (const r of T.rows) write(x, r.text, r.face, r.size, r.dx === undefined ? at + T.long / 2 : at + r.dx, r.y, r.dx === undefined ? 0.5 : 0, true);
   };
 
   // the fullest name that leaves the title its capitals
@@ -681,9 +740,9 @@ export function spineArt(meta, look, arc, H, face, aniso, res = 66) {
     x.translate(mid, 0);
     x.rotate(Math.PI / 2);
     put(T, from + pad);
-    if (author) write(x, author, 'small', aSize, from + pad + T.long + gap, 0);
+    if (author) write(x, author, 'small', aSize, from + pad + T.long + gap, 0, 0, true);
   } else {
-    if (author) write(x, author, 'small', aSize, from, 0);
+    if (author) write(x, author, 'small', aSize, from, 0, 0, true);
     // the title in the middle of what is left
     const a = from + aw + gap;
     put(T, a + (to - a - T.long) / 2);

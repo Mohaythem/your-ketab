@@ -3,17 +3,24 @@
 // contents list, page numbers of another edition, Project Gutenberg's small print) left out. The result is a story, as from
 // txt.js.
 
-import { I, B, SC, SUP, SUB, WIDE } from './faces.js';
+import { I, B, SC, SUP, SUB, WIDE, ANTIQUA } from './faces.js';
 import { unzip, parse, parseCss, Styles, one, all, walk, textOf } from './markup.js';
-import { open, quoted, tongue } from './txt.js';
-import { dropEmptyHeads, emphasised, gatherNotes, listedHeads, noEnd, noSmallPrint, noTitleTwice, oldPages, ownContents, printed, slanted, talkers } from './gather.js';
+import { free, isChapter, open, quoted, tongue, declared, NAMES } from './txt.js';
+import { asPlay, asStage, namesIn } from './plays.js';
+import { counted } from './prose.js';
+import { fromLibrary, libraryOf } from './tei.js';
+import { closeUp, dropEmptyHeads, emphasised, gatherNotes, listedHeads, noEnd, noSmallPrint, noTitleTwice, oldPages, ownContents, printed, slanted, talkers, TYPED_BY } from './gather.js';
 
 const BLOCK = new Set('p div section article aside header footer main blockquote h1 h2 h3 h4 h5 h6 ul ol li dl dt dd table figure figcaption hr pre center nav form address tr td th tbody thead caption body details summary'.split(' '));
-const SKIP = new Set('head script style title meta link nav audio video iframe object input button template noscript rt rp'.split(' '));
+const SKIP = new Set('head script style title meta link nav audio video iframe object input button template noscript rp'.split(' '));
 const NOTE = /^[\s[({]*(\d{1,4}|[*†‡§¶]{1,3}|[a-z]|[ivxlc]{1,6})[\s\])}.:]*$/i;
 const BREAK = /^\s*(?:(?:[*•·—–=~#_⁂❦❧☙✻✽◆◇-]\s*){1,99})\s*$/;
 
 const dir = (p) => p.replace(/[^/]*$/, '');
+const DRAWN = new Set('path rect circle ellipse line polyline polygon use'.split(' '));
+/** Names SVG writes with capitals inside, which the reader of the pages makes small. */
+const CASED = Object.fromEntries('viewBox preserveAspectRatio linearGradient radialGradient clipPath textPath gradientUnits gradientTransform patternUnits patternTransform patternContentUnits clipPathUnits markerWidth markerHeight markerUnits refX refY spreadMethod startOffset pathLength textLength lengthAdjust foreignObject'.split(' ').map((k) => [k.toLowerCase(), k]));
+const roman = (n) => [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']].reduce((t, [v, s]) => { while (n >= v) (t += s), (n -= v); return t; }, '');
 function join(base, href) {
   const [path, id = ''] = href.split('#');
   if (!path) return [base, decode(id)];
@@ -39,6 +46,7 @@ const em = (v) => {
 };
 const flat = (s) => s.toLowerCase().normalize('NFD').replace(/[^\p{L}\p{N}]+/gu, '');
 
+const FREE = /gutenberg\.(?:org|net)|gutenberg-?de\b|projekt[ -]gutenberg|project gutenberg|zeno\.org|archive\.org|wikisource|wikibooks|feedbooks|manybooks|fadedpage|ebooks\.adelaide/i;
 /** What an EPUB says of itself, and its cover: enough for the shelf. */
 export async function readEpubMeta(bytes) {
   return (await openEpub(bytes)).meta;
@@ -71,6 +79,9 @@ async function openEpub(bytes) {
   const byHref = [...items.values()];
   const cov = all(md, 'meta').find((m) => m.a.name === 'cover');
   const cover = byHref.find((x) => /cover-image/.test(x.props)) || (cov && items.get(cov.a.content)) || byHref.find((x) => /^image\//.test(x.type) && /cover/i.test(x.href)) || null;
+  // (the free libraries put a picture on it that a machine has made, all alike and none of them good; one of them has painters)
+  const from = [...get('identifier'), ...get('source'), ...get('publisher')].map((n) => n.text).join(' ');
+  const plain = FREE.test(from) && !/standardebooks/i.test(from);
   const [title, after] = split(main ? main.text : '');
   const meta = {
     title: quoted(title),
@@ -81,7 +92,7 @@ async function openEpub(bytes) {
     year: +(date.text.match(/\b(1[4-9]\d\d|20\d\d)\b/) || [0])[0],
     publisher: (get('publisher')[0] || { text: '' }).text,
     gutenberg: /gutenberg/i.test(textOf(md)) || /gutenberg/i.test(src.slice(0, 6000)),
-    cover: cover && /^image\//.test(cover.type) ? { href: cover.href, type: cover.type, bytes: await zip.read(cover.href) } : null,
+    cover: cover && /^image\//.test(cover.type) ? { href: cover.href, type: cover.type, bytes: await zip.read(cover.href), plain } : null,
   };
   return { zip, opf, opfAt, items, meta };
 }
@@ -154,6 +165,13 @@ export async function readEpub(bytes, { picture = async () => null, step = null 
     docs.push(d);
   }
 
+  // (made by The Greek Library from a file of its own: read as that)
+  const own = libraryOf(docs.filter((d) => !d.nav));
+  if (own) {
+    const s = fromLibrary(own);
+    return { ...story, ...s, title: s.title || story.title, author: s.author || story.author, year: story.year || s.year, others: story.others.length ? story.others : s.others };
+  }
+
   // its contents: { title, depth, node }
   const toc = await contents(zip, opf, opfAt, items, docs, ids);
   const starts = new Map();
@@ -171,10 +189,11 @@ export async function readEpub(bytes, { picture = async () => null, step = null 
 
   const taken = findNotes(docs, ids, starts);
   const cut = new Cutter(story, starts, taken, ids);
+  cut.typed = typedWidth(docs.filter((d) => d.read && !d.nav));
   let k = 0;
   for (const d of docs) {
     if (!d.read || d.nav) continue;
-    if (isList(d, ids) || isCover(d, meta, docs)) continue;
+    if (isList(d, ids) || isCover(d, meta, docs) || isMakers(d, docs)) continue;
     if (!story.rights.length && docs.indexOf(d) < 9 && isRights(d)) {
       const c = new Cutter({ ...story, blocks: [] }, new Map(), { nodes: new Set(), refs: new Map(), notes: new Map(), marks: new Set() }, ids);
       c.doc(d);
@@ -203,8 +222,9 @@ export async function readEpub(bytes, { picture = async () => null, step = null 
   for (const b of [...story.blocks, ...[...drawn].map((key) => ({ k: 'img', key, letter: 1 }))]) {
     if (b.k !== 'img' || story.images.has(b.key)) continue;
     const it = [...items.values()].find((x) => x.href === b.key);
-    const data = await zip.read(b.key);
-    const im = data && (await picture(data, it ? it.type : '').catch(() => null));
+    const own = story.drawings && story.drawings.get(b.key);
+    const data = own || (await zip.read(b.key));
+    const im = data && (await picture(data, own ? 'image/svg+xml' : it ? it.type : '').catch(() => null));
     if (im && ((im.w > 24 && im.h > 24) || b.letter)) story.images.set(b.key, { ...im, key: b.key });
   }
   // (one no larger than a letter was a letter: the paragraph it stood in is one again)
@@ -225,7 +245,9 @@ export async function readEpub(bytes, { picture = async () => null, step = null 
   story.greek = t.greek;
   story.han = !!t.han;
   const said = meta.lang.split(/[-_]/)[0];
-  story.lang = !said || /^(en|de|fr|it|es|la|grc|el)$/.test(said) ? t.lang : said;
+  const code = { nb: 'no', nn: 'no', gre: 'el', eng: 'en', ger: 'de', deu: 'de', fre: 'fr', fra: 'fr' }[said] || said;
+  const by = Object.entries(NAMES).find(([, l]) => l === code);
+  story.lang = !said ? t.lang : t.none ? code : by ? declared(by[0], t.lang) : /^(?:grc|el|zh)$/.test(code) ? t.lang : code;
   const every = [...story.blocks.flatMap((b) => [b, ...(b.cap ? [{ get runs() { return b.cap; }, set runs(v) { b.cap = v; } }] : []), ...(b.rows || []).flat()]), ...[...story.notes.values()].flat()];
   const signs = text.match(/["“”„«»]/g) || [];
   const typedOut = signs.filter((c) => c === '"').length > 0.5 * signs.length || (text.match(/(?<=\p{L})'(?=\p{L})/gu) || []).length > (text.match(/(?<=\p{L})’(?=\p{L})/gu) || []).length;
@@ -235,6 +257,7 @@ export async function readEpub(bytes, { picture = async () => null, step = null 
   }
   noSmallPrint(story);
   gatherNotes(story);
+  closeUp(story);
   slanted(story);
   oldPages(story);
   // (what a line break or an indent left at a heading's ends)
@@ -244,15 +267,57 @@ export async function readEpub(bytes, { picture = async () => null, step = null 
     if (b.runs[b.runs.length - 1]?.t) b.runs[b.runs.length - 1].t = b.runs[b.runs.length - 1].t.trimEnd();
     b.runs = b.runs.filter((r) => r.t !== '');
   }
+  story.blocks = story.blocks.filter((b, i) => i > 14 || !b.runs || !TYPED_BY.test(b.runs.map((r) => r.t || ' ').join('')));
+  noTypist(story);
+  notHeadings(story);
+  oneTitle(story);
+  insets(story);
+  raise(story, toc);
   noTitleTwice(story);
   listedHeads(story);
   tidyUp(story);
   ownContents(story);
   noEnd(story);
   open(story);
+  labelledSpeakers(story);
   speakers(story);
   talkers(story);
+  namesIn(story);
+  asPlay(story);
+  counted(story.blocks);
   return story;
+}
+
+/** What a play's paragraphs are called in the file itself: class="speaker", class="stage" … → 'who' | 'act' | 'on' | ''. */
+const ACTS = /(?:^|[\s_-])(?:sd|sd-?(?:center|right|setting|left|long|block)|stage(?:-?dir(?:ection)?s?)?|direction|dirlong(?:ind)?|didascalie|regie(?:anweisung)?|stagedir)\d?(?=$|[\s_-])/;
+const PART_OF = (n) => {
+  const one = n.kids.filter((k) => k.tag || (k.t || '').trim());
+  const c = `${n.a.class || ''} ${n.a['epub:type'] || ''} ${one.length === 1 && one[0].tag === 'span' ? one[0].a.class || '' : ''}`.toLowerCase();
+  if (/(?:^|[\s_-])(?:speaker|speakers?name|speech-?prefix|spkr|sprecher|locuteur|personnage|dramatis-?name|rolename|character(?:-?name)?)\d?(?=$|[\s_-])/.test(c)) return 'who';
+  if (ACTS.test(c)) return 'act';
+  if (/(?:^|[\s_-])(?:entrance|entree|auftritt|enter)\d?(?=$|[\s_-])/.test(c)) return 'on';
+  return '';
+};
+/** A play that says so itself, paragraph by paragraph: its word goes before any guess. */
+function labelledSpeakers(story) {
+  const { blocks } = story;
+  const text = (b) => b.runs.map((r) => (r.br ? ' ' : r.t || '')).join('').replace(/\s+/g, ' ').trim();
+  for (const b of blocks) if (b.doing && text(b).endsWith(b.doing)) {
+    b.runs = [{ t: text(b).slice(0, -b.doing.length).replace(/[\s,.:]+$/, ''), s: 0 }, ...b.runs.filter((r) => r.n)];
+    b.act = b.doing;
+  }
+  const who = blocks.filter((b) => b.part === 'who' && b.runs && text(b) && text(b).length < 60);
+  if (who.length < 6 || who.length < 0.8 * blocks.filter((b) => b.part === 'who').length) return;
+  const known = new Set(who.map((b) => flat(text(b))));
+  const quiet = (runs) => runs.map((r) => (r.t !== undefined ? { ...r, s: (r.s || 0) & ~(I | B | SC) } : r));
+  story.blocks = blocks.map((b) => {
+    if (!b.runs || !b.part) return b;
+    if (b.part === 'who') return known.has(flat(text(b))) ? { k: 'h', speaker: 1, lvl: 1, open: false, runs: [...quiet(b.runs).filter((r) => !r.br && !r.n), ...(b.act ? [{ t: '\u0002' + b.act, s: 0 }] : []), ...b.runs.filter((r) => r.n)] } : b;
+    // (“Faust allein.”: he speaks; “Faust. Mephistopheles.”: they come on)
+    const m = b.part === 'on' && b.who1 && known.has(flat(b.who1)) && text(b).startsWith(b.who1) ? text(b).slice(b.who1.length).replace(/^[.,:\s]+/, '') : null;
+    if (m !== null && m.length < 70) return { k: 'h', speaker: 1, lvl: 1, open: false, runs: [{ t: b.who1.replace(/[.,:]+$/, '') + (m ? '\u0002' + m : ''), s: 0 }] };
+    return { k: 'p', cls: 'stage', runs: asStage(b.runs.map((r) => (r.br ? { t: ' ', s: 0 } : r))) };
+  });
 }
 
 /** A play: names that stand over speech after speech are who speaks, not chapters. */
@@ -334,6 +399,14 @@ function isRights(d) {
   if (all(d.body, 'p').concat(all(d.body, 'div'), all(d.body, 'li')).filter((p) => textOf(p).trim() && !p.kids.some((k) => k.tag && BLOCK.has(k.tag))).length > 20) return false;
   return text.length < 1300 && /©|\(c\)\s*(?:19|20)\d\d|\bISBN\b|all rights reserved|alle rechte vorbehalten|tous droits réservés/i.test(text) && !one(d.body, 'img') && !all(d.body, 'p').some((p) => textOf(p).length > 700);
 }
+/** What whoever made the file says of himself and his work, with his sign: not a page of the book. */
+function isMakers(d, docs) {
+  const i = docs.indexOf(d);
+  if (i > 8 && i < docs.length - 5) return false;
+  const type = [d.body, ...all(d.body, 'section').slice(0, 1)].map((n) => n.a['epub:type'] || '').join(' ');
+  if (!/\b(?:imprint|colophon|copyright-page)\b/.test(type)) return false;
+  return /\b(?:e-?books?|epub|public domain|creative commons|CC0)\b/i.test(textOf(d.body));
+}
 /** Its cover once more, or its title page, both of which Folio makes. */
 function isCover(d, meta, docs) {
   const i = docs.indexOf(d);
@@ -347,7 +420,10 @@ function isCover(d, meta, docs) {
     const words = text.split(/[^\p{L}\p{N}]+/u).map(flat).filter(Boolean);
     if (words.length && words.every((w) => own.includes(w))) return true;
   }
-  return text.length < 260 && meta.title.length > 2 && flat(text).includes(flat(meta.title)) && !all(d.body, 'p').some((p) => textOf(p).length > 160);
+  // (its name stands on it as a line of its own: a motto, a short prologue may only say the same word)
+  const own = flat(meta.title);
+  const alone = () => ['h1', 'h2', 'h3', 'h4', 'p', 'div', 'span', 'td', 'li'].some((k) => all(d.body, k).some((x) => ((t) => t === own || (t.startsWith(own) && t.length < own.length + 24))(flat(textOf(x)))));
+  return text.length < 260 && meta.title.length > 2 && flat(text).includes(own) && !all(d.body, 'p').some((p) => textOf(p).length > 160) && alone();
 }
 
 /**
@@ -463,6 +539,46 @@ function findNotes(docs, ids, starts) {
   return { refs, notes, nodes, marks };
 }
 
+const median = (a) => (a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0);
+const NAMED_ALONE = /^\p{Lu}[\p{L}\p{M}'’ ]{1,30}[.:]?$/u;
+/** The lines of an element that breaks them itself. */
+function brokenLines(n) {
+  const out = [''];
+  const walk = (m) => {
+    for (const k of m.kids || []) {
+      if (!k.tag) out[out.length - 1] += (typeof k === 'string' ? k : k.text || k.t || '').replace(/\s+/g, ' ');
+      else if (k.tag === 'br') out.push('');
+      else walk(k);
+    }
+  };
+  walk(n);
+  return out.map((l) => l.trim()).filter(Boolean);
+}
+/** Is this prose, broken where the typist's line was full? How wide it was, and whether words are cut at the line's end; or null. (Books made by a machine from a typed text.) */
+function typedWidth(docs) {
+  const wide = [];
+  let lines = 0;
+  let all = 0;
+  let cut = 0;
+  const look = (n) => {
+    if ((n.kids || []).filter((k) => k.tag === 'br').length > 3) {
+      const ls = brokenLines(n);
+      if (NAMED_ALONE.test(ls[0])) ls.shift();
+      if (ls.length > 3) {
+        all += ls.length;
+        const w = Math.max(...ls.map((l) => l.length));
+        const caps = ls.slice(1).filter((l) => /^[„“"‘'(\[_—-]*\p{Lu}/u.test(l)).length / (ls.length - 1);
+        const cuts = ls.filter((l, k) => k + 1 < ls.length && /\p{Ll}-$/u.test(l) && /^\p{Ll}/u.test(ls[k + 1])).length; // (a verse cuts no word in two)
+        if (cuts > 2 && cuts > 0.03 * ls.length) cut += ls.length;
+        if (w > 48 && w < 90 && (free(ls, w - 1) < 0.21 || cuts > 0.03 * ls.length) && caps < 0.5) (wide.push(w), (lines += ls.length));
+      }
+    }
+    for (const k of n.kids || []) if (k.tag) look(k);
+  };
+  for (const d of docs) look(d.body);
+  return lines > 40 && lines > 0.4 * all ? { w: median(wide), cut: cut > 0.5 * lines } : null;
+}
+
 class Cutter {
   constructor(story, starts, taken, ids) {
     this.story = story;
@@ -479,11 +595,15 @@ class Cutter {
     this.kids(d.body, { s: 0, l: '', cls: '', in: 0, align: '' });
     // (its name stands only in the contents, over a picture perhaps)
     const t = this.pending;
-    if (t && t.title && this.story.blocks.length > from) {
+    const words = this.story.blocks.slice(from).some((b) => b.runs);
+    if (t && t.title && this.story.blocks.length > from && (words || !/^\W*(?:frontispiece|cover|illustrations?|plates?|images?|pictures?|titelbild|frontispice)\b/i.test(t.title))) {
       const list = this.story.blocks.splice(from);
       this.asHead([{ t: t.title, s: 0 }], t);
       this.story.blocks.push(...list);
     }
+    // (a leaf with nothing on it but a picture)
+    const own = this.story.blocks.slice(from);
+    if (own.length === 1 && own[0].k === 'img') own[0].full = 1;
     this.pending = null;
     this.waited = false;
   }
@@ -500,7 +620,7 @@ class Cutter {
     let left = 14;
     for (const r of b.runs) {
       // its number, and the arrow back
-      const m = r.t && left > 0 && r.t.match(/^[\s[({]*(?:\d{1,4}|[*†‡§¶]{1,3}|[a-z](?=[\])}.]))?[\s\])}.:,|^↑↩-]*/i);
+      const m = r.t && left > 0 && r.t.match(/^[\s[({←↑]*(?:\d{1,4}|[*†‡§¶]{1,3}|[a-z](?=[\])}.]))?[\s\])}.:,|^↑↩←¶-]*/i);
       if (m) r.t = r.t.slice(m[0].length);
       if (r.t && r.t.trim()) break;
       left -= 3;
@@ -557,15 +677,31 @@ class Cutter {
     if (al === 'center' || n.tag === 'center' || (!al && /\bcent(?:er|re)(?:ed)?\b/i.test(cls))) c.align = 'center';
     else if (al === 'right' || (!al && /\b(?:right|signature|attribution)\b/i.test(cls))) c.align = 'right';
     else if (al) c.align = '';
-    const verse = /\b(?:poem|poetry|stanza|verse|lg|strophe|linegroup)\w*\b/i.test(cls) || /\bverse|poem\b/.test(type);
+    const verse = /\b(?:poem|poetry|stanza|verse|lg|strophe|linegroup)\w*\b/i.test(cls) || /\b(?:verse|poem|song|hymn)\b/.test(type);
     if (verse) {
       c.cls = 'verse';
       c.align = '';
+      if (type) c.said = 1; // (by its kind, not by how it looks)
+    }
+    if (/\bdramatis-personae\b/.test(type)) c.cast = 1;
+    if (n.tag === 'header' && c.cls === 'verse' && textOf(n).trim().length < 60) {
+      // (“Strophe 1”)
+      this.push({ k: 'p', cls: 'strophe', gap: this.last().cls === 'verse', runs: [{ t: textOf(n).replace(/\s+/g, ' ').trim(), s: 0 }] });
+      return;
     }
     if (/\b(?:stanza|strophe|lg|linegroup)/i.test(cls) && this.story.blocks.length && this.story.blocks[this.story.blocks.length - 1].cls === 'verse') this.gap = true;
     if (em(css['margin-top']) >= 1.8 && n.tag === 'p' && this.story.blocks.length) this.gap = true;
     const h = n.tag.match(/^h([1-6])$/);
     if (h) return this.head(n, +h[1], c);
+    if (n.tag === 'hgroup') {
+      let lvl = 1;
+      for (const k of n.kids) {
+        const q = k.tag && k.tag.match(/^h([1-6])$/);
+        if (q) this.head(k, (lvl = +q[1]), c);
+        else if (k.tag && textOf(k).trim()) this.head(k, lvl + 1, c); // (its second title)
+      }
+      return;
+    }
     switch (n.tag) {
       case 'hr':
         if (this.story.blocks.length && this.last().k !== 'hr' && this.last().k !== 'h') this.push({ k: 'hr' });
@@ -575,17 +711,22 @@ class Cutter {
         return this.kids(n, c);
       case 'ul':
       case 'ol': {
-        let i = parseInt(n.a.start, 10) || 1;
-        const bare = /none/.test(css['list-style-type'] || '') || /\b(?:none|plain|nobullet)/i.test(cls);
+        const items = n.kids.filter((li) => li.tag === 'li').length;
+        const down = n.a.reversed !== undefined;
+        let i = parseInt(n.a.start, 10) || (down ? items : 1);
+        const kind = n.a.type || { 'lower-alpha': 'a', 'lower-latin': 'a', 'upper-alpha': 'A', 'upper-latin': 'A', 'lower-roman': 'i', 'upper-roman': 'I' }[css['list-style-type'] || ''] || '1';
+        const count = (v) => (/a/i.test(kind) && v > 0 && v < 27 ? String.fromCharCode((kind === 'a' ? 96 : 64) + v) : /i/i.test(kind) && v > 0 && v < 4000 ? ((t) => (kind === 'i' ? t.toLowerCase() : t))(roman(v)) : String(v));
+        const bare = c.cast || /none/.test(css['list-style-type'] || '') || /\b(?:none|plain|nobullet)/i.test(cls);
         for (const li of n.kids) {
           if (li.t !== undefined && li.t.trim()) this.para({ tag: 'p', a: {}, kids: [li], up: n, d: n.d, css: {} }, c);
           if (li.tag !== 'li') continue;
           const from = this.story.blocks.length;
+          if (li.a.value) i = parseInt(li.a.value, 10) || i;
           if (this.taken.nodes.has(li)) continue;
-          this.block({ ...li, tag: 'div' }, { ...c, cls: c.cls || 'item', in: (c.in || 0) + (c0.list ? 1 : 0), list: 1 });
+          this.block({ ...li, tag: 'div' }, { ...c, cls: c.cls || (c.cast ? 'cast' : 'item'), in: (c.in || 0) + (c0.list ? 1 : 0), list: 1 });
           const b = this.story.blocks[from];
-          if (b && b.k === 'p' && !bare) b.runs.unshift({ t: n.tag === 'ol' ? `${i}. ` : '— ', s: 0 });
-          i++;
+          if (b && b.k === 'p' && !bare) b.runs.unshift({ t: n.tag === 'ol' ? `${count(i)}. ` : '— ', s: 0 });
+          i += down ? -1 : 1;
         }
         return;
       }
@@ -625,6 +766,7 @@ class Cutter {
     if (w) s = /bold|[6-9]00/.test(w) ? s | B : /normal|400/.test(w) ? s & ~B : s;
     if (/small-caps/.test(css['font-variant'] || css['font-variant-caps'] || '') || /^(smcap|smallcaps|small-caps|sc)$/i.test(n.a.class || '')) s |= SC;
     if (em(css['letter-spacing']) >= 0.08 || /\bgesperrt\b/.test(n.a.class || '')) s |= WIDE;
+    if (/^antiqua$/i.test(n.a.class || '')) s |= ANTIQUA; // (as Gutenberg's proofreaders mark roman type in blackletter)
     if (/super/.test(css['vertical-align'] || '') && !one(n, 'sup')) s |= SUP;
     return s;
   }
@@ -660,6 +802,7 @@ class Cutter {
           const key = src && this.story.tiny && !/^(data|https?):/.test(src) ? join(this.d.href, src)[0] : '';
           if (key && this.story.tiny.has(key)) out.push({ t: '\ufffc', s: 0, im: key, node: im });
           else if (im) out.push({ img: im });
+          else if (k.tag === 'svg' && walk(k).some((x) => DRAWN.has(x.tag))) out.push({ img: { tag: 'img', a: { alt: k.a['aria-label'] || textOf(one(k, 'title') || { kids: [] }).trim() }, kids: [], up: k.up, svg: this.drawing(k) } });
           else for (const x of all(k, 'text')) add(' ' + textOf(x).replace(/\s+/g, ' ').trim(), s, l); // (a drawing: the words in it)
           continue;
         }
@@ -667,11 +810,27 @@ class Cutter {
           add((k.a.alttext && !/\\/.test(k.a.alttext) ? k.a.alttext : textOf(k).replace(/\s+/g, '')).trim(), s, l);
           continue;
         }
+        // (how a sign is read, over it in Japanese and Chinese books: small, behind it)
+        if (k.tag === 'rt') {
+          if (textOf(k).trim()) add(textOf(k).replace(/\s+/g, ' ').trim(), (s & ~SUB) | SUP, l);
+          continue;
+        }
         // (two paragraphs in one cell)
         if (BLOCK.has(k.tag) && out.length && !out[out.length - 1].br && textOf(k).trim()) out.push({ br: 1 });
         const css = this.d.st.of(k);
         if (css.display === 'none') continue;
         const cls = k.a.class || '';
+        if (c.cls === 'verse' && /\b(?:line-?num(?:ber)?|lineno|linenr|ln|verse-?num(?:ber)?|vnum)\b/i.test(cls) && /^\W*\d{1,5}[a-e]?\W*$/.test(textOf(k))) {
+          out.push({ no: textOf(k).replace(/\W+/g, '') });
+          continue;
+        }
+        // (how far in this line of a poem begins)
+        const dent = c.cls === 'verse' && /(?:^|\s)(?:i|indent-?)(\d{1,2})(?:[_.](\d))?(?=\s|$)/i.exec(cls);
+        if (dent) {
+          const p = out[out.length - 1];
+          if (p && p.t !== undefined && !p.t.trim() && (!out[out.length - 2] || out[out.length - 2].br)) out.pop();
+          if (!out.length || out[out.length - 1].br) out.push({ t: '', s: this.style(k, css, s), dent: +`${dent[1]}.${dent[2] || 0}` });
+        }
         if (/\b(?:pagenum|page-?num(?:ber)?|pageno|pb|pagebreak|x-ebookmaker-pageno)\b/i.test(cls) || /pagebreak/.test(k.a['epub:type'] || '')) continue;
         // (the way back from a note, by itself)
         if (this.inNote && k.tag === 'a' && k.a.href && /^[\s\d[\]().*†‡↩↑⏎^\ufe0e-]*$/u.test(textOf(k))) continue;
@@ -719,8 +878,8 @@ class Cutter {
 
   text(runs, n, c, css) {
     // (no spaces at the ends)
-    while (runs.length && !runs[0].n && (runs[0].br || !runs[0].t.trim())) runs.shift();
-    while (runs.length && !runs[runs.length - 1].n && (runs[runs.length - 1].br || !runs[runs.length - 1].t.trim())) runs.pop();
+    while (runs.length && !runs[0].n && !runs[0].no && (runs[0].br || !runs[0].t.trim())) runs.shift();
+    while (runs.length && !runs[runs.length - 1].n && !runs[runs.length - 1].no && (runs[runs.length - 1].br || !runs[runs.length - 1].t.trim())) runs.pop();
     if (!runs.length) {
       if (this.story.blocks.length && !this.inNote) this.gap = true;
       return;
@@ -742,6 +901,14 @@ class Cutter {
       } else this.waited = true;
     }
     const verse = c.cls === 'verse';
+    const part = this.inNote ? '' : PART_OF(n);
+    if (part) {
+      const own = part === 'on' ? all(n, 'span').filter((k) => /person|name|speaker|char/i.test(k.a.class || '')) : [];
+      // (“Altmayer <span class="sd">leise.</span>”: his name, and how he says it)
+      const doing = part === 'who' ? all(n, 'span').concat(all(n, 'i'), all(n, 'em')).filter((k) => ACTS.test((k.a.class || '').toLowerCase())).map((k) => textOf(k).replace(/\s+/g, ' ').trim()).filter(Boolean) : [];
+      this.push({ k: 'p', runs, part, ...(own.length === 1 && { who1: textOf(own[0]).trim() }), ...(doing.length && { doing: doing.join(' ') }) });
+      return;
+    }
     const lines = [];
     let line = [];
     for (const r of runs) {
@@ -752,15 +919,43 @@ class Cutter {
     }
     lines.push(line);
     const many = lines.filter((l) => l.some((r) => r.t && r.t.trim()));
+    if (this.typed && many.length > 1) {
+      const ls = many.map((l) => l.map((r) => r.t || '').join('').trim());
+      // (the name of who speaks may stand in the first)
+      const solo = NAMED_ALONE.test(ls[0]);
+      const rest = ls.slice(solo ? 1 : 0);
+      const caps = rest.slice(1).filter((l) => /^[„“"‘'(\[_—-]*\p{Lu}/u.test(l)).length;
+      if (rest.length < 2 || ((this.typed.cut || free(rest, this.typed.w - 3) < 0.4) && caps < 0.7 * (rest.length - 1))) {
+        // (words cut at the line's end are whole again)
+        const one = (ls) => ls.flatMap((l, k) => {
+          const last = k && [...ls[k - 1]].reverse().find((r) => r.t);
+          if (l[0].t) l[0].t = l[0].t.trimStart();
+          if (last && /\p{Ll}-\s*$/u.test(last.t) && /^\p{Ll}/u.test(l[0].t || '')) return (last.t = last.t.replace(/-\s*$/, '')), l;
+          return k ? [{ t: ' ', s: 0 }, ...l] : l;
+        });
+        const as = { k: 'p', ...(c.cls && !verse && { cls: c.cls }), ...(c.in && { in: c.in }) };
+        if (solo) this.push({ k: 'p', runs: many[0] });
+        this.push({ ...as, runs: one(many.slice(solo ? 1 : 0)) });
+        return;
+      }
+    }
     // lines ended on purpose, again and again: verse, whatever it is called
     const short = many.length > 2 && many.every((l) => l.map((r) => r.t || '').join('').length < 72);
     if (verse || (short && !c.align)) {
       const by = /\bi(\d{1,2})\b|indent(\d)/i.exec(n.a.class || '');
-      const inset = by ? Math.min(4, Math.round(+(by[1] || by[2]) / 2)) : Math.min(4, Math.round((em(css['margin-left']) + em(css['text-indent'])) / 1.5));
-      many.forEach((l) => {
+      const inset = by ? Math.min(4, Math.round(+(by[1] || by[2]) / 2)) : Math.min(4, Math.round((em(css['margin-left']) + (many.length > 1 ? Math.min(0, em(css['text-indent'])) : em(css['text-indent']))) / 1.5));
+      // (only its first line is set in: so a stanza begins)
+      const first = !by && !c.said && many.length > 1 && em(css['text-indent']) > 0.4 && !many.some((l) => l.some((r) => r.dent !== undefined)) ? 1 : 0;
+      // (one stanza after another)
+      if (many.length > 1 && this.last().cls === 'verse' && !this.inNote) this.gap = true;
+      many.forEach((l, k) => {
+        const at = l.find((r) => r.dent !== undefined);
+        const no = l.find((r) => r.no);
+        l = l.filter((r) => !r.no).map(({ dent, ...r }) => r);
+        while (l.length > 1 && l[0].t === '') l.shift();
         const lead = (l[0].t || '').match(/^\s*/)[0].length;
         if (l[0].t) l[0].t = l[0].t.trimStart();
-        this.push({ k: 'p', cls: 'verse', in: Math.max(0, inset || (lead > 2 ? 1 : 0)), runs: l });
+        this.push({ k: 'p', cls: 'verse', in: Math.max(0, inset || (lead > 2 ? 1 : 0)) + (k ? 0 : first), runs: l, ...(at && { em: at.dent }), ...(no && { no: no.no }) });
       });
       return;
     }
@@ -768,10 +963,17 @@ class Cutter {
     if (c.cls) b.cls = c.cls;
     if (c.in) b.in = c.in;
     if (c.align) b.align = c.align;
+    if (n.a && /\b(?:chapter|chap|heading|title)[\w-]*\b|(?:chapter|heading)[-_]?(?:title|name|head|num)/i.test(n.a.class || '')) b.named = 1;
     this.push(b);
   }
 
   head(n, lvl, c) {
+    // (a whole paragraph: a machine took its first words for a heading, as in EPUBs Project Gutenberg made of its oldest texts)
+    const all = textOf(n).replace(/\s+/g, ' ').trim();
+    if (all.length > 600 || (all.length > 240 && (all.match(/[.!?]["”’)]*\s+["“‘(]*\p{Lu}/gu) || []).length > 2)) {
+      if (this.pending && flat(all).startsWith(flat(this.pending.title).slice(0, 60))) this.pending = null;
+      return this.para({ ...n, tag: 'p' }, c);
+    }
     const runs = this.runs(n, { ...c, s: 0 }).filter((r) => !r.img && !r.im).map((r) => (r.br ? { t: ' ', s: 0 } : { ...r, ...(r.t !== undefined ? { s: r.s & I } : {}) }));
     const words = runs.map((r) => r.t || '').join('').replace(/\s+/g, ' ').trim();
     const ims = this.runs(n, c).filter((r) => r.img);
@@ -793,20 +995,57 @@ class Cutter {
     this.gap = false;
   }
 
+  /** A drawing that stands in the text itself: kept as a file of its own. */
+  drawing(svg) {
+    const drawn = (this.story.drawings ||= new Map());
+    const key = `drawing:${drawn.size + 1}`;
+    const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    const say = (n) => {
+      if (n.t !== undefined) return esc(n.t);
+      const tag = CASED[n.tag] || n.tag;
+      const has = Object.entries(n.a).filter(([k]) => !/^on/i.test(k) && k !== 'xmlns').map(([k, v]) => ` ${CASED[k.toLowerCase()] || k}="${esc(v)}"`).join('');
+      return `<${tag}${n === svg ? ' xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"' : ''}${has}>${n.kids.map(say).join('')}</${tag}>`;
+    };
+    drawn.set(key, new TextEncoder().encode(say(svg)));
+    return key;
+  }
+
   image(n, cap = null) {
-    const href = n.a.src || n.a['xlink:href'] || n.a.href;
+    const href = n.svg || n.a.src || n.a['xlink:href'] || n.a.href;
     if (!href || /^(data|https?):/.test(href)) return;
-    const [key] = join(this.d.href, href);
+    const [key] = n.svg ? [n.svg] : join(this.d.href, href);
     const b = { k: 'img', key, alt: /^(?:alt|image|img|picture|figure|cover|unknown|\S+\.\w{3,4})?$/i.test((n.a.alt || '').trim()) ? '' : n.a.alt.trim() };
     if (cap && cap.some((r) => r.t && r.t.trim())) b.cap = cap.filter((r) => !r.img && !r.br);
+    if (/\bfull-?(?:page|width)\b|\bfrontis/i.test(`${n.a.class || ''} ${(n.up && n.up.a && n.up.a.class) || ''}`)) b.full = 1;
     this.push(b);
+  }
+
+  /** A play set as a table: who speaks in one column, what is said in the other. */
+  drama(trs, named, c) {
+    for (const tr of trs) {
+      const tds = tr.kids.filter((td) => td.tag === 'td' || td.tag === 'th');
+      const who = tds.find((td) => named(td) && textOf(td).trim());
+      if (who) this.push({ k: 'h', speaker: 1, lvl: 1, open: false, runs: [{ t: textOf(who).replace(/\s+/g, ' ').trim().replace(/[.:]+$/, ''), s: 0 }] });
+      for (const td of tds) {
+        if (td === who || !textOf(td).trim()) continue;
+        const acts = all(td, 'i').concat(all(td, 'em')).filter((k) => /stage-direction/.test(k.a['epub:type'] || ''));
+        // (somebody comes, somebody goes: nobody says it)
+        if (acts.length && flat(acts.map(textOf).join('')).length > 0.95 * flat(textOf(td)).length)
+          this.push({ k: 'p', cls: 'stage', runs: asStage(this.runs(td, { ...c, s: 0, cls: '' }).map((r) => (r.br ? { t: ' ', s: 0 } : r))) });
+        else this.block({ ...td, tag: 'div' }, { ...c, cls: '', s: 0 });
+      }
+    }
   }
 
   table(n, c) {
     const name = one(n, 'caption');
     if (name && textOf(name).trim()) this.push({ k: 'p', cls: 'small', align: 'center', gap: true, runs: this.runs(name, { ...c, s: 0 }).filter((r) => r.t || r.n) });
+    const trs = all(n, 'tr');
+    const named = (td) => /\bpersona\b/.test(td.a['epub:type'] || '') || /\b(?:persona|speaker)\b/i.test(td.a.class || '');
+    const speeches = trs.filter((tr) => tr.kids.some((td) => td.tag === 'td' && named(td)));
+    if (speeches.length && speeches.length >= 0.4 * trs.length) return this.drama(trs, named, c);
     const rows = [];
-    for (const tr of all(n, 'tr')) {
+    for (const tr of trs) {
       const row = [];
       for (const td of tr.kids) {
         if (td.tag !== 'td' && td.tag !== 'th') continue;
@@ -842,9 +1081,156 @@ class Cutter {
   }
 }
 
+/**
+ * What hangs in the contents under something that isn't in the book (its half title, which Folio makes itself) stands where that
+ * would.
+ */
+function raise({ blocks }, toc) {
+  const there = new Set(blocks.filter((b) => b.k === 'h' && b.of).map((b) => b.of));
+  const deep = new Map();
+  toc.forEach((t, i) => {
+    let up = i - 1;
+    while (up >= 0 && toc[up].depth >= t.depth) up--;
+    deep.set(t, up < 0 ? 0 : deep.get(toc[up]) + (there.has(toc[up]) ? 1 : 0));
+  });
+  for (const b of blocks) if (b.k === 'h' && b.of && b.depth === b.of.depth) b.depth = deep.get(b.of) ?? b.depth;
+}
+
+/** “Transcriber's Note: …” before the book begins: about the file, not the book. */
+function noTypist(story) {
+  const { blocks } = story;
+  const words = (b) => (b.runs || []).map((r) => r.t || ' ').join('').trim();
+  const at = blocks.slice(0, 15).findIndex((b) => b.runs && /^\W*transcriber[’']?s[’']? notes?\b/i.test(words(b)));
+  if (at < 0) return;
+  let end = at + 1;
+  let long = words(blocks[at]).length;
+  while (end < blocks.length && blocks[end].k === 'p' && blocks[end].cls !== 'verse' && long < 1600) long += words(blocks[end++]).length;
+  if (long >= 1600) return;
+  if (blocks[end] && blocks[end].k === 'hr') end++;
+  blocks.splice(at, end - at);
+}
+
+/**
+ * Headings that are none: a list of the chapters typed as headings; the initial of whoever translated a piece, under it; and, right
+ * after a real one, the names of those who are about to speak (“Hermes. Charon”).
+ */
+function notHeadings(story) {
+  const { blocks } = story;
+  const words = (b) => (b.runs || []).map((r) => r.t || ' ').join('').replace(/\s+/g, ' ').trim();
+  for (let i = 0; i < blocks.length; i++) {
+    let j = i;
+    // (“I, II, III, IV”, under one of them)
+    while (j < blocks.length && (blocks[j].k === 'h' || (j > i && blocks[j].k === 'p' && /^(?:[ivxlc]+[.,]?\s*(?:and\s+)?)+$/i.test(words(blocks[j]))))) j++;
+    if (j - i >= 6) {
+      const again = new Set([...blocks.slice(0, i), ...blocks.slice(j)].filter((b) => b.k === 'h').map((b) => flat(words(b))));
+      if (blocks.slice(i, j).filter((b) => again.has(flat(words(b)))).length >= 0.6 * (j - i)) {
+        // (what stands before and after the list stays: only from the first that comes again to the last)
+        const from = blocks.slice(i, j).findIndex((b) => again.has(flat(words(b))));
+        while (blocks[j - 1].k === 'h' && !again.has(flat(words(blocks[j - 1])))) j--;
+        blocks.splice(i + from, j - i - from);
+        const over = blocks[i + from - 1];
+        if (over && over.k === 'p' && /^contents\b.{0,30}$/i.test(words(over))) blocks.splice(i + from - 1, 1);
+        if (blocks[i + from] && blocks[i + from].k === 'h') Object.assign(blocks[i + from], { join: false, open: true });
+        j = i + from;
+      }
+    }
+    i = Math.max(i, j);
+  }
+  const initials = (b) => b.k === 'h' && !b.toc && /^(?:\p{Lu}\.\s?){1,3}$/u.test(words(b));
+  const signed = blocks.filter((b, i) => initials(b) && (!blocks[i + 1] || blocks[i + 1].k === 'h')).length;
+  blocks.forEach((b, i) => {
+    const next = blocks[i + 1];
+    if (!initials(b) || !i || blocks[i - 1].k === 'h' || (next && next.k !== 'h' && signed < 3)) return;
+    blocks[i] = { k: 'p', align: 'right', runs: b.runs };
+    if (next && next.k === 'h') Object.assign(next, { join: false, open: !!next.toc || next.open });
+  });
+  const NAME = "\\p{Lu}[\\p{L}'’]+(?: \\p{L}[\\p{L}'’]*){0,2}";
+  const CAST = new RegExp(`^${NAME}(?:[.,;] (?:and )?${NAME}){1,9}\\.?$`, 'u');
+  blocks.forEach((b, i) => {
+    if (b.k === 'p' && !b.cls && i && blocks[i - 1].k === 'h' && b.runs.every((r) => !r.t || !r.t.trim() || (r.s || 0) & I) && words(b).length < 140 && CAST.test(words(b))) Object.assign(b, { cls: 'small', align: 'center', cast: 1 });
+  });
+  // numbers under a name of the same rank (“DIALOGUES OF THE GODS”, then “I”, “II” …): its parts, and short ones share a page
+  const heads = blocks.map((b, i) => ({ b, i })).filter(({ b }) => b.k === 'h');
+  let over = null;
+  let parts = [];
+  const close = (end) => {
+    if (over && parts.length > 2) {
+      const long = (end - parts[0].i) / parts.length;
+      const said = blocks.slice(parts[0].i, end).reduce((n, b) => n + words(b).length, 0) / parts.length;
+      if (long > 1)
+        for (const { b } of parts) {
+          b.depth = (over.depth || 0) + 1;
+          if (said < 3600) Object.assign(b, { open: false, join: false, lvl: 1, quiet: true });
+        }
+    }
+    parts = [];
+  };
+  heads.forEach(({ b, i }) => {
+    if (/^[IVXLC]+\.?$|^\d{1,3}\.?$/.test(words(b))) {
+      if (over && b.depth !== null && (b.depth === over.depth || (b.join && !b.toc))) parts.push({ b, i });
+      return;
+    }
+    close(i);
+    over = b;
+  });
+  close(blocks.length);
+}
+
+/** A heading broken into several: “THE”, then “EVE OF ST. AGNES”; and the book's own title so, over everything. */
+function oneTitle(story) {
+  const { blocks } = story;
+  const words = (b) => b.runs.map((r) => r.t || ' ').join('').trim();
+  for (let i = 0; i + 1 < blocks.length; i++) {
+    const [b, next] = [blocks[i], blocks[i + 1]];
+    if (b.k !== 'h' || next.k !== 'h' || !/^\W*(?:the|an?|or|and|of|der|die|das|und|oder|le|la|les|et|ou|o|il|el)\W*$|^(?:translated|edited|illustrated|with .{3,30}|übersetzt|herausgegeben|traduit) (?:by|von|par)\W*$/i.test(words(b))) continue;
+    next.runs = [...b.runs, { t: ' ', s: 0 }, ...next.runs];
+    next.join = b.join || (i > 0 && blocks[i - 1].k === 'h' && next.join);
+    if (next.join) next.open = false;
+    blocks.splice(i--, 1);
+  }
+  // (how many volumes there are, and which this is, stands on the title page)
+  for (let i = Math.min(9, blocks.length - 1); i >= 0; i--)
+    if (blocks[i].k === 'h' && blocks.slice(0, i).every((b) => b.k !== 'h' || !isChapter(words(b)) || /^vol/i.test(words(b))) && /^\W*(?:in \w+ volumes|(?:volume|vol\.|band) (?:[ivx]+|\d+|one|two|three|four))\W*$/i.test(words(blocks[i])) && blocks[i + 1] && (blocks[i + 1].k === 'h' || /^in /i.test(words(blocks[i])))) blocks.splice(i, 1);
+  const t = flat(story.title);
+  for (let k = 2; k < 6 && blocks.slice(0, k).every((b) => b && b.k === 'h'); k++)
+    if (flat(blocks.slice(0, k).map(words).join('')) === t) {
+      blocks.splice(0, k);
+      break;
+    }
+  // (a title page typed as headings, down to who printed it and when: only what has something under it is one)
+  const text = blocks.findIndex((b) => b.k !== 'h' && b.k !== 'hr');
+  const top = blocks.slice(0, text);
+  if (text > 3 && top.every((b) => b.k === 'hr' || (words(b).length < 70 && (!isChapter(words(b)) || /^\W*vol/i.test(words(b))) && !/^\W*(?:part|book|act|canto|teil|buch|livre|partie)\b/i.test(words(b))))) blocks.splice(0, text - 1);
+}
+
+/** How far in each line of a poem stands, counted from the one that stands furthest out. */
+function insets({ blocks }) {
+  for (let i = 0; i < blocks.length; i++) {
+    if (blocks[i].cls !== 'verse') continue;
+    let j = i;
+    while (j < blocks.length && (blocks[j].cls === 'verse' || blocks[j].cls === 'strophe')) j++;
+    const lines = blocks.slice(i, j).filter((b) => b.cls === 'verse');
+    i = j;
+    if (lines.every((b) => b.em === undefined)) continue;
+    // (all of them in by as much: that is where this poem begins)
+    const least = lines.length > 2 && lines.every((b) => b.em !== undefined) ? Math.min(...lines.map((b) => b.em)) : 0;
+    for (const b of lines) {
+      if (b.em !== undefined) b.in = Math.min(4.5, (b.em - least) * 0.75);
+      delete b.em;
+    }
+  }
+}
+
 /** Headings ranked, empty chapters gone, what nobody needs twice left out. */
 function tidyUp(story) {
   let { blocks } = story;
+  if (!blocks.some((b) => b.k === 'h')) {
+    // (nobody marked a heading: a line by itself that says “Chapter 1”, or is named one, is)
+    const words = (b) => (b.runs || []).map((r) => r.t || ' ').join('').replace(/\s+/g, ' ').trim();
+    const like = blocks.filter((b) => b.k === 'p' && b.runs && words(b).length < 70 && (isChapter(words(b)) || b.named || (/^(?:\d{1,3}|[IVXLC]+)\.?$/.test(words(b)) && (b.align === 'center' || b.runs.every((r) => !r.t || r.s & B)))));
+    if (like.length > 1 && like.length < 0.3 * blocks.length) for (const b of like) Object.assign(b, { k: 'h', lvl: 0, tag: 1, depth: 0, toc: false, title: '', open: true, join: false, cls: undefined, align: undefined, runs: b.runs.filter((r) => r.t !== undefined).map((r) => ({ ...r, s: r.s & I })) });
+  }
+  for (const b of blocks) delete b.named;
   dropEmptyHeads(story);
   blocks = story.blocks;
   while (blocks.length && /^(hr)$/.test(blocks[blocks.length - 1].k)) blocks.pop();
@@ -879,6 +1265,13 @@ function tidyUp(story) {
       if (b.depth === null) b.depth = d;
     }
   }
-  for (const b of heads) if (b.join) b.lvl = 0;
+  // (one right under another: part of a chapter's opening, or, inside a chapter, a rank below the one over it)
+  blocks.forEach((b, i) => {
+    if (b.k !== 'h' || !b.join) return;
+    let top = i - 1;
+    while (top > 0 && blocks[top].k === 'h' && blocks[top].join) top--;
+    const over = blocks[i - 1];
+    b.lvl = !blocks[top] || blocks[top].k !== 'h' || blocks[top].open ? 0 : Math.min(3, (over.lvl || 1) + (b.tag > over.tag ? 1 : 0));
+  });
   story.blocks = blocks;
 }

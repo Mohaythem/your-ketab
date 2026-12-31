@@ -37,13 +37,22 @@ function isInk(style, seen) {
 /**
  * From here on, letters drawn on this canvas are printed. job: { spread: how far the ink goes past a letter's edge (cm),
  * uneven: how much letters differ (0 … 1), perCm: the picture's pixels to a centimetre, page: whose letters differ in its
- * own way, count: letters so far }.
+ * own way, count: letters printed so far, all: letters of any kind, lines: whatever else is drawn with a pen (in some files
+ * letters are too) }. Without a spread nothing is printed, only counted.
  */
 function ink(ctx, job) {
   const seen = new Map();
   const plain = ctx.fillText;
+  for (const k of ['fill', 'stroke']) {
+    const own = ctx[k];
+    ctx[k] = function (...a) {
+      job.lines++;
+      return own.apply(ctx, a);
+    };
+  }
   ctx.fillText = function (text, x, y) {
-    if (ctx.globalAlpha < 1 || !isInk(ctx.fillStyle, seen)) return plain.call(ctx, text, x, y);
+    job.all++;
+    if (!job.spread || ctx.globalAlpha < 1 || !isInk(ctx.fillStyle, seen)) return plain.call(ctx, text, x, y);
     const n = chance(job.page * 100003 + job.count++);
     const m = ctx.getTransform();
     const k = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)); // the picture's pixels to one of the letter's units
@@ -66,15 +75,22 @@ function ink(ctx, job) {
   };
 }
 
+/** A canvas, on the page or in a worker (which has no page). */
+export function makeCanvas(w, h) {
+  if (typeof document === 'undefined') return new OffscreenCanvas(w, h);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
 /** The canvases pdf.js makes for itself while it draws (a page with see-through parts is put together from several). */
 export class Sheets {
   constructor() {
     this.job = null;
   }
   create(width, height) {
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
+    const canvas = makeCanvas(width, height);
     const context = canvas.getContext('2d', { willReadFrequently: true });
     if (this.job) ink(context, this.job);
     return { canvas, context };
@@ -89,16 +105,16 @@ export class Sheets {
   }
 }
 
-/** Draws a page (draw: () => a promise) with its type printed on `ctx`; how many letters there were. */
+/** Draws a page (draw: () => a promise) with its type printed on `ctx` (press null: as it is); → { count, all, lines }: see `ink`. */
 export async function printing(doc, ctx, press, page, draw) {
-  const job = { ...press, page, count: 0 };
+  const job = { ...press, page, count: 0, all: 0, lines: 0 };
   ink(ctx, job);
   if (doc.canvasFactory instanceof Sheets) doc.canvasFactory.job = job;
   try {
     await draw();
   } finally {
-    delete ctx.fillText;
+    for (const k of ['fillText', 'fill', 'stroke']) delete ctx[k];
     if (doc.canvasFactory instanceof Sheets) doc.canvasFactory.job = null;
   }
-  return job.count;
+  return job;
 }

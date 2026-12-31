@@ -1,5 +1,5 @@
 // What everything on the shelf is made of: bookcloth and leather with titles and decorations stamped into them, and
-// the plainer things beside them (silk, page edges, flags, labels, the plank). One shader draws them all, in the
+// the plainer things beside them (silk, page edges, flags, paper cards). One shader draws them all, in the
 // room's light (roomlight.js), mirroring the room where they are glossy (room.js).
 //
 // The cloth and the leather are real surfaces worked out thread by thread and pebble by pebble (tools/textures/
@@ -12,13 +12,16 @@ import { COMMON } from './bookmats.js';
 import { RUB_GLSL, scuffs, SCUFF_CM, YEARS_GLSL } from './years.js';
 import { roomUniforms, ROOM_GLSL } from './room.js';
 import { roomLight, ROOM_LIGHT_GLSL, OPEN } from './roomlight.js';
+import { NICHE_GLSL } from './niche.js';
 
 export const BINDINGS = {
   // tile, height: as bindings.py printed them (cm); relief, how much of its slope shows; tone, of its own colour;
   // rough; gloss, of what it mirrors; fuzz, the soft light on its fibres seen from the side; wear, along the edges
   cloth: { label: 'Cloth', tile: 5.4, height: 0.01942, relief: 0.8, tone: 1.5, rough: 0.72, gloss: 0.55, fuzz: 0.3, wear: 0.3 },
-  leather: { label: 'Leather', tile: 6, height: 0.01647, relief: 1.05, tone: 1.05, rough: 0.37, gloss: 1, fuzz: 0, wear: 0.4 },
+  leather: { label: 'Leather', tile: 6, height: 0.02693, relief: 0.9, tone: 1.0, rough: 0.36, gloss: 1.45, fuzz: 0, wear: 0.4 },
 };
+/** A raised band on a leather spine: half as wide as it is, and how high (cm). */
+const CORD = { wide: 0.25, high: 0.19 };
 export const bindingKind = (look) => (look && BINDINGS[look.material] ? look.material : 'cloth');
 
 /** What new books are bound in (the last "use for all books" choice). */
@@ -104,10 +107,24 @@ varying float vOcc;
 attribute vec3 color;
 varying vec3 vTint;
 #endif
-#ifdef GROUND
-varying vec4 vClip;
+#ifdef MERGED
+// many books in one (casebooks.js): what is a uniform for one book, each of them brings along
+attribute vec4 folioAt; // where on its face (cm), how large that is
+attribute vec4 folioAge; // as years
+attribute vec2 folioKind; // 0 cloth, 1 leather, 2 paper, 3 brass; 1: something is printed or stamped here
+attribute vec4 folioCords;
+varying vec4 vAt;
+varying vec4 vAge;
+varying vec2 vKind;
+varying vec4 vCords;
 #endif
 void main() {
+#ifdef MERGED
+  vAt = folioAt;
+  vAge = folioAge;
+  vKind = folioKind;
+  vCords = folioCords;
+#endif
   vec4 w = modelMatrix * vec4(position, 1.0);
   vP = w.xyz;
   vN = mat3(modelMatrix) * normal;
@@ -117,9 +134,6 @@ void main() {
   vTint = color;
 #endif
   gl_Position = projectionMatrix * viewMatrix * w;
-#ifdef GROUND
-  vClip = gl_Position;
-#endif
 }`;
 
 const FRAG = /* glsl */ `
@@ -139,14 +153,30 @@ uniform sampler2D art;
 uniform vec2 artPx; // one of its pixels
 uniform vec2 artRepeat;
 uniform sampler2D skin;
+#ifdef MERGED
+varying vec4 vAt;
+varying vec4 vAge;
+varying vec2 vKind;
+varying vec4 vCords;
+uniform sampler2D skin1; // leather, beside the cloth
+uniform vec4 feel1;
+uniform vec2 tiles;
+uniform vec2 atlas; // how large the picture with all their spines is (cm)
+uniform float inked; // 0: it isn't there yet
+#define face vAt.zw
+#else
 uniform vec2 face; // the size of the face its uv spans (cm)
+#endif
 uniform float tile;
 uniform vec4 feel; // relief, tone, rough, gloss
 uniform vec3 more; // fuzz, wear, metal
 #ifdef YEARS
+#ifndef MERGED
 uniform vec4 years; // the book's wear, its age, its number, and which part this is: 0 front, 1 back, 2 spine, 3 a board's edge
 uniform vec3 dye; // the binding's own colour
 uniform float leather;
+uniform vec4 cords; // a leather spine's raised bands: how far up it they lie (cm; 0: none), over the cords the book is sewn on
+#endif
 ${RUB_GLSL}
 #endif
 #ifdef BLOCK
@@ -154,14 +184,8 @@ uniform vec4 past; // toning, foxing, wear, how many leaves
 uniform vec3 page; // a page's size, the book's number
 ${YEARS_GLSL}
 #endif
-#ifdef GROUND
-varying vec4 vClip;
-uniform sampler2D tShare; // the light on what the books stand on, and what it mirrors of them (stage.js)
-uniform sampler2D tMirror;
-uniform vec3 levels;
-uniform vec4 ground;
-uniform vec2 lips[3];
-#endif
+#ifdef NICHE
+${NICHE_GLSL}#endif
 vec2 brdf(float f0, float r, float nv) { // the share of the room a surface mirrors (Karis)
   vec4 q = r * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
   float a = min(q.x * q.x, exp2(-9.28 * nv)) * q.x + q.y;
@@ -169,9 +193,32 @@ vec2 brdf(float f0, float r, float nv) { // the share of the room a surface mirr
   return vec2(ab.x, ab.y);
 }
 void main() {
+#ifdef NICHE
+  if ((caseM * vec4(vP, 1.0)).y > caseLid) discard;
+#endif
   vec3 N = normalize(vN);
   if (!gl_FrontFacing) N = -N;
   vec3 V = normalize(cameraPosition - vP);
+#ifdef MERGED
+  // (what is asked of one book below is asked of the one this belongs to)
+  #define years vAge
+  #define dye vTint
+  #define leather hide
+  #define cords vCords
+  vec2 cm = vAt.xy;
+  vec4 a = texture2D(art, vUv);
+  a.a *= vKind.y * inked;
+  vec3 base = mix(vTint, a.rgb, vKind.y * inked);
+  float hide = step(abs(vKind.x - 1.0), 0.5);
+  float plain = step(1.5, vKind.x);
+  float brassy = step(2.5, vKind.x);
+  vec4 s = mix(texture2D(skin, cm / tiles.x, 0.7), texture2D(skin1, cm / tiles.y, 0.7), hide);
+  s = mix(s, vec4(0.5), plain);
+  vec4 felt = mix(mix(feel, feel1, hide), vec4(0.0, 0.0, mix(0.85, 0.32, brassy), mix(0.3, 0.6, brassy)), plain);
+  vec3 more1 = vec3(more.xy * (1.0 - hide) * (1.0 - plain), brassy);
+  #define feel felt
+  #define more more1
+#else
   vec2 cm = vUv * face;
   vec4 a = texture2D(art, vUv * artRepeat);
   vec3 base = tint * a.rgb;
@@ -179,6 +226,7 @@ void main() {
   base *= vTint;
 #endif
   vec4 s = texture2D(skin, cm / tile, 0.7); // (a little soft: threads about as wide as a pixel would shimmer)
+#endif
   float stamp = 0.0;
 #ifdef STAMPED
   stamp = a.a;
@@ -244,13 +292,37 @@ void main() {
   float metal = stamp * smoothstep(0.18, 0.32, base.r) * step(base.g * 1.2, base.r) * step(base.b * 1.5, base.g);
   // (it lies over the threads and shows them, and misses the deepest gaps between them)
   float miss = metal * smoothstep(0.34, 0.14, s.a);
+  float iron = mix(0.8, 0.42, metal);
+#ifdef YEARS
+  // (a hot iron has pressed the grain of a skin flat before the gold went on)
+  miss *= 1.0 - 0.9 * leather;
+  iron = mix(iron, 0.86, leather);
+#endif
   metal *= 1.0 - 0.7 * miss;
-  vec2 slope = (s.rg * 2.0 - 1.0) * ${SLOPE.toFixed(1)} * feel.x * (1.0 - mix(0.8, 0.42, metal) * stamp) * (1.0 - flat1);
+  vec2 slope = (s.rg * 2.0 - 1.0) * ${SLOPE.toFixed(1)} * feel.x * (1.0 - iron * stamp) * (1.0 - flat1);
 #ifdef STAMPED
   // the edge of an impression, no finer than what a pixel shows
   vec2 e = max(artPx, fwidth(vUv));
   vec2 d = vec2(texture2D(art, vUv + vec2(e.x, 0.0)).a - texture2D(art, vUv - vec2(e.x, 0.0)).a, texture2D(art, vUv + vec2(0.0, e.y)).a - texture2D(art, vUv - vec2(0.0, e.y)).a);
+#ifdef MERGED
+  slope -= 0.0035 * d / (2.0 * e * atlas);
+#else
   slope -= 0.0035 * d / (2.0 * e * face);
+#endif
+#endif
+#ifdef YEARS
+  // over a cord the skin is stretched smooth, and pressed down on either side of it
+  float cord = 0.0;
+  if (cords.x > 0.0) {
+    vec4 q = cm.y - cords;
+    vec4 on = step(abs(q), vec4(${CORD.wide.toFixed(3)}));
+    vec4 t = q / ${CORD.wide.toFixed(3)};
+    cord = dot(on, (1.0 - t * t) * (1.0 - t * t));
+    slope.y = slope.y * (1.0 - 0.35 * cord) + dot(on, -4.0 * t * (1.0 - t * t)) * ${(CORD.high / CORD.wide).toFixed(3)};
+    vec4 foot = (abs(q) - ${(CORD.wide * 1.02).toFixed(3)}) / 0.05;
+    base *= 1.0 - 0.34 * dot(exp(-foot * foot), vec4(1.0));
+    base *= 1.0 + 0.10 * cord;
+  }
 #endif
   // the face's own directions, from how its place changes across the picture
   vec3 p1 = dFdx(vP);
@@ -277,6 +349,9 @@ void main() {
 #endif
   vec2 gate;
   vec3 glint;
+#ifdef NICHE
+  if (caseOn > 0.0) caseVis = mix(vec4(1.0), caseSees(vP, N), caseOn);
+#endif
   vec3 E = roomLightAt(vP, n, N, V, max(rough, 0.3), gate, glint);
   float keep = 1.0 - vOcc;
   E *= keep;
@@ -284,22 +359,6 @@ void main() {
   float strong = max(E.r, max(E.g, E.b));
   E = folioAdapt(E);
   glint *= max(E.r, max(E.g, E.b)) / max(strong, 1e-3);
-#endif
-#ifdef GROUND
-  vec4 books = vec4(0.0);
-  if (N.y > 0.05) {
-    vec2 at = vClip.xy / vClip.w * 0.5 + 0.5;
-    float px = 0.8 / float(textureSize(tShare, 0).y);
-    for (int i = 0; i < 3; i++) if (abs(at.y - lips[i].x) < px) at.y = lips[i].x + px; // (the board's front edge is crisp)
-    vec4 lay = texture2D(tShare, at);
-    vec3 l0 = flameC[0] * (lay.g / 400.0);
-    vec3 l1 = flameC[1].x + flameC[1].z > 0.0 ? flameC[1] * (lay.b / 400.0) * lampWay(vP) : vec3(0.0);
-    vec3 on = levels * lay.r + (beamOn > 0.5 ? folioLamp(l0) + l1 : folioLamp(l0 + l1));
-    float up = smoothstep(0.1, 0.9, N.y);
-    glint *= mix(1.0, min(1.0, (on.r + 1e-3) / (E.r + 1e-3)), up);
-    E = mix(E, on, up);
-    books = vec4(texture2D(tMirror, at).rgb * on, up * min(1.0, lay.a / max(1e-3, ground.w * pow(1.0 - abs(V.y), 5.0))));
-  }
 #endif
   vec3 c = base * E;
   float nv = clamp(dot(N, V), 0.02, 1.0);
@@ -310,8 +369,8 @@ void main() {
   float ar = atan(R.x, R.z + 1e-5);
   float seen = smoothstep(gate.x - 0.2, gate.x + 0.2, ar) * (1.0 - smoothstep(gate.y - 0.2, gate.y + 0.2, ar)) * keep;
   vec3 mirror = folioRoomEnv(R, rough) * mix(0.25, 1.0, seen);
-#ifdef GROUND
-  mirror = mix(mirror, books.rgb, books.a);
+#ifdef NICHE
+  mirror *= caseVis.x;
 #endif
   vec2 f = brdf(0.04, rough, nv);
   c += (mirror * (0.04 * f.x + f.y) + 0.04 * glint) * mix(feel.w, 0.45, stamp) * (1.0 - shine);
@@ -326,17 +385,17 @@ void main() {
  * @param map     its artwork; `stamped`: whose alpha says where it was pressed in
  * @param face    the size its uv spans, in centimetres
  * @param gates   what stands beside it (roomlight.makeGates)
- * @param ground  the uniforms of the ground (stage.js), for what lies on it: it takes the books' shade from there
  * @param part     worn and bleached with the book's years: 0 its front, 1 its back, 2 its spine, 3 a board's edge
  * @param block    the page block's edges, browned and soiled
  * @param byThePage it lies on the open book: beside a lamp the eye adjusts to it as to the page
+ * @param niche    it stands in a bookcase: that one's light (niche.makeNiche)
+ * @param merged   many books in one mesh, each with its own colour, years and binding (casebooks.js)
  */
-export function makeSkin({ binding = null, color = 0xffffff, map = null, stamped = false, repeat = [1, 1], face = [16, 24], rough = 0.8, gloss = 0.6, metal = 0, wear = false, tinted = false, opacity = 1, gates = OPEN, ground = null, byThePage = false, part = -1, block = false } = {}) {
+export function makeSkin({ binding = null, color = 0xffffff, map = null, stamped = false, repeat = [1, 1], face = [16, 24], rough = 0.8, gloss = 0.6, metal = 0, wear = false, tinted = false, opacity = 1, gates = OPEN, byThePage = false, part = -1, block = false, niche = null, merged = false } = {}) {
   const u = {
     ...roomUniforms,
     ...roomLight,
     ...gates,
-    ...(ground && { tShare: ground.tShare, tMirror: ground.tMirror, levels: ground.levels, ground: ground.ground, lips: ground.lips }),
     tint: { value: new THREE.Color(color) },
     opacity: { value: opacity },
     art: { value: map || BLANK },
@@ -347,14 +406,30 @@ export function makeSkin({ binding = null, color = 0xffffff, map = null, stamped
     face: { value: new THREE.Vector2(...face) },
     feel: { value: new THREE.Vector4(0, 0, rough, gloss) },
     more: { value: new THREE.Vector3(0, 0, metal) },
-    ...(part >= 0 && { years: { value: new THREE.Vector4(0, 0, 0, part) }, dye: { value: new THREE.Color(color) }, leather: { value: 0 }, tScuff: scuffs }),
+    ...(part >= 0 && { years: { value: new THREE.Vector4(0, 0, 0, part) }, dye: { value: new THREE.Color(color) }, leather: { value: 0 }, cords: { value: new THREE.Vector4() }, tScuff: scuffs }),
+    ...niche,
+    ...(merged && { inked: { value: 0 }, atlas: { value: new THREE.Vector2(1, 1) }, skin: maps.cloth.map, skin1: maps.leather.map, tiles: { value: new THREE.Vector2(BINDINGS.cloth.tile, BINDINGS.leather.tile) }, feel1: { value: feelOf(BINDINGS.leather) }, tScuff: scuffs }),
     ...(block && { past: { value: new THREE.Vector4(0, 0, 0, 1) }, page: { value: new THREE.Vector3(15, 22, 0) } }),
   };
-  const m = new THREE.ShaderMaterial({ uniforms: u, vertexShader: VERT, fragmentShader: FRAG, defines: { ...(tinted && { TINTED: 1 }), ...(stamped && { STAMPED: 1 }), ...(ground && { GROUND: 1 }), ...(byThePage && { BY_THE_PAGE: 1 }), ...(part >= 0 && { YEARS: 1 }), ...(block && { BLOCK: 1 }) }, transparent: opacity < 1, depthWrite: opacity >= 1 });
+  const m = new THREE.ShaderMaterial({ uniforms: u, vertexShader: VERT, fragmentShader: FRAG, defines: { ...(niche && { NICHE: 1 }), ...(merged && { MERGED: 1, YEARS: 1 }), ...(tinted && { TINTED: 1 }), ...(stamped && { STAMPED: 1 }), ...(byThePage && { BY_THE_PAGE: 1 }), ...(part >= 0 && { YEARS: 1 }), ...(block && { BLOCK: 1 }) }, transparent: opacity < 1, depthWrite: opacity >= 1 });
   m.userData.wear = wear;
   Object.defineProperty(m, 'color', { get: () => u.tint.value }); // (as three's own materials have it)
-  if (binding) setBindingKind(m, binding);
+  if (merged) {
+    const B = BINDINGS.cloth;
+    u.feel.value.copy(feelOf(B));
+    u.more.value.set(B.fuzz, B.wear, 0);
+  } else if (binding) setBindingKind(m, binding);
   return m;
+}
+const feelOf = (B) => new THREE.Vector4(B.relief, B.tone, B.rough, B.gloss);
+
+/** Put it into a bookcase's light, or (null) take it out of it. */
+export function setNiche(m, niche) {
+  if (niche) Object.assign(m.uniforms, niche);
+  if (!!niche === !!m.defines.NICHE) return;
+  if (niche) m.defines.NICHE = 1;
+  else delete m.defines.NICHE;
+  m.needsUpdate = true;
 }
 
 /** Put a material into cloth or leather. */

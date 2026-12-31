@@ -9,6 +9,7 @@ import { roomUniforms, ROOM_GLSL } from './room.js';
 import { FAR_CM, NEAR_CM } from './papermaps.js';
 import { CLEAN, LEAF_YEARS_GLSL, NOISE_GLSL, RUB_GLSL, scuffs, SCUFF_CM, YEARS_GLSL } from './years.js';
 import { LAMP_GLSL, PAST_RIMS_GLSL, roomLight } from './roomlight.js';
+import { TOP_GLSL, topUniforms } from './table.js';
 
 // Day on a flat open page gives the paper exactly the tone it has always had in Folio.
 const EXPO = 'vec3(1.081, 1.061, 1.056)';
@@ -269,7 +270,7 @@ export function makePageMaterials(paper, u, used = true) {
  * lines, dark pages …). Called before every picture; it costs something only when that has changed.
  */
 export function fitPages(paper) {
-  const { skinK, printK, throughK, laidK } = paperUniforms(paper);
+  const { skinK, printK, throughK, laidK } = paper.u;
   const on = traits(skinK.value.x, skinK.value.w, printK.value.w, throughK.value.y, laidK.value);
   const key = on.join(' ');
   if (key === paper.fitted) return;
@@ -1011,7 +1012,9 @@ uniform vec4 lies; // the book on it: from x, to x, half its height, how thick i
 uniform float over; // 1: something lies under the book, and all that falls on it from here is the book's shade
 uniform vec4 swing; // the left half on its way down: where its edge is (out from the gutter, up), half its height, how far from lying
 ${PAST_RIMS_GLSL}
-// What of the light above gets past a cover standing up at a slant from the gutter: a soft shade that draws in and
+#define FOLIO_TEX texture2D
+#define FOLIO_GRAD texture2DGradEXT
+${TOP_GLSL}// What of the light above gets past a cover standing up at a slant from the gutter: a soft shade that draws in and
 // sharpens as the cover comes down.
 float pastCover(vec3 p) {
   float x = -p.x;
@@ -1057,7 +1060,9 @@ void main() {
   float soft = shadeOf(vP.xy, -keyDir.xy / keyDir.z * up, 5.5);
   // (the window's light is a little warm, the room's a little cool: together the wall's own colour)
   vec3 day = (vec3(0.48, 0.5, 0.526) * gets.x * domeK * (1.0 - 0.16 * soft) + vec3(0.52, 0.5, 0.474) * gets.w * s.x * nearer(vP * 1.5) * keyK * (1.0 - 0.42 * soft)) * ring;
-  vec3 want = folioEase(mix(paint * (day + lamps), vec3(0.03, 0.027, 0.023) * lamps, black));
+  vec3 own = topAt(vP.xy, paint);
+  // (in a black room a table of wood is seen by the lamps, and hardly by day)
+  vec3 want = folioEase(mix(own * (day + lamps), top > 0.5 ? own * (0.3 * day + lamps) : vec3(0.03, 0.027, 0.023) * lamps, black));
   want = mix(want * 12.92, 1.055 * pow(max(want, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, want));
   vec3 r = mix(vec3(1.0), want / max(under, vec3(1e-3)), step(1e-3, under));
   float m = min(1.0, min(r.r, min(r.g, r.b)));
@@ -1083,6 +1088,7 @@ void main() {
         dish: { value: [new THREE.Vector4(), new THREE.Vector4()] },
         lies: { value: new THREE.Vector4(-16, 16, 11.5, 2) },
         over: { value: 0 },
+        ...topUniforms,
         swing: { value: new THREE.Vector4() },
         rims: roomLight.rims,
         reach: roomLight.reach,
