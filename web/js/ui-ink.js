@@ -13,34 +13,34 @@ const css = (rgb, a = 1) => `rgba(${rgb.join(',')},${a})`;
 export class InkUI {
   initInk() {
     this.tools = [...document.querySelectorAll('#tray [data-tool]')];
-    for (const b of this.tools) {
-      const { tool } = b.dataset;
+    // a tap; or held (or right-clicked): its settings
+    const press = (b, toolOf, tap) => {
       b.appendChild(document.createElement('canvas'));
-      // a tap takes it up or puts it back; held (or right-clicked) it shows its settings
       let timer = 0;
       let held = false;
+      const settings = () => {
+        clearTimeout(timer);
+        held = true;
+        if (toolOf()) this.toolSettings(toolOf());
+      };
       b.addEventListener('pointerdown', () => {
         held = false;
         clearTimeout(timer);
-        timer = setTimeout(() => {
-          held = true;
-          this.toolSettings(tool);
-        }, HOLD);
+        timer = setTimeout(settings, HOLD);
       });
       for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => clearTimeout(timer));
       b.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        clearTimeout(timer);
-        held = true;
-        this.toolSettings(tool);
+        settings();
       });
       b.addEventListener('click', () => {
-        if (!held) this.toolTap(tool);
+        if (!held) tap();
         held = false;
       });
-    }
-    $('tray-mini').appendChild(document.createElement('canvas'));
-    $('tray-mini').addEventListener('click', () => this.pokeChrome(4200));
+    };
+    for (const b of this.tools) press(b, () => b.dataset.tool, () => this.toolTap(b.dataset.tool));
+    // the tool in hand, waiting at the foot of the page while you write: a tap puts it back, and the tray is there
+    press($('tray-mini'), () => this.app.reader.tool, () => this.toolTap(this.app.reader.tool));
 
     const pop = $('ink-pop');
     pop.addEventListener('input', (e) => {
@@ -76,7 +76,7 @@ export class InkUI {
       const kind = TOOL_KIND[tool] || 'eraser';
       const name = this.inkName(tool);
       b.setAttribute('aria-label', name);
-      b.title = `${name}: hold for its settings`;
+      b.title = name;
       drawTool(b.firstChild, kind, this.inkRgb(tool));
     }
     this.syncMini();
@@ -100,13 +100,18 @@ export class InkUI {
     if (tool) this.body.dataset.tool = tool;
     else delete this.body.dataset.tool;
     for (const b of this.tools) b.setAttribute('aria-pressed', String(b.dataset.tool === tool));
+    $('rb-hand').setAttribute('aria-pressed', String(!tool));
     this.syncMini();
   }
 
   /** The tool in hand, at the foot of the page while the tray is away. */
   syncMini() {
     const { tool } = this.body.dataset;
-    if (tool) drawTool($('tray-mini').firstChild, TOOL_KIND[tool] || 'eraser', this.inkRgb(tool));
+    if (!tool) return;
+    const name = `Put back: ${this.inkName(tool)}`;
+    $('tray-mini').setAttribute('aria-label', name);
+    $('tray-mini').title = name;
+    drawTool($('tray-mini').firstChild, TOOL_KIND[tool] || 'eraser', this.inkRgb(tool));
   }
 
   /** Tap: take a tool up or put it back. With settings open, a tap on another tool shows that one's. */
@@ -117,30 +122,16 @@ export class InkUI {
       else this.toolSettings(tool);
       return;
     }
-    r.setTool(tool);
+    if (tool) r.setTool(tool);
     this.pokeChrome();
-    if (r.tool === tool) this.settingsHint();
   }
 
   /** Hold: take it up (if it isn't in hand) and open its settings. */
   toolSettings(tool) {
     const r = this.app.reader;
     if (r.tool !== tool) r.setTool(tool);
+    this.pokeChrome(); // (they open over the tray)
     this.toggleInkPop(true, tool);
-  }
-
-  /** Once: the tool bobs, to say there is more to it. */
-  settingsHint() {
-    try {
-      if (localStorage.getItem('folio.hint.ink')) return;
-      localStorage.setItem('folio.hint.ink', '1');
-    } catch {
-      return;
-    }
-    const b = this.tools.find((x) => x.dataset.tool === this.app.reader.tool);
-    if (!b) return;
-    b.classList.add('pulse');
-    setTimeout(() => b.classList.remove('pulse'), 2300);
   }
 
   toggleInkPop(force, tool = this.inkTool) {

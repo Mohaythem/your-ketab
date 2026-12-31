@@ -114,6 +114,10 @@ button {
   cursor: pointer;
   touch-action: manipulation;
 }
+:is(.btn, .ib):is(a) {
+  color: inherit;
+  text-decoration: none;
+}
 button:disabled {
   opacity: 0.3;
   cursor: default;
@@ -139,7 +143,8 @@ svg {
   outline: none;
 }
 body[data-mode='shelf'] .r,
-body[data-mode='reading'] .s {
+body[data-mode='reading'] .s,
+body[data-consult] :is(#now-btn, #type-btn, #details-btn) {
   display: none;
 }
 
@@ -155,20 +160,16 @@ body[data-mode='reading'] .s {
   pointer-events: none;
 }
 .cap {
-  position: relative;
-  z-index: 1;
   display: flex;
   justify-self: start;
   border-radius: 23px;
   pointer-events: auto;
+  position: relative;
+  z-index: 1;
 }
 .cap:last-child {
   grid-column: 3;
   justify-self: end;
-}
-#bar-name {
-  position: relative;
-  z-index: 1;
 }
 #win-drag,
 .win-sep,
@@ -221,17 +222,17 @@ body[data-mode='reading'] .cap,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.15s ease, transform 0.12s ease;
-}
-.ib:active:not(:disabled) {
-  transform: scale(0.93);
+  transition: background 0.15s ease;
 }
 .ib:active,
 .ib[aria-expanded='true'],
 #settings-btn[aria-pressed='true'],
+#dict-btn[aria-pressed='true'],
+#case-btn[aria-pressed='true'],
 #details-btn[aria-pressed='true'],
 #now-btn[aria-pressed='true'],
 #rb-mag[aria-pressed='true'],
+#rb-hand[aria-pressed='true'],
 .toggle[aria-pressed='true'] {
   background: var(--fill2);
 }
@@ -239,9 +240,13 @@ body[data-mode='reading'] .cap,
   .ib:hover:not(:disabled),
   .btn:hover,
   .menu button:hover,
-  .rows button:hover,
-  .tree-head:hover {
-    background: var(--fill);
+  .rows button:hover {
+    background: color-mix(in srgb, var(--fg) 11%, transparent);
+  }
+  .dot:hover,
+  .cloths button:hover,
+  .kinds .pic:hover {
+    transform: scale(1.06);
   }
 }
 #settings-btn {
@@ -279,6 +284,8 @@ body[data-mode='reading'] .cap,
 }
 #bar-name {
   pointer-events: auto;
+  position: relative;
+  z-index: 1;
   max-width: min(44vw, 520px);
   height: 38px;
   padding: 0 18px;
@@ -287,9 +294,6 @@ body[data-mode='reading'] .cap,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-body[data-custom-frame='true'] #bar-name {
-  max-width: min(34vw, 420px);
 }
 /* what was found, to step through: in the bar's middle, while there is a search */
 #finder {
@@ -369,15 +373,25 @@ body[data-mode='shelf'] #bar-name {
   color: var(--text2);
   margin: 0 3px;
 }
+/* the way back stands over the tray: nothing in it gives way */
 #rb-back {
-  padding: 0 14px 0 9px;
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  height: 44px;
+  padding: 0 16px 0 11px;
   gap: 5px;
-  background: var(--fill);
+  border-radius: 22px;
+  background: var(--panel);
+  box-shadow: var(--lift);
   font-variant-numeric: tabular-nums;
 }
 #rb-back svg {
   width: 20px;
   height: 20px;
+}
+#rb-hand {
+  margin-left: 6px;
 }
 /* the tools stand in the tray, points up; the one in hand is drawn out of it */
 .tray-tools {
@@ -390,6 +404,11 @@ body[data-mode='shelf'] #bar-name {
   position: relative;
   width: 50px;
   height: 62px;
+}
+/* (they are cut off at the tray's foot: so would a frame round them be) */
+.tray-tools button:focus-visible {
+  outline-offset: -5px;
+  border-radius: 16px;
 }
 .tray-tools canvas,
 #tray-mini canvas {
@@ -410,13 +429,18 @@ body[data-mode='shelf'] #bar-name {
 .tray-tools [aria-pressed='true'] canvas {
   transform: translateY(-17px);
 }
-.tray-tools button.pulse canvas {
-  animation: pulse 0.7s ease-in-out 3;
-}
-@keyframes pulse {
-  50% {
-    transform: translateY(-25px);
-  }
+/* (the one in hand has more to it: a tap on it shows what) */
+.tray-tools [aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 3px;
+  background: var(--fg);
+  box-shadow: 0 0 0 2px var(--panel);
 }
 body[data-night] .tray-tools canvas,
 body[data-theme='dark'] .tray-tools canvas,
@@ -447,13 +471,12 @@ body[data-theme='dark'] #tray-mini canvas {
 #bar,
 #tray,
 #tray-mini {
-  transition: opacity 0.3s ease, transform 0.34s cubic-bezier(0.3, 0.9, 0.3, 1);
+  transition: opacity 0.28s ease, transform 0.34s cubic-bezier(0.3, 0.9, 0.3, 1);
 }
 body[data-mode='reading'][data-chrome='hidden'] #bar,
 body[data-mode='reading'][data-chrome='hidden'] #tray {
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.4, 0, 1, 1);
 }
 body[data-mode='reading'][data-chrome='hidden'] #bar {
   transform: translateY(-14px);
@@ -528,11 +551,6 @@ body[data-mode='reading'][data-chrome='hidden'][data-tool] #tray-mini {
 }
 #ap-shelves {
   margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--fill2);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 /* light and room */
@@ -593,10 +611,22 @@ body[data-mode='reading'][data-chrome='hidden'][data-tool] #tray-mini {
   border-radius: 9px;
 }
 .dot {
+  position: relative;
   width: 34px;
   height: 34px;
   border-radius: 50%;
+  transition: transform 0.15s ease;
   box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.28);
+}
+/* (what is small to look at is as large to touch as the rest) */
+.dot::after,
+.switch::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+.switch::before {
+  inset: -6px 0;
 }
 body[data-theme='dark'] .dot,
 body[data-theme='color'] .dot,
@@ -654,9 +684,10 @@ input[type='range'] {
   flex: 1;
   width: 100%;
   min-width: 0;
-  height: 34px;
-  margin: 0;
+  height: 44px;
+  margin: -5px 0;
   background: none;
+  touch-action: pan-y;
   --tr: linear-gradient(90deg, color-mix(in srgb, var(--fg) 72%, transparent) calc(13px + (100% - 26px) * var(--v, 0)), var(--fill2) 0);
 }
 input[type='range']:disabled {
@@ -717,7 +748,12 @@ input[type='range']::-moz-range-thumb {
   pointer-events: none;
 }
 #f-rest > .seg {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   margin-bottom: 10px;
+  background: linear-gradient(var(--fill), var(--fill)), var(--panel);
+  box-shadow: 0 0 0 5px var(--panel);
 }
 .seg {
   display: flex;
@@ -800,6 +836,10 @@ input[type='range']::-moz-range-thumb {
   z-index: 13;
   --from: 5px;
 }
+#picked.beside {
+  flex-direction: column;
+  padding: 3px 0;
+}
 #picked[hidden] {
   display: none;
 }
@@ -808,6 +848,174 @@ input[type='range']::-moz-range-thumb {
   height: 24px;
   border-radius: 12px;
   box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.2);
+}
+
+/* the sign of the dictionaries fills while one is fetched */
+#picked .comes svg {
+  opacity: 0.35;
+}
+#picked .comes {
+  position: relative;
+}
+#picked .comes::after {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: conic-gradient(var(--fg) calc(var(--at, 0) * 360deg), var(--fill2) 0);
+  mask: radial-gradient(closest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+}
+/* dictionaries to choose from */
+#dicts {
+  display: grid;
+  justify-items: center;
+  width: max-content;
+  min-width: 230px;
+  max-width: min(400px, calc(100vw - 20px));
+  padding: 6px;
+  z-index: 14;
+}
+#dicts[hidden] {
+  display: none;
+}
+#dicts .rows {
+  margin: 0;
+  justify-self: stretch;
+}
+#dicts .rows small {
+  color: var(--text2);
+  white-space: nowrap;
+}
+#dicts .rows .w {
+  flex: 1;
+  padding: 4px 0;
+}
+#dicts .rows .w > b {
+  font-weight: 400;
+}
+#dicts .rows .state:empty {
+  display: none;
+}
+/* … and in the catalogue: one that is here can be thrown away */
+/* the folders of a shelf */
+.card.tree .branch {
+  display: flex;
+  align-items: center;
+  padding-left: calc(var(--d) * 16px);
+}
+.card.tree input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  text-overflow: ellipsis;
+}
+.card.tree .n {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 46px;
+  padding: 0 8px 0 10px;
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+.card.tree .n svg {
+  width: 16px;
+  height: 16px;
+}
+#found-folders {
+  margin-bottom: 14px;
+}
+.rows .place {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* yours, and those there are */
+.cat li.has + li:not(.has) {
+  margin-top: 22px;
+}
+.cat li.has {
+  display: flex;
+  align-items: center;
+}
+.cat li.has > button:first-child {
+  flex: 1;
+}
+.cat .one {
+  color: var(--text2);
+}
+.cat .one .in {
+  opacity: 0;
+}
+.cat li.has > .one[aria-pressed='true'],
+.cat li.has > .one[aria-pressed='true'] svg {
+  color: var(--fg);
+  opacity: 1;
+}
+.cat .one[aria-pressed='true'] .in {
+  opacity: 1;
+}
+.cat li.has > .ib {
+  width: 44px;
+  min-height: 44px;
+  flex: none;
+  justify-content: center;
+}
+/* over the lexicon: other words a form may be of, and the way back */
+#lexicon-bar {
+  display: flex;
+  align-items: center;
+  padding: 0 3px;
+  border-radius: 23px;
+  z-index: 12;
+  --from: 5px;
+}
+#lexicon-bar[hidden] {
+  display: none;
+}
+#lexicon-bar [data-word] {
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 23px;
+  font: 400 18px/1 var(--serif);
+  color: var(--text2);
+}
+#lexicon-bar [data-word][aria-pressed='true'] {
+  color: var(--fg);
+  background: var(--fill2);
+}
+
+/* ------------------------------------------------------------------ typing on the page: a caret, and the field nobody sees */
+#note-in {
+  position: fixed;
+  width: 2px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  overflow: hidden;
+  pointer-events: none;
+  font-size: 16px; /* (smaller, and a tablet would zoom in) */
+  z-index: 5;
+}
+#caret {
+  position: fixed;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  transform-origin: 50% 0;
+  pointer-events: none;
+  z-index: 5;
+  animation: caret 1.1s steps(1) infinite;
+}
+#caret[hidden],
+#note-in[hidden] {
+  display: none;
+}
+@keyframes caret {
+  55% {
+    opacity: 0;
+  }
 }
 
 /* ------------------------------------------------------------------ the tool in hand */
@@ -1003,6 +1211,17 @@ input[type='range']::-moz-range-thumb {
 .find input::-webkit-search-cancel-button {
   display: none;
 }
+.find .x {
+  flex: none;
+  width: 36px;
+  height: 44px;
+  margin-right: -10px;
+  color: var(--text2);
+}
+.find .x svg {
+  width: 16px;
+  height: 16px;
+}
 .find:focus-within {
   box-shadow: inset 0 0 0 1.5px var(--fill2);
 }
@@ -1189,6 +1408,17 @@ input[type='range']::-moz-range-thumb {
 .finds button {
   align-items: baseline;
   padding: 9px 10px;
+}
+/* … in a dictionary, by the word it stands under */
+.finds .of {
+  max-width: 50%;
+  color: var(--fg);
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+#find-what .ring {
+  align-self: center;
 }
 .more {
   width: 100%;
@@ -1378,157 +1608,6 @@ input[type='range']::-moz-range-thumb {
   font-size: 14px;
   color: var(--text2);
 }
-
-/* collapsible shelf & Recent tree inside All Books */
-.index-tree {
-  display: flex;
-  flex-direction: column;
-}
-.tree-group + .tree-group {
-  margin-top: 4px;
-}
-.tree-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: calc(100% + 20px);
-  margin: 0 -10px;
-  min-height: 40px;
-  padding: 4px 10px;
-  border-radius: 12px;
-  text-align: left;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text2);
-  transition: background 0.15s ease, color 0.15s ease;
-}
-.tree-head:active {
-  background: var(--fill2);
-}
-.tree-head .chev {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  flex: none;
-  color: var(--text2);
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.tree-head .chev svg {
-  width: 16px;
-  height: 16px;
-}
-.tree-group:not(.collapsed) > .tree-head .chev {
-  transform: rotate(90deg);
-}
-.tree-head .tree-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.tree-head .n {
-  margin-left: auto;
-  color: var(--text2);
-  font-size: 13px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.tree-body {
-  display: grid;
-  grid-template-rows: 1fr;
-  transition: grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.tree-group.collapsed > .tree-body {
-  grid-template-rows: 0fr;
-}
-.tree-inner {
-  min-height: 0;
-  overflow: hidden;
-  opacity: 1;
-  transition: opacity 0.18s ease;
-}
-.tree-group.collapsed > .tree-body > .tree-inner {
-  opacity: 0;
-}
-.tree-sub > li > button {
-  padding-inline-start: 26px;
-}
-.recent-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-.recent-item > .recent-open {
-  flex: 1;
-  min-width: 0;
-  min-height: 48px;
-  padding-inline-end: 38px;
-}
-.recent-ic {
-  width: 24px;
-  height: 24px;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text2);
-}
-.recent-ic svg {
-  width: 19px;
-  height: 19px;
-}
-.recent-open .w {
-  flex: 1;
-  min-width: 0;
-}
-.recent-open .w > * {
-  display: block;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.recent-open b {
-  font-weight: 500;
-}
-.recent-open small {
-  font-size: 13px;
-  color: var(--text2);
-}
-.rows .recent-rm {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 30px;
-  min-height: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: 15px;
-  justify-content: center;
-  color: var(--text2);
-  opacity: 0;
-  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
-}
-.rows .recent-rm svg {
-  width: 16px;
-  height: 16px;
-}
-.recent-item:hover .recent-rm,
-.recent-item:focus-within .recent-rm {
-  opacity: 1;
-}
-.rows .recent-rm:hover {
-  background: var(--fill2);
-  color: var(--fg);
-}
-@media (hover: none) {
-  .rows .recent-rm {
-    opacity: 0.72;
-  }
-}
 .ring {
   width: 18px;
   height: 18px;
@@ -1582,6 +1661,42 @@ input[type='range']::-moz-range-thumb {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* the bin, under the last book */
+.to-bin {
+  display: flex;
+  justify-content: center;
+  margin-top: 18px;
+}
+.to-bin[hidden] {
+  display: none;
+}
+.to-bin b {
+  margin-left: 6px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.rows.books button > svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: var(--text2);
+}
+/* a list to choose from, under an icon */
+.onto {
+  position: relative;
+}
+.onto[hidden] {
+  display: none;
+}
+.onto select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  font-size: 16px;
+  cursor: pointer;
 }
 .confirm {
   display: flex;
@@ -1665,11 +1780,44 @@ input[type='range']::-moz-range-thumb {
 .covers {
   display: flex;
   align-items: flex-end;
-  gap: 16px;
+  gap: 13px;
   min-height: 112px;
 }
 .covers button {
   border-radius: 3px;
+}
+.covers .own,
+.covers .own span {
+  position: relative;
+  display: block;
+}
+.covers .own svg {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+  border-radius: 13px;
+  background: var(--panel);
+  color: var(--fg);
+}
+.covers .own[aria-pressed='false']:not(.empty) svg {
+  display: none;
+}
+.covers .own.empty span {
+  height: 104px;
+  border-radius: 3px;
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--fill2);
+}
+.covers .own.empty svg {
+  inset: 0;
+  margin: auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: none;
 }
 .covers .gap {
   flex: 1;
@@ -1919,11 +2067,24 @@ summary svg {
   padding: 8px 8px 8px 20px;
   pointer-events: auto;
 }
+#toast .bin {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#toast .bin b {
+  font-weight: 600;
+}
+#panel:focus-visible,
+.pop:focus-visible {
+  outline: none;
+}
 #toast span {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 #toast i {
@@ -1949,8 +2110,25 @@ body[data-mode='reading']:not([data-chrome='hidden']) #toast {
   z-index: 5;
   pointer-events: none;
 }
-#empty button {
+#empty :is(button, a) {
   pointer-events: auto;
+}
+/* (not one of the ways to begin: it stands by itself, at the foot) */
+#empty-desktop {
+  position: absolute;
+  bottom: calc(var(--b, 0px) + 26px);
+  background: none;
+  color: var(--text2);
+}
+#empty-desktop span {
+  display: flex;
+}
+#empty-desktop svg {
+  width: 22px;
+  height: 22px;
+}
+#empty-desktop:hover {
+  color: var(--fg);
 }
 #empty-add {
   width: 104px;
@@ -1984,6 +2162,13 @@ body[data-mode='reading'] #empty {
 
 /* ------------------------------------------------------------------ narrow, and still */
 @media (max-width: 640px) {
+  /* (no room between the buttons: under them) */
+  body[data-mode='shelf'] #bar-name {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: center;
+    max-width: 92vw;
+  }
   #tray {
     left: 8px;
     right: 8px;
@@ -1991,35 +2176,25 @@ body[data-mode='reading'] #empty {
     justify-content: space-between;
     padding: 0 4px;
   }
-  #tray :is(#rb-prev, #rb-next, #rb-mag) {
+  #tray :is(#rb-prev, #rb-next, #rb-mag, #rb-hand) {
     display: none;
   }
   #rb-pages {
-    min-width: 72px;
+    min-width: 52px !important;
+    padding: 0 2px;
   }
   .tray-tools {
     margin: 0;
   }
   .tray-tools button {
-    width: 42px;
+    width: 35px;
   }
   .tray-tools canvas {
-    left: -3px;
-  }
-  /* (with a way back or a redo beside them, everything moves up a little) */
-  #tray:has(#rb-back:not([hidden]), #rb-redo:not([hidden])) :is(.tray-tools button, #rb-undo, #rb-redo) {
-    width: 35px;
-    min-width: 35px;
-  }
-  #tray:has(#rb-back:not([hidden]), #rb-redo:not([hidden])) .tray-tools canvas {
     left: -6px;
   }
-  #tray:has(#rb-back:not([hidden]), #rb-redo:not([hidden])) #rb-pages {
-    min-width: 48px;
-    padding: 0 2px;
-  }
-  #rb-back {
-    padding: 0 10px 0 6px;
+  #tray :is(#rb-undo, #rb-redo, #rb-bookmark) {
+    width: 38px;
+    min-width: 38px;
   }
   body[data-mode='reading'][data-chrome='hidden'] #tray {
     transform: translateY(18px);
@@ -2033,6 +2208,10 @@ body[data-mode='reading'] #empty {
   .ib {
     min-width: 42px;
   }
+  /* (nine of them on the shelf) */
+  body[data-mode='shelf'] #bar .ib {
+    min-width: min(42px, calc((100vw - 40px) / 9.2));
+  }
   .cols {
     flex-direction: column;
   }
@@ -2044,14 +2223,106 @@ body[data-mode='reading'] #empty {
     transition-duration: 0.01s !important;
     animation-duration: 0.01s !important;
   }
-  .tree-body,
-  .tree-inner,
-  .tree-head .chev {
-    transition: none !important;
-  }
 }
 
-/* Quiet 1.2s opening guide overlay bounded strictly to the 3D open book pages */
+/* the catalogue */
+.strips {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  margin: 0 -16px 6px;
+}
+.strips .strip {
+  display: flex;
+  gap: 7px;
+  padding: 3px 16px 7px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.strips .strip[hidden] {
+  display: none;
+}
+.strips button {
+  flex: none;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 17px;
+  background: var(--fill2);
+  font-size: 15px;
+  white-space: nowrap;
+}
+.strips button[aria-pressed='true'] {
+  background: var(--fg);
+  color: var(--panel);
+}
+.found h3 button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 40px;
+  font: inherit;
+  text-align: left;
+}
+.found h3 .n {
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--text2);
+}
+.found h3 svg,
+.found > .rows svg {
+  width: 18px;
+  height: 18px;
+  opacity: 0.55;
+}
+.found > .rows .w {
+  flex: 1;
+}
+.found .none {
+  padding: 28px 0;
+  text-align: center;
+  color: var(--text2);
+}
+.found[aria-busy='true']:empty {
+  min-height: 90px;
+}
+.cat .w {
+  padding: 9px 0;
+}
+.cat .w > b {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.cat .state {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.cat .state svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
+.cat .pic {
+  width: 34px;
+  height: 48px;
+  flex: none;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--fill2);
+}
+.cat .pic img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Quiet opening guide overlay bounded strictly to the 3D open book pages */
 #zone-hint {
   position: fixed;
   z-index: 6;
