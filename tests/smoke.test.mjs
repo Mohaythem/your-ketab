@@ -69,7 +69,7 @@ test('all critical web/ files, assets, fonts, and vendor bundles exist', () => {
     'assets/light/rain.webp',
     'assets/light/sun.webp',
     'assets/ui/bindings.webp',
-    'assets/ui/boards.webp',
+    'assets/ui/tables.webp',
     'assets/ui/faces.webp',
     'assets/ui/lights.webp',
     'assets/ui/papers.webp',

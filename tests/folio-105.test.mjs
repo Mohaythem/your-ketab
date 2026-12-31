@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { fromFor, fromOf, pagesAt, pagesFor, realPage, startOf } from '../web/js/leaves.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+const webDir = path.join(rootDir, 'web');
+
+const read = (rel) => fs.readFileSync(path.join(rootDir, rel), 'utf8');
+
+test('Folio 1.0.5 modules and assets exist while obsolete assets are removed', () => {
+  const expectedFiles = [
+    'assets/bindings/leather.webp',
+    'assets/ui/tables.webp',
+    'js/closeup.js',
+    'js/note.js',
+    'js/hand.js',
+    'js/textmarks.js',
+    'js/blank.js',
+    'js/bookcase.js',
+    'js/casebooks.js',
+    'js/casework.js',
+    'js/niche.js',
+    'js/table.js',
+    'js/haze.js',
+    'js/marks.js',
+    'js/places.js',
+    'js/turned.js',
+    'js/pdfcrypt.js',
+    'js/wikisource.js',
+    'js/lexicon.js',
+    'js/ui-dicts.js',
+    'js/dict/library.js',
+    'js/dict/search.js',
+    'js/find/worker.js',
+    'js/type/tei.js',
+    'js/type/plays.js',
+    'js/type/prose.js',
+  ];
+  for (const rel of expectedFiles) {
+    const full = path.join(webDir, rel);
+    assert.equal(fs.existsSync(full), true, `Expected Folio 1.0.5 file web/${rel}`);
+    assert.ok(fs.statSync(full).size > 0, `Expected non-empty file web/${rel}`);
+  }
+
+  for (const obsolete of ['assets/ui/boards.webp', 'js/shelfdeco.js', 'js/catalogue-worker.js']) {
+    assert.equal(fs.existsSync(path.join(webDir, obsolete)), false, `Obsolete file should be removed: web/${obsolete}`);
+  }
+});
+
+test('4x sharp zoom, closeup, real leather, and notes/highlights are wired into the reader', () => {
+  const readerJs = read('web/js/reader.js');
+  const readerViewJs = read('web/js/reader-view.js');
+  const closeupJs = read('web/js/closeup.js');
+  const inkJs = read('web/js/ink.js');
+  const bindingJs = read('web/js/binding.js');
+
+  assert.match(readerViewJs, /get closest\(\)\s*\{\s*return 4 \*/, 'reader-view.js should support up to 4x zoom');
+  assert.match(readerJs, /closeup\.js/, 'reader.js should integrate closeup sharp zoom');
+  assert.match(closeupJs, /export\s+class\s+CloseUp/, 'closeup.js should export CloseUp');
+  assert.match(readerJs, /note\.js/, 'reader.js should integrate notes');
+  assert.match(inkJs, /textmarks\.js/, 'ink.js should integrate text highlights');
+  assert.match(bindingJs, /leather:\s*\{\s*label:\s*'Leather'/, 'binding.js should define real leather binding');
+});
+
+test('leaves.js realPage, pagesFor, fromFor, and startOf support turned RTL and standard books', () => {
+  const ltr = { pages: 20, from: 1 };
+  assert.equal(realPage(ltr, 5), 5);
+  assert.equal(pagesFor(ltr), 20);
+  assert.equal(startOf(ltr), 0);
+  assert.deepEqual(pagesAt(fromOf(ltr), ltr.pages, 0), { left: null, right: 1 });
+
+  const rtl = { pages: 10, rtl: true, from: 1 };
+  assert.equal(realPage(rtl, 1), 1);
+  assert.equal(startOf(rtl), 5);
+
+  const turned = { pages: 10, turned: 10, rtl: true };
+  assert.equal(realPage(turned, 1), 10);
+  assert.equal(realPage(turned, 10), 1);
+  assert.equal(pagesFor(turned), 10);
+  assert.equal(fromFor(turned), 1);
+
+  const turnedWithCover = { pages: 9, turned: 10, rtl: true, look: { coverMode: 'image' } };
+  assert.equal(pagesFor(turnedWithCover), 9);
+});
+
+test('Settings panel includes Release Notes button opening GitHub releases with Tauri + browser fallback', () => {
+  const panelJs = read('web/js/ui-panel.js');
+  assert.match(panelJs, /RELEASES_URL\s*=\s*'https:\/\/github\.com\/Mohaythem\/your-ketab\/releases'/);
+  assert.match(panelJs, /id="up-notes"[^>]*>Release Notes<\/button>/);
+  assert.match(panelJs, /window\.__TAURI__\?\.opener\?\.openUrl/);
+  assert.match(panelJs, /window\.open\(url,\s*'_blank',\s*'noopener'\)/);
+  assert.match(panelJs, /querySelector\('#up-notes'\)\?\.addEventListener\('click',\s*\(\)\s*=>\s*openExternalUrl\(RELEASES_URL\)\)/);
+});
+
+test('find/worker.js degrades cleanly when optional catalogue corpora are absent', () => {
+  const workerJs = read('web/js/find/worker.js');
+  assert.equal(fs.existsSync(path.join(webDir, 'assets/catalogue')), false, 'large catalogue corpora should not be bundled');
+  assert.equal(fs.existsSync(path.join(webDir, 'assets/about')), false, 'large about corpora should not be bundled');
+  assert.match(workerJs, /catch\s*(?:\([^)]*\))?\s*\{/, 'find/worker.js should handle missing optional assets gracefully');
+});
