@@ -81,6 +81,8 @@ const about = (s) => ({
   author: s.author || '',
   year: s.year || 0,
   lang: s.lang || '',
+  ...(s.series ? { series: s.series } : {}),
+  ...(s.subjects?.length ? { subjects: s.subjects } : {}),
   suits: Object.keys(CURIOS).filter((k) => !CURIOS[k].hidden && CURIOS[k].suits(s)),
   best: suggest(s),
   notes: s.notes.size,

@@ -35,6 +35,7 @@ export class ShelfUI {
     $('ap-order').addEventListener('click', (e) => {
       const b = e.target.closest('[data-order]');
       if (!b) return;
+      if (b.dataset.order === app.sort && app.sort === 'manual') return; // (your own order has no other way round)
       app.setArrangement(b.dataset.order === app.sort ? { reverse: !app.reverse } : { order: b.dataset.order, reverse: false });
       this.syncArrangePop();
     });

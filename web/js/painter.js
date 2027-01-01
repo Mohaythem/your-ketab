@@ -1,6 +1,6 @@
 // Someone else to paint the pages to come: a worker with the PDF open for itself (painter-worker.js). Painting one takes the
-// processor a tenth of a second or two, more for a scan, and on the main thread the book would stand still meanwhile. Only
-// where that is needed (PAINTS_ITSELF); and where it doesn't work out, pages are painted here as they always were (pages.js).
+// processor a tenth of a second or two, more for a scan, and on the main thread the book would stand still meanwhile. Where
+// that doesn't work out, pages are painted there as they always were (pages.js).
 import { PAINTS_ITSELF } from './pdfdoc.js';
 
 const LARGE = 150e6; // (it has the file in memory once more)
@@ -8,7 +8,7 @@ const LARGE = 150e6; // (it has the file in memory once more)
 export class Painter {
   /** One for this book, or null. */
   static async hire(file, meta) {
-    if (!PAINTS_ITSELF || !file || file.size > LARGE || typeof OffscreenCanvas === 'undefined') return null;
+    if (!PAINTS_ITSELF || !file || file.size > LARGE) return null;
     let painter = null;
     try {
       painter = new Painter();

@@ -34,7 +34,8 @@ const coat = (x, c) => {
 };
 
 /** The coats as the binding's artwork: its colours, and in the alpha how far the grain is pressed out. */
-function stamped(x, { cloth, foil, label }, aniso) {
+/** flat: it is only printed, nothing is pressed in or shines. */
+function stamped(x, { cloth, foil, label, flat = false }, aniso) {
   const { width: W, height: H } = x.canvas;
   const from = x.getImageData(0, 0, W, H).data;
   const out = new Uint8Array(W * H * 4);
@@ -57,7 +58,7 @@ function stamped(x, { cloth, foil, label }, aniso) {
       out[o] = (cr * d * (1 - p) + lr * p) * (1 - f) + fr * f;
       out[o + 1] = (cg * d * (1 - p) + lg * p) * (1 - f) + fg * f;
       out[o + 2] = (cb * d * (1 - p) + lb * p) * (1 - f) + fb * f;
-      out[o + 3] = Math.max(r, 0.8 * g, 0.72 * b);
+      out[o + 3] = flat ? 0 : Math.max(r, 0.8 * g, 0.72 * b);
     }
   }
   const t = new THREE.DataTexture(out, W, H, THREE.RGBAFormat);
@@ -643,7 +644,9 @@ export function spineArt(meta, look, arc, H, face, aniso, res = 66) {
   const cords = cordsOf(look, H, face);
   let from = 0;
   let to = 0;
-  if (cords) {
+  const parcel = look.spineStyle === 'paper'; // (wrapped: nothing but who and what, in ink)
+  if (parcel) [from, to] = [1.5 * k, H - 1.5 * k];
+  else if (cords) {
     // raised bands, a gold line on either side of each: between the two at the head and the two at the tail a device
     for (const y of cords) for (const d of [-1, 1]) x.fillRect(0, y + d * 0.36 - 0.02 * k, arc, 0.04 * k);
     x.fillRect(0, 0.3 * k, arc, 0.04 * k);
@@ -683,6 +686,7 @@ export function spineArt(meta, look, arc, H, face, aniso, res = 66) {
     const caps = capitals(main);
     const full = rest ? `${main}: ${rest}` : main;
     const out = (rows) => ({ rows, long: Math.max(...rows.map((r) => width(x, r.text, r.face, r.size))) });
+    if (parcel) return out([{ text: cut(x, main, 'italic', text * 0.7, room), face: 'italic', size: text * 0.7, y: 0 }]);
     // capitals, with what follows them in italics (beside them, or under them on a thick spine)
     if (rest) {
       const w = width(x, caps, 'caps', tall);
@@ -748,7 +752,7 @@ export function spineArt(meta, look, arc, H, face, aniso, res = 66) {
     put(T, a + (to - a - T.long) / 2);
   }
   x.restore();
-  return stamped(x, { cloth: look.cloth, foil: label ? GOLD : foilOf(look), label }, aniso);
+  return stamped(x, { cloth: look.cloth, foil: label ? GOLD : foilOf(look), label, flat: parcel }, aniso);
 }
 
 // ------------------------------------------------------------------ the cover
@@ -758,6 +762,18 @@ export function coverArt(meta, look, W, H, aniso, res = 72) {
   const k = Math.min(W / 15.5, H / 22);
   const die = dieOf(look);
   const mid = W / 2;
+
+  // (wrapped in paper: who and what is written on it)
+  if (look.spineStyle === 'paper') {
+    coat(x, FOIL);
+    const room = W - 3 * k;
+    const [main] = titleParts(meta.title);
+    const n = Math.min(4, Math.ceil(width(x, main, 'italic', 1.05 * k) / room));
+    evenly(x, main, 'italic', n).forEach((l, i) => write(x, cut(x, l, 'italic', 1.05 * k, room), 'italic', 1.05 * k, mid, H * 0.36 + i * 1.3 * k, 0.5));
+    const who = names(meta.author)[0];
+    if (who) write(x, cut(x, who, 'small', 0.7 * k, room), 'small', 0.7 * k, mid, H * 0.36 + n * 1.3 * k + 0.7 * k, 0.5);
+    return stamped(x, { cloth: look.cloth, foil: foilOf(look), flat: true }, aniso);
+  }
 
   // the border: pressed blind between two lines, a rosette in each corner, and a gold line inside it
   const at = 0.72 * k;

@@ -19,6 +19,8 @@ export const BINDINGS = {
   // rough; gloss, of what it mirrors; fuzz, the soft light on its fibres seen from the side; wear, along the edges
   cloth: { label: 'Cloth', tile: 5.4, height: 0.01942, relief: 0.8, tone: 1.5, rough: 0.72, gloss: 0.55, fuzz: 0.3, wear: 0.3 },
   leather: { label: 'Leather', tile: 6, height: 0.02693, relief: 0.9, tone: 1.0, rough: 0.36, gloss: 1.45, fuzz: 0, wear: 0.4 },
+  // (no binding: the plain paper a book is wrapped in that hasn't come yet, parcels.js)
+  paper: { label: 'Wrapped', wrap: true, tile: 6, height: 0, relief: 0, tone: 0, rough: 0.86, gloss: 0.22, fuzz: 0.1, wear: 0 },
 };
 /** A raised band on a leather spine: half as wide as it is, and how high (cm). */
 const CORD = { wide: 0.25, high: 0.19 };
@@ -62,7 +64,7 @@ export async function loadBindings(renderer, ready) {
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   quad.frustumCulled = false;
   await Promise.all(
-    Object.entries(BINDINGS).map(async ([k, B]) => {
+    Object.entries(BINDINGS).filter(([, B]) => !B.wrap).map(async ([k, B]) => {
       const src = await new THREE.TextureLoader().loadAsync(`assets/bindings/${k}.webp`).catch(() => null);
       if (!src) return; // (they stay smooth)
       src.minFilter = src.magFilter = THREE.NearestFilter;

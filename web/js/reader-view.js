@@ -179,10 +179,27 @@ export class View {
 
   /** On by a page: over to the other one of the two, or over the leaf. */
   step(dir) {
+    if (this.phase === 'opening') return this.openAt(dir);
     if (!this.canTurn()) return false;
     if (!this.across(dir)) return this.turnOne(dir);
     this.look(1 - this.facing(dir), dir);
     this.app.ui.restChrome();
+    return true;
+  }
+
+  /** Asked for the next page while the book is still opening: it opens there. */
+  openAt(dir) {
+    const { d } = this;
+    const one = this.alone > 0 && !this.both;
+    if (one && dir > 0 === (this.side === 0) && this.sideOf(this.sTarget, 1 - this.side) !== this.side) this.side = 1 - this.side;
+    else {
+      const s = clamp(this.sTarget + dir, 0, d.leaves);
+      if (s === this.sTarget) return false;
+      this.sTarget = s;
+      this.side = this.sideOf(s, one ? (dir > 0 ? 0 : 1) : this.side);
+      this.prefetchSpread(s, 0);
+    }
+    this.nearSpot = null; // (where you had been close to the page you left)
     return true;
   }
 

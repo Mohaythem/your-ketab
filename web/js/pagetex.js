@@ -2,8 +2,8 @@
 // stands, and three.js does it the first time a leaf is drawn: just when it starts to turn. Here a page goes over ahead of
 // time and in strips, a few milliseconds a frame, and what a page leafed past took up on the chip is used again.
 //
-// That is for the pages a painter has sent (painter.js) and those kept from another time. One painted on the main thread is handed to three.js as it is: in
-// Safari, and the finer ones for a closer look, which are to be there at once while nothing is moving.
+// That is for the pages a painter has sent (painter.js) and those kept from another time. One painted on the main thread is handed to three.js as it is:
+// where there is no painter, and the finer ones for a closer look, which are to be there at once while nothing is moving.
 
 import * as THREE from 'three';
 import { canvasTexture } from './textures.js';
@@ -34,6 +34,7 @@ export class PageTextures {
       return;
     }
     const tex = canvasTexture(canvas, { aniso: this.aniso });
+    tex.userData.painted = performance.now(); // (reader.sendAhead)
     tex.onUpdate = () => {
       // the pixels live on the GPU now: free the canvas memory (matters on iPad)
       canvas.width = canvas.height = 1;
