@@ -262,6 +262,7 @@ class App {
     this.shared.paper.restore();
     this.lighting.beams.restore();
     this.stage.stale = true;
+    if (this.haze) this.haze.drop();
     this.bookcase.compiled = null;
     this.reader.repaint();
     this.lexicon.repaint();

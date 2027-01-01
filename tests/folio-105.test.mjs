@@ -163,5 +163,6 @@ test('Folio 1.1.0 bookcase drag-drop, undo doings, pre-turn wings, and GPU conte
   }
   assert.match(read('web/js/still.js'), /isContextLost/, 'still.js must guard against lost WebGL context (0b117f9)');
   assert.match(read('web/js/main.js'), /webglcontextlost/, 'main.js must guard against lost WebGL context');
+  assert.match(read('web/js/main.js'), /repaint\(\)\s*\{[\s\S]*this\.haze\.drop\(\)/, 'main.js repaint() must drop haze GPU cache after context restore');
   assert.match(read('web/js/turning.js'), /readyWings/, 'turning.js must pre-dress adjacent leaves for instant page turning');
 });
