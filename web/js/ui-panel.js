@@ -99,7 +99,7 @@ export class PanelUI {
     this.panelBody.scrollTop = 0;
     this.panel.removeAttribute('data-scrolled');
     if (inside) this.panel.focus({ preventScroll: true });
-    for (const [id, m] of [['now-btn', 'index'], ['now-btn', 'bin'], ['now-btn', 'book'], ['details-btn', 'details'], ['type-btn', 'type'], ['settings-btn', 'settings'], ['dict-btn', 'dicts']]) if (id !== 'now-btn' || m === mode || m === 'index') $(id).setAttribute('aria-pressed', String(m === mode));
+    for (const [id, m] of [['now-btn', 'index'], ['now-btn', 'bin'], ['now-btn', 'book'], ['details-btn', 'details'], ['type-btn', 'type'], ['settings-btn', 'settings'], ['dict-btn', 'dicts']]) if (id !== 'now-btn' || m === mode || m === 'index') $(id)?.setAttribute('aria-pressed', String(m === mode));
     return this.panelBody;
   }
 
@@ -116,7 +116,7 @@ export class PanelUI {
     }
     if (was === 'catalogue') this.leaveCatalogue();
     if (was === 'dicts') this.app.lexicon.rest();
-    for (const id of ['now-btn', 'details-btn', 'type-btn', 'settings-btn', 'dict-btn']) $(id).setAttribute('aria-pressed', 'false');
+    for (const id of ['now-btn', 'details-btn', 'type-btn', 'settings-btn', 'dict-btn']) $(id)?.setAttribute('aria-pressed', 'false');
   }
 
   // ------------------------------------------------------------------ every book

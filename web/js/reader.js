@@ -150,6 +150,7 @@ export class Reader {
   async openExternal(meta, opts = {}) {
     if (this.active || !meta) return;
     const app = this.app;
+    if (app.bookcase && app.bookcase.on) app.bookcase.drop1();
     const pr = app.paperFor(meta);
     const d = bookDims(meta.pages, meta.aspect, pr.calRel, fromOf(meta));
     const slot = new THREE.Group();

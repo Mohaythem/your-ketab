@@ -38,7 +38,7 @@ export class UI {
 
   bind() {
     const r = () => this.app.reader;
-    const on = (id, fn) => $(id).addEventListener('click', fn);
+    const on = (id, fn) => $(id)?.addEventListener('click', fn);
     on('rb-close', () => (this.app.lexicon.alone ? this.app.lexicon.putAway() : r().close()));
     on('dict-btn', () => (this.panelMode === 'dicts' ? this.closePanel() : this.openDictionaries()));
     on('rb-prev', () => r().prev());
@@ -229,12 +229,18 @@ export class UI {
     $('type-btn').hidden = !(m && m.text);
     nameIt($('now-btn'), this.reading ? 'Contents and notes' : 'All books');
     nameIt($('find-btn'), this.consulting ? 'Search in this dictionary' : this.reading ? 'Search in this book' : 'Search your books');
-    $('find-btn').disabled = !this.consulting && !this.app.metas.length;
+    $('find-btn').disabled = !this.consulting && !this.reading && !this.app.metas.length && !(this.app.recent && this.app.recent.length > 0);
   }
 
   setCount(n) {
-    $('empty').hidden = n > 0;
-    for (const id of ['details-btn', 'now-btn', 'find-btn', 'sort-btn']) $(id).disabled = n === 0;
+    $('empty').hidden = n > 0 || this.reading;
+    const hasRecent = !!(this.app.recent && this.app.recent.length > 0);
+    if (!this.reading) {
+      $('details-btn').disabled = n === 0;
+      $('now-btn').disabled = n === 0 && !hasRecent;
+      $('find-btn').disabled = n === 0 && !hasRecent;
+      $('sort-btn').disabled = n === 0;
+    }
   }
 
   setTheme(theme) {
@@ -253,7 +259,13 @@ export class UI {
   // tip stays in view at the foot of the page; a tap on it brings back the tray.
   setReading(on) {
     this.body.dataset.mode = on ? 'reading' : 'shelf';
-    if (!on) delete this.body.dataset.tool;
+    if (on) {
+      $('empty').hidden = true;
+      for (const id of ['details-btn', 'now-btn', 'find-btn']) $(id).disabled = false;
+    } else {
+      delete this.body.dataset.tool;
+      this.setCount(this.app.metas.length);
+    }
     this.closePopovers();
     $('tray').hidden = !on;
     this.syncName();

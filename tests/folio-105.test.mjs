@@ -123,3 +123,20 @@ test('Your Ketab UX invariants: panel light-dismiss, Recent in index, zoomed zon
   assert.match(fitJs, /this\.spreadPages\(this\.sTarget \?\? this\.s\)/, 'reader-fit.js openBookScreenBounds must project target spread');
   assert.match(mainJs, /Prune shelves that just became completely empty/, 'main.js putAside must prune shelves emptied by book deletion');
 });
+
+test('Recent CSS, bookcase exit before openExternal, and Dictionaries/Catalogue UI button removals', () => {
+  const indexHtml = read('web/index.html');
+  const appCss = read('web/css/app.css');
+  const mainJs = read('web/js/main.js');
+
+  assert.doesNotMatch(indexHtml, /id="dict-btn"/, 'web/index.html must not contain #dict-btn');
+  assert.doesNotMatch(indexHtml, /id="add-catalogue"/, 'web/index.html must not contain #add-catalogue');
+  assert.doesNotMatch(indexHtml, /id="empty-catalogue"/, 'web/index.html must not contain #empty-catalogue');
+
+  assert.match(appCss, /\.recent-item\s*\{[\s\S]*?display:\s*flex;/, 'web/css/app.css must style .recent-item as flex row');
+  assert.match(appCss, /\.recent-item\s*>\s*\.recent-open\s*\{[\s\S]*?flex:\s*1;[\s\S]*?min-width:\s*0;/, 'web/css/app.css must constrain .recent-open flex truncation');
+  assert.match(appCss, /\.recent-open\s+\.w\s*>\s*\*\s*\{[\s\S]*?text-overflow:\s*ellipsis;/, 'web/css/app.css must truncate long recent filenames with ellipsis');
+  assert.match(appCss, /\.rows\s+\.recent-rm\s*\{[\s\S]*?position:\s*absolute;/, 'web/css/app.css must position .recent-rm on the right of the single row');
+
+  assert.match(mainJs, /if\s*\(this\.bookcase\s*&&\s*this\.bookcase\.on\)\s*this\.bookcase\.drop1\(\);[\s\S]*?this\.reader\.openExternal\(/, 'web/js/main.js must exit bookcase before openExternal');
+});

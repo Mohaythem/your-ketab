@@ -1040,6 +1040,7 @@ class App {
         const nextMeta = this.pending.externalMeta;
         this.pending = null;
         this.ui.closePanel();
+        if (this.bookcase && this.bookcase.on) this.bookcase.drop1();
         this.reader.openExternal(nextMeta);
         return;
       }
@@ -1072,6 +1073,7 @@ class App {
       const nextMeta = this.pending.externalMeta;
       this.pending = null;
       this.ui.closePanel();
+      if (this.bookcase && this.bookcase.on) this.bookcase.drop1();
       this.reader.openExternal(nextMeta);
       return;
     }
@@ -1513,6 +1515,7 @@ class App {
         this.ui.setCount(this.metas.length);
       }
       this.ui.closePanel();
+      if (this.bookcase && this.bookcase.on) this.bookcase.drop1();
       if (this.reader.isOpen) {
         this.pending = { externalMeta: meta };
         this.reader.close();

@@ -1608,6 +1608,85 @@ input[type='range']::-moz-range-thumb {
   font-size: 14px;
   color: var(--text2);
 }
+#recent-sec {
+  margin-bottom: 14px;
+}
+.recent-rows {
+  margin-bottom: 6px;
+}
+.recent-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.recent-item > .recent-open {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding-inline-end: 38px;
+}
+.recent-ic {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text2);
+}
+.recent-ic svg {
+  width: 19px;
+  height: 19px;
+}
+.recent-open .w {
+  flex: 1;
+  min-width: 0;
+}
+.recent-open .w > * {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.recent-open b {
+  font-weight: 500;
+}
+.recent-open small {
+  font-size: 13px;
+  color: var(--text2);
+}
+.rows .recent-rm {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 15px;
+  justify-content: center;
+  color: var(--text2);
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.rows .recent-rm svg {
+  width: 16px;
+  height: 16px;
+}
+.recent-item:hover .recent-rm,
+.recent-item:focus-within .recent-rm {
+  opacity: 1;
+}
+.rows .recent-rm:hover {
+  background: var(--fill2);
+  color: var(--fg);
+}
+@media (hover: none) {
+  .rows .recent-rm {
+    opacity: 0.72;
+  }
+}
 .ring {
   width: 18px;
   height: 18px;
