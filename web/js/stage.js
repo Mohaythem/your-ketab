@@ -384,8 +384,8 @@ void main() {
     if (!on && this.app) this.app.invalidate();
   }
 
-  /** The books: [{ x, z, yaw, w, t (half its width and thickness; -1: it's round), y0, y1, color }] in the room's units. */
-  lay(books) {
+  /** The books: [{ x, z, yaw, w, t (half its width and thickness; -1: it's round), y0, y1, color }] in the room's units. open: accepted for Folio 1.1.0 callers (Early-Z stage has no behind(v) slab). */
+  lay(books, open = false) {
     const u = this.uniforms;
     const n = Math.min(MAX, books.length);
     for (let i = 0; i < n; i++) {

@@ -430,7 +430,7 @@ export class Lighting {
       const size = s.size * s.scale * (s.far || 1);
       if (_a.set(P.x, P.y, P.z).distanceToSquared(s.pos) > (s.far ? 40 : 0.004)) moved = true;
       if (moved || Math.abs(P.w - size) > 0.01) P.set(s.pos.x, s.pos.y, s.pos.z, size);
-      const k = s.power * lerp(s.shelfK, 1, e1) * (s.scale * (s.far || 1)) ** 2;
+      const k = s.power * lerp(s.shelfK * (s.apart || 1), 1, e1) * (s.scale * (s.far || 1)) ** 2;
       C.set(s.color.r * k, s.color.g * k, s.color.b * k);
     });
     // (the ground's light is worked out for the levels there are, and for the lamps that burn)

@@ -5,7 +5,7 @@
 // beginning of a word if there is no such word; and, if all that finds nothing, as the word it was probably meant to be. A work that
 // two libraries number alike (Perseus and The Greek Library do) is found by all the titles it has in either.
 import { formsOf, people as peopleOf, person as personOf, sound } from './names.js';
-import { ancient, ERAS, erasOf, IDEALISTS } from './subjects.js';
+import { ancient, ERAS, erasOf, IDEALISTS, mostOf } from './subjects.js';
 import { apart, differ, fold, inOrder, letters, slips, volumeOf } from './words.js';
 
 /** Asked the same thing again and again (89,000 texts, by a quarter as many authors): once is enough. */
@@ -150,6 +150,55 @@ export class Finder {
     }
     forgetNames();
     return this;
+  }
+  /**
+   * What the lists know of books on a shelf: [{ source ('library:key', if it came from one), title, author }] → for each { sub, era, lang, sure (it is
+   * this very book) } or null. (After tell.)
+   */
+  know(books) {
+    if (!this.byKey) {
+      this.byKey = new Map();
+      this.byWork = new Map();
+      this.bySurname = new Map();
+      for (const r of this.rows) {
+        this.byKey.set(`${r.lib}:${r.key}`, r);
+        const [a] = people(r.author);
+        const k = `${a ? person(a, CLASSIC.has(r.lib)) : ''}|${r.main}`;
+        if (r.sub && a && !this.byWork.has(k)) this.byWork.set(k, r);
+        // (Goethe, and no more: whoever of that name has written the most)
+        for (const last of r.last.trim().split(' ')) if (last) {
+          const all = this.bySurname.get(last) || this.bySurname.set(last, new Map()).get(last);
+          const n = all.get(a) || all.set(a, { n: 0, r }).get(a);
+          n.n++;
+        }
+      }
+    }
+    const era = (r) => {
+      const [who] = this.whoOf(r);
+      const x = who && this.lives.get(who);
+      if (!r.eras?.length) return null;
+      if (!x || r.eras.length === 1) return r.eras[0];
+      return mostOf(...x.d) || r.eras[0];
+    };
+    return books.map(({ source, title, author }) => {
+      const r = source && this.byKey.get(source);
+      if (r) return { sub: r.sub || '', era: era(r), lang: r.lang, sure: true };
+      let [a] = people(author || '');
+      if (!a) return null;
+      if (!/\s/.test(a.trim())) a = [...(this.bySurname.get(fold(a)) || [])].sort((x, y) => y[1].n - x[1].n)[0]?.[0] || a;
+      const t = fold(title || '');
+      const main = inOrder(fold(String(title).split(/[:;(/]| — | – /, 1)[0]) || t).replace(/(?:^|\s)(?:vol(?:ume)?|tome|tomo|band|part|teil|theil) \d+.*$/, '').trim();
+      const w = this.byWork.get(`${person(a)}|${main}`) || this.byWork.get(`${person(a, true)}|${main}`);
+      if (w) return { sub: w.sub, era: era(w), sure: false };
+      // (another work by somebody the lists know: when that was, and what it is about if all he wrote was of one kind)
+      const like = { lib: 'other', author: a, title: '' };
+      const who = this.one(a, like);
+      const x = who && this.lives.get(who);
+      const old = ancient(a);
+      const known = x && [...x.names.keys()].some((n) => n === fold(a) || (n.split(' ').at(-1) === fold(a).split(' ').at(-1) && n[0] === fold(a)[0]));
+      if (known) return { sub: '', era: mostOf(...x.d), sure: false };
+      return old.sub && a.split(' ').length < 4 ? { sub: old.sub.length === 1 ? old.sub : '', era: old.eras[0], sure: false } : null;
+    });
   }
   whoOf(r) {
     return (r.who ??= people(r.author).map((n) => this.one(n, r)).filter(Boolean));

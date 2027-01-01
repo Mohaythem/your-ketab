@@ -46,6 +46,9 @@ function newRow(src = {}) {
   return { key: 'all', label: '', shelfId: null, entries: [], sections: null, editableSections: false, p: 0, pTarget: 0, pv: { v: 0 }, selected: -1, deco: null, ...src };
 }
 
+const COVER = 8.8; // cm: half as wide as the book in front, as most are
+const NEAR = 17.5; // cm: a lamp this far from its middle shines as it is
+
 export class Shelf {
   constructor(app) {
     this.app = app;
@@ -502,14 +505,18 @@ export class Shelf {
    */
   lampFrame() {
     const { cameraBase, camera, width, height } = this.app;
-    const F = (this._lamps ||= { s: S, M: new THREE.Matrix4(), stand: new THREE.Vector3(0, 1, 0), center: new THREE.Vector3(0, 12, 0), at: new THREE.Vector3(), aim: (l, side, v) => v.set(-0.1 * side, -1, -0.34).normalize() });
+    const F = (this._lamps ||= { s: S, M: new THREE.Matrix4(), stand: new THREE.Vector3(0, 1, 0), center: new THREE.Vector3(0, 12, 0), at: new THREE.Vector3(), aim: (l, side, v) => v.set(-side * (0.1 + 0.02 * Math.max(0, l.aside - 18)), -1, -0.34).normalize() });
     const z = SHELF_Z + FACE_PULL;
     F.M.makeScale(S, S, S).setPosition(cameraBase.x, BASE_Y, z);
     F.foot = (l, side) => {
-      // well in front of the book, beside its cover, never past the edge of the screen
+      // Well in front of the books and out of the way of those you look at: beside the cover and the next few. Where the
+      // screen has no room for that, half of it is out of the picture; before the cover it never stands.
       const out = 11;
       const half = (Math.tan((camera.fov * Math.PI) / 360) * (cameraBase.z - z - out * S)) / S;
-      const x = Math.min(8.3 + 1.6 * l.foot, (half * width) / height - l.foot - 0.6);
+      const x = Math.max(COVER + 0.4, Math.min(COVER + 8.5, (half * width) / height - 1.15 * l.girth)) + l.girth;
+      l.aside = x;
+      // (from further off it shines the brighter, or the book in front would lie in the dark)
+      l.apart = ((x * x + 185) / (NEAR * NEAR + 185)) ** 1.25;
       return F.at.set(side * x, 0, out);
     };
     return F;
