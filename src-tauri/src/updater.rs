@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use tauri::Emitter;
 
 pub const DEFAULT_FEED_URL: &str =
-    "https://github.com/Mohaythem/your-ketab/releases/latest/download/latest.json";
+    "https://github.com/Mohaythem/raff/releases/latest/download/latest.json";
 
 pub const UPDATE_PROGRESS_EVENT: &str = "update-progress";
 
@@ -253,7 +253,7 @@ pub fn evaluate_manifest(
 
 fn build_http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent(format!("your-ketab/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("raff/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(timeout_secs))
         .build()
@@ -678,7 +678,7 @@ mod tests {
 
         // If the `zstd` CLI is available on PATH, also verify real CLI `--long=31 --patch-from`.
         if Command::new("zstd").arg("--version").output().is_ok() {
-            let dir = std::env::temp_dir().join(format!("your-ketab-zstd-cli-{}", Uuid::new_v4()));
+            let dir = std::env::temp_dir().join(format!("raff-zstd-cli-{}", Uuid::new_v4()));
             fs::create_dir_all(&dir).expect("create temp dir");
             let old_path = dir.join("old.bin");
             let new_path = dir.join("new.bin");
@@ -716,13 +716,13 @@ mod tests {
             "version": "0.2.3",
             "notes": "Binary delta auto-updater and seamless NSIS upgrades",
             "pub_date": "2026-12-25T18:00:00Z",
-            "release_url": "https://github.com/Mohaythem/your-ketab/releases/tag/v0.2.3",
+            "release_url": "https://github.com/Mohaythem/raff/releases/tag/v0.2.3",
             "platforms": {
                 "windows-x86_64": {
                     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "size": 38000000,
-                    "binary_url": "https://example.com/your-ketab-windows-x86_64.exe",
-                    "installer_url": "https://example.com/Your.Ketab_0.2.3_x64-setup.exe",
+                    "binary_url": "https://example.com/raff-windows-x86_64.exe",
+                    "installer_url": "https://example.com/Raff_0.2.3_x64-setup.exe",
                     "deltas": {
                         "0.2.2": {
                             "url": "https://example.com/delta-windows-x86_64-0.2.2-to-0.2.3.zst",
@@ -734,7 +734,7 @@ mod tests {
                 "linux-x86_64": {
                     "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
                     "size": 34000000,
-                    "binary_url": "https://example.com/your-ketab-linux-x86_64",
+                    "binary_url": "https://example.com/raff-linux-x86_64",
                     "deltas": {}
                 }
             }
@@ -752,7 +752,7 @@ mod tests {
         assert_eq!(delta_check.full_size, Some(38_000_000));
         assert_eq!(
             delta_check.release_url.as_deref(),
-            Some("https://github.com/Mohaythem/your-ketab/releases/tag/v0.2.3")
+            Some("https://github.com/Mohaythem/raff/releases/tag/v0.2.3")
         );
 
         // Older version without a delta falls back to full binary
@@ -775,9 +775,9 @@ mod tests {
 
     #[test]
     fn atomic_replace_and_sidecar_cleanup_work_cleanly() {
-        let dir = std::env::temp_dir().join(format!("your-ketab-updater-{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("raff-updater-{}", Uuid::new_v4()));
         fs::create_dir_all(&dir).expect("create temp dir");
-        let fake_exe = dir.join("your-ketab.exe");
+        let fake_exe = dir.join("raff.exe");
         fs::write(&fake_exe, b"old-binary-v0.2.2").expect("write old binary");
 
         replace_executable_atomic(&fake_exe, b"new-binary-v0.2.3").expect("replace executable");

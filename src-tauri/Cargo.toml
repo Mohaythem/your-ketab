@@ -1,12 +1,12 @@
 [package]
-name = "your-ketab"
-version = "0.4.1"
-description = "Your Ketab — 3D Desktop Bookshelf and Reader"
-authors = ["Your Ketab"]
+name = "raff"
+version = "0.5.0"
+description = "Raff — 3D Desktop Bookshelf and Reader"
+authors = ["Raff"]
 edition = "2021"
 
 [lib]
-name = "your_ketab_lib"
+name = "raff_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

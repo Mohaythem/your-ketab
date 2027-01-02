@@ -103,7 +103,7 @@ fn open_external_url(url: String) -> Result<(), String> {
 #[tauri::command]
 fn get_app_info(db: State<'_, Database>) -> AppInfo {
     AppInfo {
-        name: "Your Ketab".to_string(),
+        name: "Raff".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
@@ -337,7 +337,7 @@ pub fn run() {
             open_external_url,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Your Ketab");
+        .expect("error while running Raff");
 }
 
 #[cfg(test)]
@@ -348,7 +348,7 @@ mod tests {
     #[test]
     fn extract_open_file_paths_filters_valid_pdf_and_epub() {
         let dir = std::env::temp_dir().join(format!(
-            "your_ketab_open_paths_test_{}",
+            "raff_open_paths_test_{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&dir).expect("create temp test dir");
@@ -412,8 +412,8 @@ mod tests {
     #[test]
     fn validate_external_url_allows_only_http_schemes() {
         assert_eq!(
-            validate_external_url(" https://github.com/Mohaythem/your-ketab/releases "),
-            Ok("https://github.com/Mohaythem/your-ketab/releases")
+            validate_external_url(" https://github.com/Mohaythem/raff/releases "),
+            Ok("https://github.com/Mohaythem/raff/releases")
         );
         assert_eq!(
             validate_external_url("http://example.com/notes"),

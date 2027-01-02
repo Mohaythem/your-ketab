@@ -6,19 +6,19 @@ import { pathToFileURL } from 'node:url';
 const PLATFORMS = [
   {
     key: 'windows-x86_64',
-    binaryName: 'your-ketab-windows-x86_64.exe',
+    binaryName: 'raff-windows-x86_64.exe',
     pickInstaller(files) {
       return (
         files.find((f) => /-setup\.exe$/i.test(path.basename(f))) ||
         files.find((f) => /\.msi$/i.test(path.basename(f))) ||
-        files.find((f) => /\.exe$/i.test(path.basename(f)) && path.basename(f) !== 'your-ketab-windows-x86_64.exe') ||
+        files.find((f) => /\.exe$/i.test(path.basename(f)) && path.basename(f) !== 'raff-windows-x86_64.exe') ||
         null
       );
     },
   },
   {
     key: 'linux-x86_64',
-    binaryName: 'your-ketab-linux-x86_64',
+    binaryName: 'raff-linux-x86_64',
     pickInstaller(files) {
       return (
         files.find((f) => /\.AppImage$/i.test(path.basename(f))) ||
@@ -109,7 +109,7 @@ export function buildManifest({
 
   return {
     version: cleanVersion,
-    notes: notes ?? `Your Ketab ${releaseTag}`,
+    notes: notes ?? `Raff ${releaseTag}`,
     pub_date: pubDate,
     release_url: releaseUrl,
     platforms,
