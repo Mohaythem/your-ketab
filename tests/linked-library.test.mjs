@@ -38,6 +38,10 @@ test('normalizePath handles POSIX, Windows, repeated/trailing slashes, root, and
   assert.equal(normalizePath('C:/Users/Alice//Books\\Sub/'), 'c:/users/alice/books/sub');
   assert.equal(normalizePath('D:/Library/'), 'd:/library');
   assert.equal(normalizePath('\\\\Server\\Share\\Book.pdf'), '/server/share/book.pdf');
+
+  // Windows extended-length UNC prefixes (\\?\ and //?/) are stripped
+  assert.equal(normalizePath('\\\\?\\C:\\Users\\Alice\\Books\\Novel.pdf'), 'c:/users/alice/books/novel.pdf');
+  assert.equal(normalizePath('//?/D:/Library/Sub/Book.PDF'), 'd:/library/sub/book.pdf');
 });
 
 test('isDesktopLinkedEnv reflects window.__TAURI__.core.invoke availability', () => {
@@ -205,6 +209,80 @@ test('store.js: linked PDF skips IndexedDB files store, reads from disk via Taur
   );
 });
 
+test('store.js: getFile validates Tauri IPC byte types, rejects empty/invalid payloads, and honors fallbackPath', async () => {
+  fakeIDB();
+  fakeStorage({});
+  const store = await fresh(storeUrl, ++storeLoadSeq);
+
+  await store.addBook({ id: 'linked-types', title: 'IPC Types', pages: 1, externalPath: '/books/types.pdf', linked: true }, null, null);
+
+  // Accepts ArrayBuffer, ArrayBuffer.isView (Int8Array), and plain Array
+  for (const payload of [
+    new Uint8Array([0x25, 0x50, 0x44, 0x46]).buffer,
+    new Int8Array([0x25, 0x50, 0x44, 0x46]),
+    [0x25, 0x50, 0x44, 0x46],
+  ]) {
+    await withTauriMock(
+      async () => payload,
+      async () => {
+        const blob = await store.getFile('linked-types');
+        assert.ok(blob instanceof Blob);
+        assert.equal(await blob.text(), '%PDF');
+      },
+    );
+  }
+
+  // Rejects 0-byte payloads and unexpected object types as FILE_MISSING
+  for (const bad of [new Uint8Array(0), [], { unexpected: true }, null]) {
+    await withTauriMock(
+      async () => bad,
+      async () => {
+        await assert.rejects(
+          () => store.getFile('linked-types'),
+          (err) => isFileMissingError(err) && err.filePath === '/books/types.pdf',
+        );
+      },
+    );
+  }
+
+  // Uses fallbackPath when book is not stored in IndexedDB yet
+  const calls = [];
+  await withTauriMock(
+    async (cmd, args) => {
+      calls.push({ cmd, args });
+      return new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+    },
+    async () => {
+      const blob = await store.getFile('unindexed-id', '/fallback/path.pdf');
+      assert.equal(await blob.text(), '%PDF');
+      assert.deepEqual(calls, [{ cmd: 'read_file_bytes', args: { filePath: '/fallback/path.pdf' } }]);
+    },
+  );
+});
+
+test('store.js: putBooks skips lent entries and putBooks/putNote/addBook commit transactions immediately', async () => {
+  const fake = fakeIDB();
+  fakeStorage({});
+  const store = await fresh(storeUrl, ++storeLoadSeq);
+
+  await store.putBooks([
+    { id: 'owned-1', title: 'Owned', pages: 5, missing: false },
+    { id: 'lent-1', title: 'Lent', pages: 5, lent: true },
+  ]);
+  const snap = dump(fake, 'folio-library');
+  assert.ok(snap.books['owned-1'], 'owned book persisted');
+  assert.equal(snap.books['lent-1'], undefined, 'lent book skipped by putBooks');
+
+  // Contract check: putBooks, addBook, and putNote explicitly call commit(t)
+  const storeJs = fs.readFileSync(path.join(webDir, 'js/store.js'), 'utf8');
+  const putBooksBlock = storeJs.slice(storeJs.indexOf('export function putBooks('), storeJs.indexOf('export async function addBook('));
+  const addBookBlock = storeJs.slice(storeJs.indexOf('export async function addBook('), storeJs.indexOf('export async function deleteBook('));
+  const putNoteBlock = storeJs.slice(storeJs.indexOf('export function putNote('), storeJs.indexOf('export async function getNote('));
+  assert.match(putBooksBlock, /commit\(t\)/);
+  assert.match(addBookBlock, /commit\(t\)/);
+  assert.match(putNoteBlock, /commit\(t\)/);
+});
+
 test('store.js: legacy PDF and EPUB/TXT/MD made books stay in IndexedDB files and bypass Tauri disk reads', async () => {
   const fake = fakeIDB();
   fakeStorage({});
@@ -336,7 +414,24 @@ test('library.js: importFiles skips already-linked paths BEFORE reading bytes or
   assert.equal(res.skipped.length, 2);
   assert.equal(res.known.length, 2);
   assert.equal(res.known[0].meta.id, 'existing-win');
+  assert.equal(res.known[0].externalPath, 'c:/books/algebra.pdf');
   assert.equal(res.known[1].meta.id, 'existing-win');
+  assert.equal(res.known[1].externalPath, 'C:\\Books\\Algebra.pdf/');
+});
+
+test('library.js: importFiles exposes externalPath on fingerprint-matched res.known entries for rename auto-relink', async () => {
+  fakeIDB();
+  fakeStorage({});
+  const { importFiles } = await import(new URL('../web/js/library.js', import.meta.url).href);
+
+  // Build a deterministic dummy PDF buffer and compute its printOf-compatible fingerprint:
+  // printOf uses size + sha256(first 64k + last 64k), so let's import once via a mock or check contract + path mismatch
+  const libraryJs = fs.readFileSync(path.join(webDir, 'js/library.js'), 'utf8');
+  const alreadyMatches = libraryJs.match(/already\.push\(\{[^}]+\}\)/g) || [];
+  assert.ok(alreadyMatches.length >= 3, 'all already.push sites present');
+  for (const m of alreadyMatches) {
+    assert.match(m, /externalPath:\s*extPath/, `expected externalPath on ${m}`);
+  }
 });
 
 // ------------------------------------------------------------------ 4. Integration & 60fps contracts
@@ -385,4 +480,79 @@ test('main.js, reader.js, and ui-panel.js honor hybrid linked-library, non-destr
   assert.match(uiPanelJs, /badge-missing/);
   assert.match(uiPanelJs, /data-act="relink"/);
   assert.match(uiPanelJs, /Locate file…/);
+});
+
+test('bugfix contracts: right-click opens About this book without opening reader, and Locate file… is visible in details, index, and shelf panel', () => {
+  const mainJs = fs.readFileSync(path.join(webDir, 'js/main.js'), 'utf8');
+  const bookcaseJs = fs.readFileSync(path.join(webDir, 'js/bookcase.js'), 'utf8');
+  const uiPanelJs = fs.readFileSync(path.join(webDir, 'js/ui-panel.js'), 'utf8');
+
+  // Right-click (button === 2) is ignored by pointer down/up in main.js and bookcase.js
+  assert.match(mainJs, /c\.addEventListener\('contextmenu',\s*\(e\)\s*=>\s*this\.onContextMenu\(e\)\)/);
+  const ctxBlock = mainJs.slice(mainJs.indexOf('onContextMenu(e) {'), mainJs.indexOf('onPointerDown(e) {'));
+  assert.match(ctxBlock, /e\.preventDefault\(\)/);
+  assert.match(ctxBlock, /this\.ui\.openDetails\(meta\)/);
+  assert.doesNotMatch(ctxBlock, /openBook\(|reader\.open\(/);
+
+  const ptrDownBlock = mainJs.slice(mainJs.indexOf('onPointerDown(e) {'), mainJs.indexOf('onPointerDown(e) {') + 120);
+  const ptrUpBlock = mainJs.slice(mainJs.indexOf('onPointerUp(e) {'), mainJs.indexOf('onPointerUp(e) {') + 120);
+  assert.match(ptrDownBlock, /if \(e\.button === 2\) return;/);
+  assert.match(ptrUpBlock, /if \(e\.button === 2\) return;/);
+
+  const bcDownBlock = bookcaseJs.slice(bookcaseJs.indexOf('down(e) {'), bookcaseJs.indexOf('down(e) {') + 120);
+  const bcUpBlock = bookcaseJs.slice(bookcaseJs.indexOf('up(e) {'), bookcaseJs.indexOf('up(e) {') + 120);
+  assert.match(bcDownBlock, /if \(e\.button === 2\) return;/);
+  assert.match(bcUpBlock, /if \(e\.button === 2\) return;/);
+
+  // onBookFileMissing defers openDetails via rAF and PanelUI guards light-dismiss for 80ms
+  const missingDefIdx = mainJs.indexOf('  onBookFileMissing(');
+  const missingHandler = mainJs.slice(missingDefIdx, missingDefIdx + 500);
+  assert.match(missingHandler, /requestAnimationFrame\(\(\)\s*=>\s*\{[\s\S]*?this\.ui\.openDetails\(target/);
+  assert.match(uiPanelJs, /performance\.now\(\)\s*-\s*\(this\._panelOpenedAt \|\| 0\)\s*<\s*80/);
+
+  // Locate file… controls in all three views:
+  // 1) Details panel: missing banner (data-act="relink") + subtle path relink (data-act="relink-path")
+  assert.match(uiPanelJs, /data-act="relink"/);
+  assert.match(uiPanelJs, /data-act="relink-path"/);
+  // 2) Index panel: direct Locate… button next to Missing badge
+  const indexBlock = uiPanelJs.slice(uiPanelJs.indexOf('  openIndex() {'), uiPanelJs.indexOf('  openShelfPanel(row) {'));
+  assert.match(indexBlock, /class="btn-locate" data-relink-id=/);
+  assert.match(indexBlock, /e\.target\.closest\('\[data-relink-id\]'\)/);
+  // 3) Shelf panel: Missing files section with Locate… buttons
+  const shelfDefIdx = uiPanelJs.indexOf('  openShelfPanel(row) {');
+  const shelfPanelBlock = uiPanelJs.slice(shelfDefIdx, shelfDefIdx + 6500);
+  assert.match(shelfPanelBlock, /class="shelf-missing"><h3>Missing files<\/h3>/);
+  assert.match(shelfPanelBlock, /\.shelf-missing \[data-relink-id\]/);
+});
+
+test('bugfix contracts: auto-relink on rename in linked folder, desktop pickFiles with externalPath, and reader clean error handling', () => {
+  const mainJs = fs.readFileSync(path.join(webDir, 'js/main.js'), 'utf8');
+  const readerJs = fs.readFileSync(path.join(webDir, 'js/reader.js'), 'utf8');
+
+  // Auto-relink renamed/restored missing books inside syncLinkedFolder + throttled focus sync
+  const syncBlock = mainJs.slice(mainJs.indexOf('async syncLinkedFolder('), mainJs.indexOf('async syncAllLinkedFolders('));
+  assert.match(syncBlock, /meta\.missing === true/);
+  assert.match(syncBlock, /meta\.externalPath = filePath/);
+  assert.match(syncBlock, /meta\.linked = true/);
+  assert.match(syncBlock, /meta\.missing = false/);
+  assert.match(mainJs, /window\.addEventListener\('focus',[\s\S]*?syncAllLinkedFolders\(\)/);
+
+  // Desktop pickFiles uses Tauri dialog.open + readDesktopFile (preserving externalPath) and restores missing matches
+  const pickBlock = mainJs.slice(mainJs.indexOf('async pickFiles() {'), mainJs.indexOf('async pickFiles() {') + 2200);
+  assert.match(pickBlock, /window\.__TAURI__\?\.dialog\?\.open/);
+  assert.match(pickBlock, /this\.readDesktopFile\(filePath\)/);
+  assert.match(pickBlock, /knownByPath\.get\(normalizePath\(filePath\)\)/);
+  assert.match(pickBlock, /existing\.missing = false/);
+  assert.match(pickBlock, /await store\.putBooks\(restored\)/);
+
+  // Reader clean error handling: listKept guarded, fallbackPath passed, abortOpen on non-FILE_MISSING, null-guarded finishClose
+  assert.match(readerJs, /this\.listKept\(\)[\s\S]*?\.catch\(\(\)\s*=>\s*\{\}\)/);
+  assert.match(readerJs, /store\.getFile\(this\.meta\.id,\s*this\.meta && this\.meta\.externalPath\)/);
+  assert.match(readerJs, /app\.onBookRestored/);
+  const catchBlock = readerJs.slice(readerJs.indexOf('isFileMissingError(err)'), readerJs.indexOf('isFileMissingError(err)') + 700);
+  assert.match(catchBlock, /this\.abortOpen\(\);\s*app\.ui\.toast\(/);
+  const finishCloseBlock = readerJs.slice(readerJs.indexOf('finishClose(again = false)'), readerJs.indexOf('finishClose(again = false)') + 1500);
+  assert.match(finishCloseBlock, /this\.closeup && this\.closeup\.clear\(\)/);
+  assert.match(finishCloseBlock, /if \(this\.model\)/);
+  assert.match(finishCloseBlock, /this\.ink && this\.ink\.dispose\(\)/);
 });
