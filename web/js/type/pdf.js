@@ -442,7 +442,7 @@ export class Pdf {
     }
     const labels = this.labels.length ? ` /PageLabels << /Nums [${this.labels.map((l) => `${l.from} << /S /${l.style} /St ${l.start} >>`).join(' ')}] >>` : '';
     objs[catalog] = `<< /Type /Catalog /Pages ${tree} 0 R${marks}${labels}${this.leftward ? ' /ViewerPreferences << /Direction /R2L >>' : ''}${this.info.lang ? ` /Lang (${this.info.lang.replace(/[^\w-]/g, '')})` : ''} >>`;
-    const info = add(`<< /Title ${text(this.info.title)} /Author ${text(this.info.author)} /Producer (Your Ketab) >>`);
+    const info = add(`<< /Title ${text(this.info.title)} /Author ${text(this.info.author)} /Producer (Raff) >>`);
     // all of it in a row
     const parts = [];
     let at = 0;

@@ -1,6 +1,6 @@
 {
-  "name": "Your Ketab",
-  "short_name": "Your Ketab",
+  "name": "Raff",
+  "short_name": "Raff",
   "description": "A 3D bookshelf and reader for your own PDFs, with highlighter and pen. Works offline; files never leave the device.",
   "start_url": "./",
   "scope": "./",
