@@ -30,13 +30,19 @@ import {
   findRecentByPath,
   loadRecent,
   matchLibraryBook,
-  normalizePath,
   recordRecent,
   removeRecent,
   updateRecentProgress,
 } from './recent.js';
+import {
+  normalizePath,
+  isDesktopLinkedEnv,
+  diffLinkedFolder,
+  isFileMissingError,
+  yieldToFrame,
+} from './linked-folders.js';
 import { esc } from './ui-common.js';
-import { bare, destine, partsOf, within } from './places.js';
+import { bare, destine, joined, partsOf, within } from './places.js';
 import { Doings, moved } from './doings.js';
 import { Parcels, wrapped } from './parcels.js';
 import { Placing } from './placing.js';
@@ -129,6 +135,8 @@ class App {
     this.group = GROUPS.some((g) => g.key === pref('group', 'none')) ? pref('group', 'none') : 'none';
     this.reverse = pref('reverse', '0') === '1';
     this.shelves = loadShelves();
+    this.linkedFolders = {};
+    this._syncingShelves = new Set();
     this.doings = new Doings(this); // … and what you have done to them
     this.parcels = new Parcels(this); // … and the books on their way to them
     this.marks = new Map();
@@ -213,6 +221,13 @@ class App {
     this.warmWhenSettled();
     this.initExternalOpen();
     this.initAutoUpdateCheck();
+    if (isDesktopLinkedEnv()) {
+      setTimeout(() => {
+        const run = () => this.syncAllLinkedFolders().catch((e) => console.warn('syncAllLinkedFolders', e));
+        if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2500 });
+        else run();
+      }, 1200);
+    }
     this.ready = true; // (the room is up and the library is in it: what a test waits for)
   }
 
@@ -397,6 +412,7 @@ class App {
     if (laid.length) store.putBooks(laid).catch((e) => console.warn('lay', e));
     this.shelves = await latestShelves(this.shelves);
     if (reconcileShelves(this.shelves, this.metas)) saveShelves(this.shelves);
+    this.linkedFolders = (await store.getLinkedFolders().catch(() => null)) || {};
     if (!selectId) {
       const recent = [...this.metas].sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0))[0];
       selectId = recent ? recent.id : null;
@@ -453,7 +469,7 @@ class App {
         const unsure = (x) => x.look && x.look.coverMode === 'image' && x.pages > 1 && (x.cut == null || x.coverV !== COVER_V);
         // (the books you are reading first)
         const m = this.metas
-          .filter((x) => (!x.pageTone || x.inner == null || unsure(x)) && !tried.has(x.id))
+          .filter((x) => !x.missing && (!x.pageTone || x.inner == null || unsure(x)) && !tried.has(x.id))
           .sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0))[0];
         if (!m) break;
         tried.add(m.id);
@@ -1288,6 +1304,10 @@ class App {
       if (await this.giveFile(new File([blob], name, { type: 'application/pdf' }), meta.title)) this.ui.toast(count ? `Exported with ${count} mark${count === 1 ? '' : 's'}` : 'Exported');
     } catch (err) {
       console.error(err);
+      if (isFileMissingError(err)) {
+        this.onBookFileMissing(meta);
+        return;
+      }
       this.ui.toast('Export failed: ' + (err.message || err));
     }
   }
@@ -1567,6 +1587,7 @@ class App {
     try {
       let saved = null;
       if (meta.text && sourceFile) {
+        if (meta.externalPath && !sourceFile.externalPath) sourceFile.externalPath = meta.externalPath;
         const res = await importFiles([sourceFile], this.metas, null, {
           order: this.sort === 'manual' ? Math.max(0, ...this.metas.map((m) => m.order || 0)) + 1024 : null,
         });
@@ -1578,9 +1599,11 @@ class App {
           null;
         if (existing) {
           saved = existing;
+          if (saved.missing) saved.missing = false;
         } else {
           const id = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
           const order = this.sort === 'manual' ? Math.max(0, ...this.metas.map((m) => m.order || 0)) + 1024 : null;
+          const linkDesktop = isDesktopLinkedEnv() && !!meta.externalPath;
           saved = {
             ...meta,
             id,
@@ -1590,12 +1613,17 @@ class App {
             shelf: null,
             shelfName: null,
             section: null,
+            ...(linkDesktop ? { externalPath: meta.externalPath, linked: true, missing: false } : {}),
             ...(order != null ? { order } : {}),
           };
           delete saved.external;
           delete saved.savedId;
-          const blobToStore = pdfBlob || new Blob([await sourceFile.arrayBuffer()], { type: 'application/pdf' });
-          await store.addBook(saved, blobToStore, null);
+          if (linkDesktop) {
+            await store.addBook(saved, null, null);
+          } else {
+            const blobToStore = pdfBlob || new Blob([await sourceFile.arrayBuffer()], { type: 'application/pdf' });
+            await store.addBook(saved, blobToStore, null);
+          }
         }
       }
       if (!saved) {
@@ -1628,55 +1656,128 @@ class App {
     }
   }
 
+  async readDesktopFile(filePath) {
+    const raw = await window.__TAURI__.core.invoke('read_file_bytes', { filePath });
+    const bytes = raw instanceof Uint8Array ? raw : raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw);
+    const normPath = String(filePath).replace(/\\/g, '/');
+    const fileName = normPath.split('/').pop() || 'book';
+    const ext = (fileName.match(/\.([^.]+)$/)?.[1] || '').toLowerCase();
+    const type =
+      ext === 'pdf'
+        ? 'application/pdf'
+        : ext === 'epub'
+          ? 'application/epub+zip'
+          : ext === 'md' || ext === 'markdown'
+            ? 'text/markdown'
+            : ext === 'txt' || ext === 'text'
+              ? 'text/plain'
+              : '';
+    const file = new File([bytes], fileName, { type });
+    file.externalPath = filePath;
+    return file;
+  }
+
+  relativePathFor(filePath, rootDir) {
+    const normDir = String(rootDir).replace(/\\/g, '/').replace(/\/+$/, '');
+    const normPath = String(filePath).replace(/\\/g, '/');
+    if (normPath.startsWith(normDir + '/') || normPath.toLowerCase().startsWith(normDir.toLowerCase() + '/')) {
+      return normPath.slice(normDir.length + 1);
+    }
+    return normPath.split('/').pop() || normPath;
+  }
+
+  async registerLinkedFolder(shelfId, dirPath) {
+    if (!shelfId || !dirPath || !isDesktopLinkedEnv()) return;
+    this.linkedFolders = { ...(this.linkedFolders || {}), [shelfId]: { path: dirPath, lastSyncAt: Date.now() } };
+    await store.putLinkedFolders(this.linkedFolders).catch((e) => console.warn('putLinkedFolders', e));
+  }
+
+  async unlinkFolder(shelfId) {
+    if (!shelfId || !this.linkedFolders || !this.linkedFolders[shelfId]) return;
+    const next = { ...this.linkedFolders };
+    delete next[shelfId];
+    this.linkedFolders = next;
+    await store.putLinkedFolders(next).catch((e) => console.warn('putLinkedFolders', e));
+    this.ui.toast('Folder unlinked', 2400);
+  }
+
+  async importDesktopFolder(dir) {
+    const paths = await window.__TAURI__.core.invoke('scan_book_folder', { folderPath: dir });
+    if (!paths || !paths.length) {
+      this.ui.toast('No books in that folder', 2600);
+      return;
+    }
+    const normDir = String(dir).replace(/\\/g, '/').replace(/\/+$/, '');
+    const folderName = (normDir.split('/').filter(Boolean).pop() || 'Folder').replace(/:$/, '') || 'Folder';
+    const knownByPath = new Map(
+      this.metas.filter((m) => m.externalPath).map((m) => [normalizePath(m.externalPath), m]),
+    );
+    const newPaths = [];
+    const matchedExisting = [];
+    const restored = [];
+    for (const p of paths) {
+      const existing = knownByPath.get(normalizePath(p));
+      if (existing) {
+        matchedExisting.push(existing);
+        if (existing.missing) {
+          existing.missing = false;
+          restored.push(existing);
+        }
+      } else {
+        newPaths.push(p);
+      }
+    }
+    if (restored.length) await store.putBooks(restored).catch(() => {});
+    if (!newPaths.length) {
+      const shelfId =
+        matchedExisting.find((m) => m.shelf && this.shelfOf(m.shelf))?.shelf ||
+        this.shelves.find((s) => s.name.toLowerCase() === folderName.toLowerCase())?.id ||
+        null;
+      if (shelfId) {
+        const alreadyLinked =
+          this.linkedFolders?.[shelfId] &&
+          normalizePath(this.linkedFolders[shelfId].path) === normalizePath(dir);
+        await this.registerLinkedFolder(shelfId, dir);
+        if (restored.length) {
+          this.ui.toast(`Restored ${restored.length} book${restored.length === 1 ? '' : 's'}`, 3000);
+          if (this.ui.panelMode === 'shelf' || this.ui.panelMode === 'index' || this.ui.panelMode === 'details') {
+            this.ui.anew && this.ui.anew();
+          }
+        } else {
+          const sName = this.shelfOf(shelfId)?.name || folderName;
+          this.ui.toast(alreadyLinked ? 'Folder is up to date' : `Linked folder “${sName}”`, 2600);
+        }
+      } else {
+        this.ui.toast('Already in your library', 2600);
+      }
+      return;
+    }
+    const files = [];
+    const pathMap = new Map();
+    for (let i = 0; i < newPaths.length; i++) {
+      const filePath = newPaths[i];
+      if (newPaths.length > 8) this.ui.toast(`Reading “${folderName}”…`, 60000, (i + 0.5) / newPaths.length);
+      try {
+        const file = await this.readDesktopFile(filePath);
+        const rel = this.relativePathFor(filePath, dir);
+        files.push(file);
+        pathMap.set(file, `${folderName}/${rel}`);
+      } catch (err) {
+        console.warn('read_file_bytes', filePath, err);
+      }
+      await yieldToFrame();
+    }
+    if (files.length) this.addFolder(files, (f) => pathMap.get(f), { linkedDir: dir });
+    else this.ui.toast('No books in that folder', 2600);
+  }
+
   async pickFolder() {
     if (window.__TAURI__?.dialog?.open && window.__TAURI__?.core?.invoke) {
       try {
         const selected = await window.__TAURI__.dialog.open({ directory: true, multiple: false });
         const dir = Array.isArray(selected) ? selected[0] : selected;
         if (!dir) return;
-        const paths = await window.__TAURI__.core.invoke('scan_book_folder', { folderPath: dir });
-        if (!paths || !paths.length) {
-          this.ui.toast('No books in that folder', 2600);
-          return;
-        }
-        const normDir = String(dir).replace(/\\/g, '/').replace(/\/+$/, '');
-        const folderName = (normDir.split('/').filter(Boolean).pop() || 'Folder').replace(/:$/, '') || 'Folder';
-        const files = [];
-        const pathMap = new Map();
-        for (const filePath of paths) {
-          try {
-            const raw = await window.__TAURI__.core.invoke('read_file_bytes', { filePath });
-            const bytes = raw instanceof Uint8Array ? raw : raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw);
-            const normPath = String(filePath).replace(/\\/g, '/');
-            let rel;
-            if (normPath.startsWith(normDir + '/') || normPath.toLowerCase().startsWith(normDir.toLowerCase() + '/')) {
-              rel = normPath.slice(normDir.length + 1);
-            } else {
-              rel = normPath.split('/').pop() || normPath;
-            }
-            const relPath = `${folderName}/${rel}`;
-            const fileName = rel.split('/').pop() || normPath.split('/').pop() || 'book';
-            const ext = (fileName.match(/\.([^.]+)$/)?.[1] || '').toLowerCase();
-            const type =
-              ext === 'pdf'
-                ? 'application/pdf'
-                : ext === 'epub'
-                  ? 'application/epub+zip'
-                  : ext === 'md' || ext === 'markdown'
-                    ? 'text/markdown'
-                    : ext === 'txt' || ext === 'text'
-                      ? 'text/plain'
-                      : '';
-            const file = new File([bytes], fileName, { type });
-            file.externalPath = filePath;
-            files.push(file);
-            pathMap.set(file, relPath);
-          } catch (err) {
-            console.warn('read_file_bytes', filePath, err);
-          }
-        }
-        if (files.length) this.addFolder(files, (f) => pathMap.get(f));
-        else this.ui.toast('No books in that folder', 2600);
+        await this.importDesktopFolder(dir);
       } catch (err) {
         console.error('pickFolder', err);
         this.ui.toast('Could not open folder: ' + (err.message || err), 5000);
@@ -1688,16 +1789,190 @@ class App {
     input.click();
   }
 
+  async syncLinkedFolder(shelfId, { silent = false } = {}) {
+    if (!isDesktopLinkedEnv() || !shelfId) return { changed: false };
+    if (this._syncingShelves.has(shelfId)) return { changed: false };
+    const entry = this.linkedFolders?.[shelfId];
+    const shelf = this.shelfOf(shelfId);
+    if (!entry?.path || !shelf) return { changed: false };
+    this._syncingShelves.add(shelfId);
+    try {
+      let diskPaths;
+      try {
+        diskPaths = await window.__TAURI__.core.invoke('scan_book_folder', { folderPath: entry.path });
+      } catch (err) {
+        console.warn('syncLinkedFolder scan', entry.path, err);
+        if (!silent) this.ui.toast('Linked folder could not be reached', 3600);
+        return { changed: false, error: err };
+      }
+      const shelfBooks = this.metas.filter((m) => m.shelf === shelfId);
+      const { addedPaths = [], missingBookIds = [], restoredBookIds = [] } = diffLinkedFolder(diskPaths || [], shelfBooks);
+      const dirtyMetas = [];
+      let missingCount = 0;
+      let restoredCount = 0;
+      // CRITICAL: NEVER move missing books to trash automatically so notes/highlights are never lost
+      for (const id of missingBookIds) {
+        const m = this.metas.find((x) => x.id === id);
+        if (m && !m.missing) {
+          m.missing = true;
+          dirtyMetas.push(m);
+          missingCount++;
+        }
+      }
+      for (const id of restoredBookIds) {
+        const m = this.metas.find((x) => x.id === id);
+        if (m && m.missing) {
+          m.missing = false;
+          dirtyMetas.push(m);
+          restoredCount++;
+        }
+      }
+      if (dirtyMetas.length) await store.putBooks(dirtyMetas);
+
+      // Filter out paths already registered in another shelf to avoid redundant reads
+      const knownElsewhere = new Set(
+        this.metas
+          .filter((m) => m.shelf && m.shelf !== shelfId && m.externalPath)
+          .map((m) => normalizePath(m.externalPath)),
+      );
+      const toAdd = addedPaths.filter((p) => !knownElsewhere.has(normalizePath(p)));
+      let addedCount = 0;
+      for (let i = 0; i < toAdd.length; i++) {
+        const filePath = toAdd[i];
+        if (!silent && toAdd.length > 1) {
+          this.ui.toast(`Syncing “${shelf.name}”…`, 60000, (i + 0.5) / toAdd.length);
+        }
+        try {
+          const file = await this.readDesktopFile(filePath);
+          await yieldToFrame();
+          const rel = this.relativePathFor(filePath, entry.path);
+          const segs = rel.split('/').filter(Boolean);
+          const section = joined(segs.slice(0, -1));
+          const order = this.sort === 'manual' ? Math.max(0, ...this.metas.map((m) => m.order || 0)) + 1024 : null;
+          const res = await importFiles([file], this.metas, null, {
+            shelf: shelf.id,
+            shelfName: shelf.name,
+            order,
+            sectionFor: () => section,
+            externalPathFor: () => filePath,
+            onAdded: (m) => {
+              this.metas.push(m);
+              addedCount++;
+            },
+          });
+          // If an existing un-shelved book matched by fingerprint, place it on this shelf
+          for (const { meta } of res.known || []) {
+            if (!meta.shelf) {
+              meta.shelf = shelf.id;
+              meta.shelfName = shelf.name;
+              meta.section = section;
+              if (!meta.externalPath) meta.externalPath = filePath;
+              meta.missing = false;
+              dirtyMetas.push(meta);
+              await store.putBook(meta);
+            }
+          }
+        } catch (err) {
+          console.warn('syncLinkedFolder import', filePath, err);
+        }
+        await yieldToFrame();
+      }
+
+      this.linkedFolders = { ...this.linkedFolders, [shelfId]: { ...entry, lastSyncAt: Date.now() } };
+      await store.putLinkedFolders(this.linkedFolders).catch(() => {});
+
+      const changed = dirtyMetas.length > 0 || addedCount > 0;
+      if (changed) {
+        this.ui.setCount(this.metas.length);
+        if (this.reader.isOpen) {
+          this.libraryDirty = true;
+        } else {
+          this.arrange(this.currentMeta()?.id || null, { animate: false });
+          this.invalidate();
+        }
+        if (['shelf', 'index', 'details'].includes(this.ui.panelMode)) {
+          this.ui.anew && this.ui.anew();
+        }
+      }
+      if (!silent) {
+        const parts = [];
+        if (addedCount) parts.push(`${addedCount} added`);
+        if (restoredCount) parts.push(`${restoredCount} restored`);
+        if (missingCount) parts.push(`${missingCount} missing`);
+        this.ui.toast(parts.length ? parts.join(', ') : 'Folder is up to date', parts.length ? 3400 : 2200);
+      }
+      return { changed, added: addedCount, missing: missingCount, restored: restoredCount };
+    } finally {
+      this._syncingShelves.delete(shelfId);
+    }
+  }
+
+  async syncAllLinkedFolders() {
+    if (!isDesktopLinkedEnv()) return;
+    const ids = Object.keys(this.linkedFolders || {});
+    for (const shelfId of ids) {
+      if (!this.shelfOf(shelfId)) continue;
+      await this.syncLinkedFolder(shelfId, { silent: true });
+      await yieldToFrame();
+    }
+  }
+
+  onBookFileMissing(meta, { openAt = null } = {}) {
+    if (!meta) return;
+    const target = this.metas.find((m) => m.id === meta.id) || meta;
+    if (!target.missing) {
+      target.missing = true;
+      store.putBook(target).catch(() => {});
+    }
+    this.ui.openDetails(target, { openAt });
+    this.ui.toast('File not found on disk — locate it to continue reading', 4200);
+  }
+
+  async relinkBook(meta, { openAfter = false, openAt = null } = {}) {
+    if (!meta) return false;
+    const openDialog = window.__TAURI__?.dialog?.open;
+    if (typeof openDialog !== 'function') {
+      this.ui.toast('Locate file is available in the desktop app', 3000);
+      return false;
+    }
+    try {
+      const selected = await openDialog({
+        multiple: false,
+        directory: false,
+        filters: [{ name: 'Books', extensions: ['pdf', 'epub', 'txt', 'md'] }],
+      });
+      const newPath = Array.isArray(selected) ? selected[0] : selected;
+      if (!newPath) return false;
+      const target = this.metas.find((m) => m.id === meta.id) || meta;
+      target.externalPath = newPath;
+      target.missing = false;
+      target.linked = true;
+      await store.putBook(target);
+      this.ui.toast('File relinked', 2200);
+      if (openAfter) {
+        this.ui.closePanel();
+        this.openBookById(target.id, openAt || undefined);
+      } else if (['details', 'index', 'shelf'].includes(this.ui.panelMode)) {
+        this.ui.anew && this.ui.anew();
+      }
+      return true;
+    } catch (err) {
+      console.error('relinkBook', err);
+      this.ui.toast('Could not relink file', 3200);
+      return false;
+    }
+  }
+
   /**
    * Add a whole folder as one of your shelves; its subfolders become sections on it. Several folders (dropped
    * together) give several shelves. A shelf of the same name gets the new books; books already in the library
    * that stand on no shelf join it. The bookcase shows the shelf while it fills.
    */
-  addFolder(files, pathOf) {
-    return this.queueImport(files.length, () => this.takeFolder(files, pathOf));
+  addFolder(files, pathOf, opts = {}) {
+    return this.queueImport(files.length, () => this.takeFolder(files, pathOf, opts));
   }
 
-  async takeFolder(files, pathOf) {
+  async takeFolder(files, pathOf, { linkedDir = null } = {}) {
     const list = folderFiles(files, pathOf);
     if (!list.length) {
       this.ui.toast('No books in that folder', 2600);
@@ -1797,6 +2072,17 @@ class App {
         report.moved += moved.length;
         report.skipped += res.skipped.length - moved.length - twice;
         report.failed.push(...res.failed);
+      }
+      if (linkedDir) {
+        const normLinked = String(linkedDir).replace(/\\/g, '/').replace(/\/+$/, '');
+        const dirName = (normLinked.split('/').filter(Boolean).pop() || '').replace(/:$/, '').toLowerCase();
+        const targetShelf =
+          report.shelves.find((x) => x.name.toLowerCase() === dirName) ||
+          report.shelves[0] ||
+          (report.first && report.first.shelf && this.shelfOf(report.first.shelf)) ||
+          this.shelves.find((x) => x.name.toLowerCase() === dirName) ||
+          null;
+        if (targetShelf) await this.registerLinkedFolder(targetShelf.id, linkedDir);
       }
       // the summary
       const said = [];
@@ -2031,6 +2317,7 @@ class App {
       e.preventDefault();
       dragDepth = 0;
       drop.hidden = true;
+      if (performance.now() - (this._tauriDropAt || 0) < 500) return;
       const files = [...(e.dataTransfer?.files || [])];
       const items = e.dataTransfer?.items;
       // a dropped folder becomes a shelf (the entries must be taken while the event lasts)
@@ -2048,6 +2335,106 @@ class App {
           .catch(() => files.length && this.addFiles(files));
       else if (files.length) this.addFiles(files);
     });
+
+    this.initTauriDragDrop(drop);
+  }
+
+  initTauriDragDrop(dropEl) {
+    if (!isDesktopLinkedEnv()) return;
+    const tauri = window.__TAURI__;
+    if (!tauri) return;
+    const onDropPaths = (paths) => {
+      if (dropEl) dropEl.hidden = true;
+      if (!Array.isArray(paths) || !paths.length) return;
+      this._tauriDropAt = performance.now();
+      this.handleDroppedPaths(paths).catch((err) => {
+        console.error('handleDroppedPaths', err);
+        this.ui.toast('Could not import dropped files', 4000);
+      });
+    };
+    const webview = tauri.webview?.getCurrentWebview?.();
+    if (webview && typeof webview.onDragDropEvent === 'function') {
+      webview
+        .onDragDropEvent((event) => {
+          const p = event && event.payload;
+          if (!p) return;
+          if (p.type === 'enter' || p.type === 'over') {
+            if (dropEl) dropEl.hidden = false;
+          } else if (p.type === 'leave' || p.type === 'cancel') {
+            if (dropEl) dropEl.hidden = true;
+          } else if (p.type === 'drop') {
+            onDropPaths(p.paths);
+          }
+        })
+        .catch((err) => console.warn('onDragDropEvent', err));
+      return;
+    }
+    const listen = tauri.event?.listen;
+    if (typeof listen === 'function') {
+      listen('tauri://drag-enter', () => {
+        if (dropEl) dropEl.hidden = false;
+      }).catch(() => {});
+      listen('tauri://drag-leave', () => {
+        if (dropEl) dropEl.hidden = true;
+      }).catch(() => {});
+      listen('tauri://drag-drop', (ev) => {
+        const payload = ev && ev.payload;
+        const paths = Array.isArray(payload) ? payload : Array.isArray(payload?.paths) ? payload.paths : [];
+        onDropPaths(paths);
+      }).catch((err) => console.warn('tauri://drag-drop', err));
+    }
+  }
+
+  async handleDroppedPaths(rawPaths) {
+    const paths = rawPaths.filter((p) => typeof p === 'string' && p.trim()).map((p) => p.trim());
+    if (!paths.length) return;
+    const knownByPath = new Map(
+      this.metas.filter((m) => m.externalPath).map((m) => [normalizePath(m.externalPath), m]),
+    );
+    const filePaths = [];
+    const folderPaths = [];
+    for (const p of paths) {
+      if (/\.(?:pdf|epub|txt|text|md|markdown|zip)$/i.test(p)) {
+        filePaths.push(p);
+      } else {
+        try {
+          await window.__TAURI__.core.invoke('scan_book_folder', { folderPath: p });
+          folderPaths.push(p);
+        } catch {
+          filePaths.push(p);
+        }
+      }
+    }
+    for (const dir of folderPaths) {
+      await this.importDesktopFolder(dir);
+      await yieldToFrame();
+    }
+    if (!filePaths.length) return;
+    const files = [];
+    const restored = [];
+    for (const filePath of filePaths) {
+      const existing = knownByPath.get(normalizePath(filePath));
+      if (existing) {
+        if (existing.missing) {
+          existing.missing = false;
+          restored.push(existing);
+        }
+        continue;
+      }
+      try {
+        files.push(await this.readDesktopFile(filePath));
+      } catch (err) {
+        console.warn('drop read_file_bytes', filePath, err);
+      }
+      await yieldToFrame();
+    }
+    if (restored.length) {
+      await store.putBooks(restored).catch(() => {});
+      this.ui.toast(`Restored ${restored.length} book${restored.length === 1 ? '' : 's'}`, 2600);
+      if (['details', 'index', 'shelf'].includes(this.ui.panelMode)) this.ui.anew && this.ui.anew();
+    }
+    if (files.length) this.addFiles(files);
+    else if (!restored.length && !folderPaths.length) this.ui.toast('Already in your library', 2200);
   }
 
   ndc(x, y) {
