@@ -1,9 +1,9 @@
 use std::path::Path;
 
-pub const APP_NAME: &str = "Your Ketab";
+pub const APP_NAME: &str = "Raff";
 pub const APP_DESCRIPTION: &str = "3D Desktop Bookshelf & Reader";
-pub const APP_EXE_NAME: &str = "your-ketab.exe";
-pub const CAPABILITIES_SUBKEY: &str = r"Software\Your Ketab\Capabilities";
+pub const APP_EXE_NAME: &str = "raff.exe";
+pub const CAPABILITIES_SUBKEY: &str = r"Software\Raff\Capabilities";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryEntry {
@@ -69,7 +69,7 @@ pub fn build_registry_entries(exe_path: &Path) -> Vec<RegistryEntry> {
     let app_root = format!(r"Software\Classes\Applications\{APP_EXE_NAME}");
 
     vec![
-        // Applications\your-ketab.exe
+        // Applications\raff.exe
         RegistryEntry::new(&app_root, "FriendlyAppName", APP_NAME),
         RegistryEntry::new(format!(r"{app_root}\shell\open\command"), "", &open_cmd),
         RegistryEntry::new(format!(r"{app_root}\SupportedTypes"), ".pdf", ""),
@@ -133,7 +133,7 @@ pub fn build_registry_entries(exe_path: &Path) -> Vec<RegistryEntry> {
 #[cfg(target_os = "windows")]
 pub fn register_windows_file_associations() {
     if let Err(err) = register_windows_file_associations_inner() {
-        eprintln!("[your-ketab] failed to register Windows file associations: {err}");
+        eprintln!("[raff] failed to register Windows file associations: {err}");
     }
 }
 
@@ -187,7 +187,7 @@ fn register_windows_file_associations_inner() -> Result<(), String> {
         };
         if create_status != ERROR_SUCCESS {
             eprintln!(
-                "[your-ketab] RegCreateKeyExW failed for '{}': {:?}",
+                "[raff] RegCreateKeyExW failed for '{}': {:?}",
                 entry.subkey, create_status
             );
             continue;
@@ -243,7 +243,7 @@ fn register_windows_file_associations_inner() -> Result<(), String> {
                 any_changed = true;
             } else {
                 eprintln!(
-                    "[your-ketab] RegSetValueExW failed for '{}\\{}': {:?}",
+                    "[raff] RegSetValueExW failed for '{}\\{}': {:?}",
                     entry.subkey, entry.value_name, set_status
                 );
             }
@@ -270,30 +270,30 @@ mod tests {
 
     #[test]
     fn formats_command_and_icon_with_spaces_and_extended_prefix() {
-        let normal = PathBuf::from(r"C:\Users\Alice\AppData\Local\Your Ketab\your-ketab.exe");
+        let normal = PathBuf::from(r"C:\Users\Alice\AppData\Local\Raff\raff.exe");
         assert_eq!(
             format_open_command(&normal),
-            r#""C:\Users\Alice\AppData\Local\Your Ketab\your-ketab.exe" "%1""#
+            r#""C:\Users\Alice\AppData\Local\Raff\raff.exe" "%1""#
         );
         assert_eq!(
             format_default_icon(&normal),
-            r#""C:\Users\Alice\AppData\Local\Your Ketab\your-ketab.exe",0"#
+            r#""C:\Users\Alice\AppData\Local\Raff\raff.exe",0"#
         );
 
-        let extended = PathBuf::from(r"\\?\C:\Program Files\Your Ketab\your-ketab.exe");
+        let extended = PathBuf::from(r"\\?\C:\Program Files\Raff\raff.exe");
         assert_eq!(
             normalize_exe_path(&extended),
-            r"C:\Program Files\Your Ketab\your-ketab.exe"
+            r"C:\Program Files\Raff\raff.exe"
         );
         assert_eq!(
             format_open_command(&extended),
-            r#""C:\Program Files\Your Ketab\your-ketab.exe" "%1""#
+            r#""C:\Program Files\Raff\raff.exe" "%1""#
         );
 
-        let unc = PathBuf::from(r"\\?\UNC\server\share\Your Ketab\your-ketab.exe");
+        let unc = PathBuf::from(r"\\?\UNC\server\share\Raff\raff.exe");
         assert_eq!(
             normalize_exe_path(&unc),
-            r"\\server\share\Your Ketab\your-ketab.exe"
+            r"\\server\share\Raff\raff.exe"
         );
     }
 
@@ -308,13 +308,13 @@ mod tests {
 
     #[test]
     fn builds_complete_hkcu_entries_without_touching_user_choice() {
-        let exe = PathBuf::from(r"C:\Users\Alice\AppData\Local\Your Ketab\your-ketab.exe");
+        let exe = PathBuf::from(r"C:\Users\Alice\AppData\Local\Raff\raff.exe");
         let entries = build_registry_entries(&exe);
 
         let expected_cmd =
-            r#""C:\Users\Alice\AppData\Local\Your Ketab\your-ketab.exe" "%1""#.to_string();
+            r#""C:\Users\Alice\AppData\Local\Raff\raff.exe" "%1""#.to_string();
         let expected_icon =
-            r#""C:\Users\Alice\AppData\Local\Your Ketab\your-ketab.exe",0"#.to_string();
+            r#""C:\Users\Alice\AppData\Local\Raff\raff.exe",0"#.to_string();
 
         let has = |subkey: &str, name: &str, data: &str| {
             entries.iter().any(|e| {
@@ -323,22 +323,22 @@ mod tests {
         };
 
         assert!(has(
-            r"Software\Classes\Applications\your-ketab.exe",
+            r"Software\Classes\Applications\raff.exe",
             "FriendlyAppName",
-            "Your Ketab"
+            "Raff"
         ));
         assert!(has(
-            r"Software\Classes\Applications\your-ketab.exe\shell\open\command",
+            r"Software\Classes\Applications\raff.exe\shell\open\command",
             "",
             &expected_cmd
         ));
         assert!(has(
-            r"Software\Classes\Applications\your-ketab.exe\SupportedTypes",
+            r"Software\Classes\Applications\raff.exe\SupportedTypes",
             ".pdf",
             ""
         ));
         assert!(has(
-            r"Software\Classes\Applications\your-ketab.exe\SupportedTypes",
+            r"Software\Classes\Applications\raff.exe\SupportedTypes",
             ".epub",
             ""
         ));
@@ -375,29 +375,29 @@ mod tests {
             ""
         ));
         assert!(has(
-            r"Software\Your Ketab\Capabilities",
+            r"Software\Raff\Capabilities",
             "ApplicationName",
-            "Your Ketab"
+            "Raff"
         ));
         assert!(has(
-            r"Software\Your Ketab\Capabilities",
+            r"Software\Raff\Capabilities",
             "ApplicationDescription",
             "3D Desktop Bookshelf & Reader"
         ));
         assert!(has(
-            r"Software\Your Ketab\Capabilities\FileAssociations",
+            r"Software\Raff\Capabilities\FileAssociations",
             ".pdf",
             "YourKetab.pdf"
         ));
         assert!(has(
-            r"Software\Your Ketab\Capabilities\FileAssociations",
+            r"Software\Raff\Capabilities\FileAssociations",
             ".epub",
             "YourKetab.epub"
         ));
         assert!(has(
             r"Software\RegisteredApplications",
-            "Your Ketab",
-            r"Software\Your Ketab\Capabilities"
+            "Raff",
+            r"Software\Raff\Capabilities"
         ));
 
         // Ensure we never touch UserChoice or overwrite extension default values

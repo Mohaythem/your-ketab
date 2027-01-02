@@ -1361,7 +1361,7 @@ class App {
       this.saveNow();
       const file = await makeBackup(this.metas, (i, n, title) => this.ui.toast(title || 'Backup', 60000, (i + 0.5) / n));
       this.ui.hideToast();
-      if (await this.giveFile(file, 'Your Ketab')) this.ui.toast(`${this.metas.length} ${this.metas.length === 1 ? 'book' : 'books'} saved`, 3000);
+      if (await this.giveFile(file, 'Raff')) this.ui.toast(`${this.metas.length} ${this.metas.length === 1 ? 'book' : 'books'} saved`, 3000);
     } catch (err) {
       console.error('backup', err);
       this.ui.toast('The backup failed: ' + (err.message || err), 7000);
@@ -1374,7 +1374,7 @@ class App {
   bringBack(file) {
     return this.queueImport(1, async () => {
       const back = await openBackup(file);
-      if (!back) return this.ui.toast('That is not a Your Ketab backup', 5000);
+      if (!back) return this.ui.toast('That is not a Raff backup', 5000);
       this.saveNow();
       const res = await restoreBackup(back, this.metas, (i, n, title) => this.ui.toast(title, 60000, (i + 0.5) / n));
       if (res.settings) {
@@ -1456,7 +1456,7 @@ class App {
           this.availableUpdate = info;
           if (this.ui.panelMode !== 'settings' && this.ui.setUpdateDot) this.ui.setUpdateDot(true);
           const v = info.latest_version ? `v${String(info.latest_version).replace(/^v/i, '')}` : '';
-          this.ui.toast(`Your Ketab ${v ? `${v} ` : ''}available — open Settings to update`, 4500);
+          this.ui.toast(`Raff ${v ? `${v} ` : ''}available — open Settings to update`, 4500);
         }
       } catch {
         // Silent background check: never show an error toast

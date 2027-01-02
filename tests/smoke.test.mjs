@@ -124,18 +124,18 @@ test('every .js and .mjs file under web/js/ passes node --check syntax validatio
   assert.deepEqual(failures, [], `Syntax errors found:\n${failures.join('\n')}`);
 });
 
-test('web/index.html, manifest.webmanifest, and pdf.js have Your Ketab branding and importmap', () => {
+test('web/index.html, manifest.webmanifest, and pdf.js have Raff branding and importmap', () => {
   const html = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
-  assert.match(html, /<title>Your Ketab<\/title>/);
-  assert.match(html, /<meta name="apple-mobile-web-app-title" content="Your Ketab">/);
+  assert.match(html, /<title>Raff<\/title>/);
+  assert.match(html, /<meta name="apple-mobile-web-app-title" content="Raff">/);
   assert.match(html, /<script type="importmap">[\s\S]*"three"\s*:\s*"\.\/vendor\/three\/three\.module\.min\.js"[\s\S]*<\/script>/);
 
   const manifest = JSON.parse(fs.readFileSync(path.join(webDir, 'manifest.webmanifest'), 'utf8'));
-  assert.equal(manifest.name, 'Your Ketab');
-  assert.equal(manifest.short_name, 'Your Ketab');
+  assert.equal(manifest.name, 'Raff');
+  assert.equal(manifest.short_name, 'Raff');
 
   const pdfWriter = fs.readFileSync(path.join(webDir, 'js/type/pdf.js'), 'utf8');
-  assert.match(pdfWriter, /\/Producer \(Your Ketab\)/);
+  assert.match(pdfWriter, /\/Producer \(Raff\)/);
 });
 
 test('the 4 surgical Tauri v2 desktop hooks exist in web/js/main.js', () => {
@@ -154,9 +154,9 @@ test('the 4 surgical Tauri v2 desktop hooks exist in web/js/main.js', () => {
   assert.match(mainJs, /invoke\('read_file_bytes'/);
   assert.match(mainJs, /this\.addFolder\(files,\s*\(f\)\s*=>\s*pathMap\.get\(f\)(?:,\s*\{[^}]*\})?\)/);
 
-  // 4) Your Ketab backup branding while preserving font names & localStorage keys
-  assert.match(mainJs, /giveFile\(file,\s*'Your Ketab'\)/);
-  assert.match(mainJs, /That is not a Your Ketab backup/);
+  // 4) Raff backup branding while preserving font names & localStorage keys
+  assert.match(mainJs, /giveFile\(file,\s*'Raff'\)/);
+  assert.match(mainJs, /That is not a Raff backup/);
   assert.match(mainJs, /"Folio Serif"/);
   assert.match(mainJs, /'folio\.'/);
 });
@@ -167,16 +167,25 @@ test('v0.2.9 contract: version sync, DESIGN.md, WebView2 pinch disable, smooth t
   assert.ok(fs.readFileSync(designPath, 'utf8').length > 1000, 'DESIGN.md must be populated');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.4.1', 'package.json version should be 0.4.1');
+  assert.equal(pkg.name, 'raff', 'package.json name should be raff');
+  assert.equal(pkg.version, '0.5.0', 'package.json version should be 0.5.0');
 
   const tauriConf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri/tauri.conf.json'), 'utf8'));
-  assert.equal(tauriConf.version, '0.4.1', 'src-tauri/tauri.conf.json version should be 0.4.1');
+  assert.equal(tauriConf.productName, 'Raff', 'src-tauri/tauri.conf.json productName should be Raff');
+  assert.equal(tauriConf.version, '0.5.0', 'src-tauri/tauri.conf.json version should be 0.5.0');
+  assert.equal(
+    tauriConf.identifier,
+    'com.yourketab.app',
+    'src-tauri/tauri.conf.json must preserve identifier com.yourketab.app to keep existing users WebView2 IndexedDB libraries',
+  );
   const win = tauriConf.app?.windows?.[0];
+  assert.equal(win?.title, 'Raff', 'tauri.conf.json window title should be Raff');
   assert.ok(win && typeof win.additionalBrowserArgs === 'string' && win.additionalBrowserArgs.length > 0, 'tauri.conf.json window must define additionalBrowserArgs');
   assert.equal(win.zoomHotkeysEnabled, false, 'tauri.conf.json window must disable zoomHotkeysEnabled for touchpad pinch');
 
   const cargoToml = fs.readFileSync(path.join(rootDir, 'src-tauri/Cargo.toml'), 'utf8');
-  assert.match(cargoToml, /^version\s*=\s*"0\.4\.1"/m, 'src-tauri/Cargo.toml version should be 0.4.1');
+  assert.match(cargoToml, /^name\s*=\s*"raff"/m, 'src-tauri/Cargo.toml package name should be raff');
+  assert.match(cargoToml, /^version\s*=\s*"0\.5\.0"/m, 'src-tauri/Cargo.toml version should be 0.5.0');
   assert.match(cargoToml, /\[target\.'cfg\(windows\)'\.dependencies\]/, 'src-tauri/Cargo.toml must declare Windows-only dependencies for WebView2 pinch control');
   assert.match(cargoToml, /webview2-com\s*=\s*"0\.39"/, 'src-tauri/Cargo.toml must depend on webview2-com 0.39 on Windows');
 
@@ -232,14 +241,14 @@ test('v0.2.9 contract: version sync, DESIGN.md, WebView2 pinch disable, smooth t
   assert.doesNotMatch(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*&&\s*!reading/, 'web/js/ui-panel.js must not gate Read right to left on !reading');
 
   // Clean single-row Settings Updater UI inside Storage & Backup section, no Home Screen hint under any name
-  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.4\.1'/, 'web/js/ui-panel.js APP_VERSION should be 0.4.0');
+  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.5\.0'/, 'web/js/ui-panel.js APP_VERSION should be 0.5.0');
   assert.doesNotMatch(uiPanelJs, /_zoneHintShown/, 'web/js/ui-panel.js must show #zone-hint on every book open (no once-per-session gate)');
   assert.match(uiPanelJs, /setTimeout\(\(\)\s*=>\s*this\.dismissZoneHint\(false\),\s*3000\)/, 'web/js/ui-panel.js must keep #zone-hint visible for 3000ms');
   assert.match(uiPanelJs, /addEventListener\('pointerdown',\s*this\._zhDismiss,\s*\{\s*once:\s*true,\s*capture:\s*true\s*\}\)/, 'web/js/ui-panel.js must dismiss #zone-hint on first pointerdown');
   assert.match(uiPanelJs, /addEventListener\('keydown',\s*this\._zhDismiss,\s*\{\s*once:\s*true,\s*capture:\s*true\s*\}\)/, 'web/js/ui-panel.js must dismiss #zone-hint on first keydown');
   assert.match(uiPanelJs, /Storage[\s\S]*Backup[\s\S]*<div id="st-updates"/, 'web/js/ui-panel.js must place #st-updates inside the Storage & Backup section');
   assert.doesNotMatch(uiPanelJs, /<section id="st-updates">/, 'web/js/ui-panel.js must not render #st-updates as a separate orphaned section');
-  assert.doesNotMatch(uiPanelJs, /Add (Folio|Your Ketab) to the Home Screen/, 'web/js/ui-panel.js must not contain a Home Screen install hint, under any name');
+  assert.doesNotMatch(uiPanelJs, /Add (Folio|Your Ketab|Raff) to the Home Screen/, 'web/js/ui-panel.js must not contain a Home Screen install hint, under any name');
   assert.match(uiPanelJs, /class="ib"\s+id="up-check"[^>]*>\$\{ICON\.reset\}/, 'web/js/ui-panel.js should render sleek .ib icon Check button');
   assert.match(uiPanelJs, /id="up-install"\s+hidden/, 'web/js/ui-panel.js should keep Update button hidden until update is available');
   assert.doesNotMatch(uiPanelJs, /id="up-avail"/, 'web/js/ui-panel.js must not render a second stacked update row');
@@ -258,8 +267,10 @@ test('v0.2.9 contract: version sync, DESIGN.md, WebView2 pinch disable, smooth t
   assert.match(pdfdocJs, /r >= 3 && r >= l \* 0\.4/, 'web/js/pdfdoc.js must use smarter scanned-PDF RTL fallback ratio');
 
   const workflowYml = fs.readFileSync(path.join(rootDir, '.github/workflows/build.yml'), 'utf8');
-  assert.match(workflowYml, /your-ketab-windows-x86_64\.exe/, 'build.yml must stage raw Windows executable');
-  assert.match(workflowYml, /your-ketab-linux-x86_64/, 'build.yml must stage raw Linux executable');
+  assert.match(workflowYml, /raff-windows-x86_64\.exe/, 'build.yml must stage raw Windows executable');
+  assert.match(workflowYml, /raff-linux-x86_64/, 'build.yml must stage raw Linux executable');
+  assert.match(workflowYml, /your-ketab-windows-x86_64\.exe/, 'build.yml must fall back to your-ketab-windows-x86_64.exe for v0.4.x deltas');
+  assert.match(workflowYml, /your-ketab-linux-x86_64/, 'build.yml must fall back to your-ketab-linux-x86_64 for v0.4.x deltas');
   assert.match(workflowYml, /zstd\b.*--long=31\s+--patch-from=/, 'build.yml must generate zstd --long=31 --patch-from binary deltas');
   assert.match(workflowYml, /node scripts\/make-manifest\.mjs/, 'build.yml must generate latest.json via scripts/make-manifest.mjs');
 });
@@ -295,45 +306,45 @@ test('RTL logical page numbering maps physical 144..1 to logical 1..144 and jump
 
 test('scripts/make-manifest.mjs generates valid latest.json with deltas and exact SHA-256 digests', async () => {
   const { buildManifest } = await import('../scripts/make-manifest.mjs');
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'your-ketab-manifest-'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'raff-manifest-'));
 
   try {
-    const winBin = Buffer.from('MZ-simulated-windows-binary-payload-v0.2.3');
-    const winSetup = Buffer.from('NSIS-installer-payload-v0.2.3');
-    const winDelta = Buffer.from('zstd-windows-delta-0.2.2-to-0.2.3');
-    const linBin = Buffer.from('ELF-simulated-linux-binary-payload-v0.2.3');
-    const linAppImage = Buffer.from('AppImage-payload-v0.2.3');
-    const linDelta = Buffer.from('zstd-linux-delta-0.2.2-to-0.2.3');
+    const winBin = Buffer.from('MZ-simulated-windows-binary-payload-v0.5.0');
+    const winSetup = Buffer.from('NSIS-installer-payload-v0.5.0');
+    const winDelta = Buffer.from('zstd-windows-delta-0.4.1-to-0.5.0');
+    const linBin = Buffer.from('ELF-simulated-linux-binary-payload-v0.5.0');
+    const linAppImage = Buffer.from('AppImage-payload-v0.5.0');
+    const linDelta = Buffer.from('zstd-linux-delta-0.4.1-to-0.5.0');
 
-    fs.writeFileSync(path.join(tmpDir, 'your-ketab-windows-x86_64.exe'), winBin);
-    fs.writeFileSync(path.join(tmpDir, 'Your Ketab_0.2.3_x64-setup.exe'), winSetup);
-    fs.writeFileSync(path.join(tmpDir, 'delta-windows-x86_64-0.2.2-to-0.2.3.zst'), winDelta);
-    fs.writeFileSync(path.join(tmpDir, 'your-ketab-linux-x86_64'), linBin);
-    fs.writeFileSync(path.join(tmpDir, 'your-ketab_0.2.3_amd64.AppImage'), linAppImage);
-    fs.writeFileSync(path.join(tmpDir, 'delta-linux-x86_64-0.2.2-to-0.2.3.zst'), linDelta);
+    fs.writeFileSync(path.join(tmpDir, 'raff-windows-x86_64.exe'), winBin);
+    fs.writeFileSync(path.join(tmpDir, 'Raff_0.5.0_x64-setup.exe'), winSetup);
+    fs.writeFileSync(path.join(tmpDir, 'delta-windows-x86_64-0.4.1-to-0.5.0.zst'), winDelta);
+    fs.writeFileSync(path.join(tmpDir, 'raff-linux-x86_64'), linBin);
+    fs.writeFileSync(path.join(tmpDir, 'raff_0.5.0_amd64.AppImage'), linAppImage);
+    fs.writeFileSync(path.join(tmpDir, 'delta-linux-x86_64-0.4.1-to-0.5.0.zst'), linDelta);
 
     const sha = (buf) => createHash('sha256').update(buf).digest('hex');
 
     // 1) Direct JS export verification
     const manifest = buildManifest({
-      version: 'v0.2.3',
-      repo: 'Mohaythem/your-ketab',
+      version: 'v0.5.0',
+      repo: 'Mohaythem/raff',
       dir: tmpDir,
       pubDate: '2026-12-25T18:00:00.000Z',
     });
 
-    assert.equal(manifest.version, '0.2.3');
+    assert.equal(manifest.version, '0.5.0');
     assert.equal(manifest.pub_date, '2026-12-25T18:00:00.000Z');
-    assert.equal(manifest.release_url, 'https://github.com/Mohaythem/your-ketab/releases/tag/v0.2.3');
+    assert.equal(manifest.release_url, 'https://github.com/Mohaythem/raff/releases/tag/v0.5.0');
 
     const win = manifest.platforms['windows-x86_64'];
     assert.ok(win, 'manifest must include windows-x86_64');
     assert.equal(win.sha256, sha(winBin));
     assert.equal(win.size, winBin.length);
-    assert.equal(win.binary_url, 'https://github.com/Mohaythem/your-ketab/releases/download/v0.2.3/your-ketab-windows-x86_64.exe');
-    assert.equal(win.installer_url, 'https://github.com/Mohaythem/your-ketab/releases/download/v0.2.3/Your.Ketab_0.2.3_x64-setup.exe');
-    assert.deepEqual(win.deltas['0.2.2'], {
-      url: 'https://github.com/Mohaythem/your-ketab/releases/download/v0.2.3/delta-windows-x86_64-0.2.2-to-0.2.3.zst',
+    assert.equal(win.binary_url, 'https://github.com/Mohaythem/raff/releases/download/v0.5.0/raff-windows-x86_64.exe');
+    assert.equal(win.installer_url, 'https://github.com/Mohaythem/raff/releases/download/v0.5.0/Raff_0.5.0_x64-setup.exe');
+    assert.deepEqual(win.deltas['0.4.1'], {
+      url: 'https://github.com/Mohaythem/raff/releases/download/v0.5.0/delta-windows-x86_64-0.4.1-to-0.5.0.zst',
       size: winDelta.length,
       sha256: sha(winDelta),
     });
@@ -342,10 +353,10 @@ test('scripts/make-manifest.mjs generates valid latest.json with deltas and exac
     assert.ok(lin, 'manifest must include linux-x86_64');
     assert.equal(lin.sha256, sha(linBin));
     assert.equal(lin.size, linBin.length);
-    assert.equal(lin.binary_url, 'https://github.com/Mohaythem/your-ketab/releases/download/v0.2.3/your-ketab-linux-x86_64');
-    assert.equal(lin.installer_url, 'https://github.com/Mohaythem/your-ketab/releases/download/v0.2.3/your-ketab_0.2.3_amd64.AppImage');
-    assert.deepEqual(lin.deltas['0.2.2'], {
-      url: 'https://github.com/Mohaythem/your-ketab/releases/download/v0.2.3/delta-linux-x86_64-0.2.2-to-0.2.3.zst',
+    assert.equal(lin.binary_url, 'https://github.com/Mohaythem/raff/releases/download/v0.5.0/raff-linux-x86_64');
+    assert.equal(lin.installer_url, 'https://github.com/Mohaythem/raff/releases/download/v0.5.0/raff_0.5.0_amd64.AppImage');
+    assert.deepEqual(lin.deltas['0.4.1'], {
+      url: 'https://github.com/Mohaythem/raff/releases/download/v0.5.0/delta-linux-x86_64-0.4.1-to-0.5.0.zst',
       size: linDelta.length,
       sha256: sha(linDelta),
     });
@@ -357,11 +368,11 @@ test('scripts/make-manifest.mjs generates valid latest.json with deltas and exac
       [
         path.join(rootDir, 'scripts/make-manifest.mjs'),
         '--version',
-        '0.2.3',
+        '0.5.0',
         '--tag',
-        'v0.2.3',
+        'v0.5.0',
         '--repo',
-        'Mohaythem/your-ketab',
+        'Mohaythem/raff',
         '--dir',
         tmpDir,
         '--out',

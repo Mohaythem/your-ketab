@@ -98,7 +98,7 @@ test('leaves.js realPage, pagesFor, fromFor, and startOf support turned RTL and 
 
 test('Settings panel includes Release Notes button opening GitHub releases with Tauri + browser fallback', () => {
   const panelJs = read('web/js/ui-panel.js');
-  assert.match(panelJs, /RELEASES_URL\s*=\s*'https:\/\/github\.com\/Mohaythem\/your-ketab\/releases'/);
+  assert.match(panelJs, /RELEASES_URL\s*=\s*'https:\/\/github\.com\/Mohaythem\/raff\/releases'/);
   assert.match(panelJs, /id="up-notes"[^>]*>Release Notes<\/button>/);
   assert.match(panelJs, /window\.__TAURI__\?\.opener\?\.openUrl/);
   assert.match(panelJs, /window\.open\(url,\s*'_blank',\s*'noopener'\)/);
@@ -112,7 +112,7 @@ test('find/worker.js degrades cleanly when optional catalogue corpora are absent
   assert.match(workerJs, /catch\s*(?:\([^)]*\))?\s*\{/, 'find/worker.js should handle missing optional assets gracefully');
 });
 
-test('Your Ketab UX invariants: panel light-dismiss, Recent in index, zoomed zone-hint guard, and empty shelf prune on delete', () => {
+test('Raff UX invariants: panel light-dismiss, Recent in index, zoomed zone-hint guard, and empty shelf prune on delete', () => {
   const panelJs = read('web/js/ui-panel.js');
   const fitJs = read('web/js/reader-fit.js');
   const mainJs = read('web/js/main.js');
