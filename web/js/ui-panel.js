@@ -17,7 +17,7 @@ import { folderHintOf, loadRecent } from './recent.js';
 import { $, DESKTOP, books, choose, esc, field, fill, slider, typing, clearing, wantsDesktop } from './ui-common.js';
 import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 
-const APP_VERSION = '0.4.0';
+const APP_VERSION = '0.4.1';
 const RELEASES_URL = 'https://github.com/Mohaythem/your-ketab/releases';
 const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
 const openExternalUrl = (url) => {
@@ -83,6 +83,7 @@ export class PanelUI {
     // light-dismiss #panel on outside click (matching popover behavior, while letting panel-toggle buttons handle toggling cleanly)
     document.addEventListener('pointerdown', (e) => {
       if (!this.panelMode) return;
+      if (performance.now() - (this._panelOpenedAt || 0) < 80) return;
       const t = e.target;
       if (!t || this.panel.contains(t)) return;
       if (t.closest && t.closest('#now-btn, #find-btn, #details-btn, #type-btn, #settings-btn, #dict-btn, #case-btn, #bar-name, #find-what, #win-drag, .win-btn, .pop, dialog, [role="dialog"], #toast')) return;
@@ -95,6 +96,7 @@ export class PanelUI {
     const inside = this.app.tabbing;
     this.closePopovers();
     this.panelMode = mode;
+    this._panelOpenedAt = performance.now();
     this.anew = null; // how it is shown again when what it shows has changed under it (something was taken back)
     this.panel.dataset.side = mode === 'index' || mode === 'book' || mode === 'bin' ? 'left' : 'right';
     this.panel.setAttribute('aria-label', name || 'About this book');
@@ -153,7 +155,7 @@ export class PanelUI {
          .map((m) => {
            const s = spineSize(app, m);
            const p = read(m);
-           return `<li><button type="button" data-id="${esc(m.id)}" class="${cur && cur.id === m.id ? 'here' : ''}"><span class="tick" aria-hidden="true">${ICON.check}</span><span class="sp" aria-hidden="true"><i class="cloth" data-kind="${bindingKind(m.look)}" style="--w:${s.w};--h:${s.h};--c:${m.look.cloth}"></i></span><span class="w"><b>${esc(m.title)}</b>${m.author ? `<small>${esc(m.author)}</small>` : ''}</span>${p ? `<span class="ring" style="--p:${p}" role="img" aria-label="${p} percent read"></span>` : ''}</button></li>`;
+           return `<li class="${m.missing ? 'book-missing-row' : ''}"><button type="button" data-id="${esc(m.id)}" class="${cur && cur.id === m.id ? 'here' : ''}"><span class="tick" aria-hidden="true">${ICON.check}</span><span class="sp" aria-hidden="true"><i class="cloth" data-kind="${bindingKind(m.look)}" style="--w:${s.w};--h:${s.h};--c:${m.look.cloth}"></i></span><span class="w"><b>${esc(m.title)}</b>${m.author ? `<small>${esc(m.author)}</small>` : ''}</span>${m.missing ? `<span class="badge-missing" aria-label="Missing file">Missing</span>` : p ? `<span class="ring" style="--p:${p}" role="img" aria-label="${p} percent read"></span>` : ''}</button>${m.missing ? `<button type="button" class="btn-locate" data-relink-id="${esc(m.id)}" title="Locate missing file">Locate…</button>` : ''}</li>`;
          })
          .join('')}</ul>
        <div id="to-bin" class="to-bin" hidden><button type="button" class="btn" data-act="bin" aria-label="Removed books" title="Removed books">${ICON.trash}<b></b></button></div>`,
@@ -293,6 +295,13 @@ export class PanelUI {
       app.removeBooks(gone);
     });
     list.addEventListener('click', (e) => {
+      const relink = e.target.closest('[data-relink-id]');
+      if (relink) {
+        e.stopPropagation();
+        const m = metas.find((x) => x.id === relink.dataset.relinkId);
+        if (m) app.relinkBook(m, { openAfter: true });
+        return;
+      }
       const b = e.target.closest('[data-id]');
       if (!b) return;
       const { id } = b.dataset;
@@ -356,10 +365,23 @@ export class PanelUI {
     }
     const tree = folders(app.metas, s.id, s.made);
     const nameOf = (id) => (app.shelves.find((x) => x.id === id) || {}).name || '';
+    const linked = app.linkedFolders && app.linkedFolders[s.id];
+    const linkedHtml =
+      linked && linked.path
+        ? `<section><div class="linked-folder"><div class="linked-path" title="${esc(linked.path)}"><span class="linked-ic" aria-hidden="true">${ICON.folder}</span><span class="quiet">${esc(linked.path)}</span></div><div class="linked-actions"><button type="button" class="btn" data-act="sync-folder" aria-label="Sync linked folder" title="Sync linked folder">${ICON.reset}<span>Sync</span></button><button type="button" class="btn" data-act="unlink-folder" aria-label="Unlink folder without removing books" title="Unlink folder">Unlink folder</button></div></div></section>`
+        : '';
+    const missingBooks = app.metas.filter((m) => m.shelf === s.id && m.missing).sort(byTitle);
+    const missingHtml = missingBooks.length
+      ? `<section class="shelf-missing"><h3>Missing files</h3><ul class="rows missing-rows">${missingBooks
+          .map((m) => `<li class="missing-row"><span class="w"><b>${esc(m.title)}</b>${m.externalPath ? `<small title="${esc(m.externalPath)}">${esc(m.externalPath)}</small>` : ''}</span><button type="button" class="btn-locate" data-relink-id="${esc(m.id)}" title="Locate missing file">Locate…</button></li>`)
+          .join('')}</ul></section>`
+      : '';
     const body = this.openPanel(
       'shelf',
       s.name,
       `<section><div class="card"><input id="f-shelf-name" value="${esc(s.name)}" aria-label="The shelf's name" autocomplete="off" enterkeyhint="done"></div></section>
+       ${linkedHtml}
+       ${missingHtml}
        ${tree.length ? `<section><h3>Folders</h3><div class="card tree">${tree.map((x, k) => `<div class="branch" style="--d:${x.depth}"><input data-k="${k}" value="${esc(x.name)}" placeholder="–" aria-label="${esc(x.path.join(', '))}: its name" autocomplete="off" enterkeyhint="done"><button type="button" class="n" data-go="${k}" aria-label="Go to ${esc(x.name)}">${x.count}${ICON.right}</button></div>`).join('')}</div></section>` : ''}
        <section><ul class="rows checks">${[...app.metas]
          .sort(byTitle)
@@ -396,6 +418,39 @@ export class PanelUI {
         await app.setBookShelf(m, c.checked ? s.id : null);
         const n = c.parentElement.querySelector('.n');
         if (n) n.remove();
+      }),
+    );
+    const syncBtn = body.querySelector('[data-act="sync-folder"]');
+    if (syncBtn) {
+      syncBtn.addEventListener('click', async () => {
+        syncBtn.disabled = true;
+        const label = syncBtn.querySelector('span');
+        if (label) label.textContent = 'Syncing…';
+        try {
+          await app.syncLinkedFolder(s.id, { silent: false });
+        } finally {
+          if (this.panelMode === 'shelf' && body.contains(syncBtn)) this.openShelfPanel(row);
+        }
+      });
+    }
+    const unlinkBtn = body.querySelector('[data-act="unlink-folder"]');
+    if (unlinkBtn) {
+      unlinkBtn.addEventListener('click', async () => {
+        await app.unlinkFolder(s.id);
+        if (this.panelMode === 'shelf') this.openShelfPanel(row);
+      });
+    }
+    body.querySelectorAll('.shelf-missing [data-relink-id]').forEach((btn) =>
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const m = app.metas.find((x) => x.id === btn.dataset.relinkId);
+        if (!m) return;
+        btn.disabled = true;
+        try {
+          await app.relinkBook(m, { openAfter: false });
+        } finally {
+          if (this.panelMode === 'shelf' && body.contains(btn)) btn.disabled = false;
+        }
       }),
     );
     ask(body, 'shelf', async () => {
@@ -659,7 +714,7 @@ export class PanelUI {
   }
 
   // ------------------------------------------------------------------ one book
-  async openDetails(meta) {
+  async openDetails(meta, { openAt = null } = {}) {
     if (!meta) return;
     const app = this.app;
     const reading = app.reader.isOpen && app.reader.meta && app.reader.meta.id === meta.id;
@@ -712,10 +767,15 @@ export class PanelUI {
     const { look } = meta;
     const go = spread ? `Go on reading at page ${nums.name(page)}` : 'Open the book';
 
+    const missingBanner = meta.missing
+      ? `<section class="missing-card"><div class="missing-head"><span class="badge-missing">Missing</span><span class="quiet">File not found on disk. Notes and bookmarks are safe.</span></div>${meta.externalPath ? `<p class="quiet missing-path" title="${esc(meta.externalPath)}">${esc(meta.externalPath)}</p>` : ''}<div class="missing-actions"><button type="button" class="btn main" data-act="relink">Locate file…</button><button type="button" class="btn" data-act="remove-missing">Remove</button></div></section>`
+      : '';
+
     const body = this.openPanel(
       'details',
       '',
       `<div class="this-book"><div id="d-cover"></div><div><h1>${esc(meta.title)}</h1>${meta.author ? `<p>${esc(meta.author)}</p>` : ''}</div></div>
+       ${missingBanner}
        <div class="goon">${reading ? '' : `<button type="button" class="btn main" data-act="open" aria-label="${go}" title="${go}">${ICON.open}${spread ? nums.name(page) : ''}</button>`}<div class="meter"><i style="width:${read({ ...meta, spread })}%"></i></div><span class="quiet">${reading ? `${nums.name(page)} / ` : ''}${reading ? nums.name(meta.pages) : meta.pages}</span></div>
        <div class="seg" role="tablist" style="margin-top:22px"${reading ? ' hidden' : ''}><button type="button" role="tab" data-tab="reading" aria-label="Contents and marks" title="Contents and marks">${ICON.index}</button><button type="button" role="tab" data-tab="book" aria-label="The book itself" title="The book itself">${ICON.book}</button></div>
        <div data-pane="reading">
@@ -738,7 +798,7 @@ export class PanelUI {
          ${!meta.text && meta.pages > 1 ? `<section><div class="line"><span>Read right to left</span><button type="button" class="switch" id="d-rtl" role="switch" aria-checked="${!!(meta.turned || meta.rtl)}" aria-label="Read this book right to left"></button></div></section>` : ''}
          ${meta.text ? `<section><button type="button" class="more" data-act="type">${ICON.type}<span>Type</span>${ICON.right}</button></section>` : ''}
          <section><h3>Paper</h3><div id="pe-book"></div><button type="button" class="btn" data-act="paper-lib"${meta.paper ? '' : ' hidden'}>Like the others</button></section>
-         <section><p class="quiet">${esc(meta.fileName || '')}<br>${bytes(meta.size)}, ${meta.turned || meta.pages} pages</p>
+         <section><div class="file-path-row"><p class="quiet" style="overflow-wrap:anywhere">${esc(meta.externalPath || meta.fileName || '')}<br>${bytes(meta.size)}, ${meta.turned || meta.pages} pages</p>${meta.externalPath || meta.linked ? `<button type="button" class="btn relink-subtle" data-act="relink-path">Locate file…</button>` : ''}</div>
            <div class="confirm" style="margin-top:12px"><button type="button" class="btn" data-act="export" aria-label="Export the PDF with its marks" title="Export the PDF with its marks" style="flex:1">${ICON.share}</button><div style="flex:1">${binRow('remove', 'Remove the book', 'Remove it, with its marks')}</div></div></section>
        </div>`,
     );
@@ -765,6 +825,35 @@ export class PanelUI {
         this.closePanel();
         app.openBookById(meta.id);
       });
+    const relinkBtn = q('[data-act="relink"]');
+    if (relinkBtn) {
+      relinkBtn.addEventListener('click', async () => {
+        relinkBtn.disabled = true;
+        try {
+          await app.relinkBook(meta, { openAfter: true, openAt });
+        } finally {
+          if (still()) relinkBtn.disabled = false;
+        }
+      });
+    }
+    const relinkPathBtn = q('[data-act="relink-path"]');
+    if (relinkPathBtn) {
+      relinkPathBtn.addEventListener('click', async () => {
+        relinkPathBtn.disabled = true;
+        try {
+          await app.relinkBook(meta, { openAfter: false });
+        } finally {
+          if (still()) relinkPathBtn.disabled = false;
+        }
+      });
+    }
+    const rmMissingBtn = q('[data-act="remove-missing"]');
+    if (rmMissingBtn) {
+      rmMissingBtn.addEventListener('click', () => {
+        this.closePanel();
+        app.removeBook(meta);
+      });
+    }
     body.addEventListener('click', this.goPage ??= (e) => {
       const b = e.target.closest('[data-page]');
       const p = b && parseInt(b.dataset.page, 10);

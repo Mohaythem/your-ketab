@@ -2567,3 +2567,176 @@ body[data-mode='reading'] #empty {
   width: 14px;
   height: 14px;
 }
+
+/* ------------------------------------------------------------------ linked folders & missing files */
+.badge-missing {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--flag);
+  background: color-mix(in srgb, var(--flag) 13%, transparent);
+}
+.linked-folder {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--fill);
+}
+.linked-path {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.linked-path .linked-ic {
+  flex: none;
+  color: var(--text2);
+}
+.linked-path .linked-ic svg {
+  width: 18px;
+  height: 18px;
+}
+.linked-path .quiet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.linked-actions {
+  display: flex;
+  gap: 8px;
+}
+.linked-actions .btn {
+  flex: 1;
+  height: 38px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+.linked-actions .btn svg {
+  width: 18px;
+  height: 18px;
+}
+.missing-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px !important;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--flag) 8%, var(--fill));
+}
+.missing-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.missing-path {
+  margin: 0;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.missing-actions {
+  display: flex;
+  gap: 8px;
+}
+.missing-actions .btn {
+  flex: 1;
+  height: 38px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+.book-missing-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.book-missing-row > [data-id] {
+  flex: 1;
+  min-width: 0;
+}
+.books.selecting .btn-locate {
+  display: none;
+}
+.btn-locate {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--flag) 14%, var(--fill));
+  color: var(--flag);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rows .btn-locate {
+  width: auto;
+  min-height: 30px;
+  padding: 0 10px;
+  gap: 0;
+}
+@media (hover: hover) {
+  .btn-locate:hover,
+  .rows .btn-locate:hover {
+    background: color-mix(in srgb, var(--flag) 24%, var(--fill));
+  }
+}
+.shelf-missing .missing-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+}
+.shelf-missing .missing-row .w {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.shelf-missing .missing-row .w b {
+  font-weight: 500;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shelf-missing .missing-row .w small {
+  font-size: 12px;
+  color: var(--text2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-path-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.file-path-row .quiet {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.relink-subtle {
+  flex: none;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
