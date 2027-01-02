@@ -17,7 +17,7 @@ import { folderHintOf, loadRecent } from './recent.js';
 import { $, DESKTOP, books, choose, esc, field, fill, slider, typing, clearing, wantsDesktop } from './ui-common.js';
 import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.4.0';
 const RELEASES_URL = 'https://github.com/Mohaythem/your-ketab/releases';
 const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
 const openExternalUrl = (url) => {
