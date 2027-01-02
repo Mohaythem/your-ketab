@@ -268,12 +268,14 @@ export class Reader {
     this.measureView();
     this.computeTexHeight();
 
-    const known = this.listKept().then((kept) => {
-      if (this.visit !== visit) return;
-      if (!kept.size) return;
-      this.heavy = true;
-      this.prefetchSpread(this.sTarget, 0); // (those there are, already)
-    });
+    const known = this.listKept()
+      .then((kept) => {
+        if (this.visit !== visit) return;
+        if (!kept.size) return;
+        this.heavy = true;
+        this.prefetchSpread(this.sTarget, 0); // (those there are, already)
+      })
+      .catch(() => {});
     Promise.all([this.bringDoc(), known])
       .then(([[doc, blob]]) => {
         if (!this.active || this.visit !== visit) return this.letDocsGo([doc], []);
@@ -281,7 +283,9 @@ export class Reader {
         this.docs = [doc];
         if (this.meta.missing) {
           this.meta.missing = false;
-          store.putBook(this.meta).catch(() => {});
+          if (!this.meta.external) store.putBook(this.meta).catch(() => {});
+          if (app.onBookRestored) app.onBookRestored(this.meta);
+          else if (app.ui && ['details', 'index', 'shelf'].includes(app.ui.panelMode)) app.ui.anew && app.ui.anew();
         }
         this.readText(doc);
         // Hire the off-thread painter in parallel without ever blocking initial page rendering
@@ -317,7 +321,8 @@ export class Reader {
           }
           return;
         }
-        app.ui.toast(err.message || 'Could not open this PDF.');
+        this.abortOpen();
+        app.ui.toast(err.message || 'Could not open this PDF.', 4000);
       });
 
     this.meta.openedAt = Date.now();
@@ -333,7 +338,7 @@ export class Reader {
   /** Its PDF document and raw file blob: [doc, blob]. */
   async bringDoc() {
     const extBlob = this.app.externalBlobs && this.app.externalBlobs.get(this.meta.id);
-    const blob = extBlob || (await store.getFile(this.meta.id));
+    const blob = extBlob || (await store.getFile(this.meta.id, this.meta && this.meta.externalPath));
     if (!blob) {
       const err = new Error('The PDF file for this book is missing.');
       err.code = 'FILE_MISSING';
@@ -468,20 +473,24 @@ export class Reader {
   /** `again`: only to be opened anew. */
   finishClose(again = false) {
     const app = this.app;
-    this.closeup.clear();
-    this.still.clear();
+    this.closeup && this.closeup.clear();
+    this.still && this.still.clear();
     this.lightBack(); // (or the next book would lie in light from below)
     this.releaseLeaves();
-    this.root.remove(this.model.group);
-    this.model.dress(null);
+    if (this.model) {
+      this.root.remove(this.model.group);
+      this.model.dress(null);
+    }
     this.sheets.length = 0;
     app.stage.strength = 1;
-    this.placeholder.dispose();
-    this.blankPaper.dispose();
-    for (const rec of this.pages.values()) rec.tex && rec.tex.dispose();
-    this.pages.clear();
-    this.carrier.clear();
-    renderQueue.cancelWhere((j) => j.key.startsWith(this.meta.id + ':'));
+    this.placeholder && this.placeholder.dispose();
+    this.blankPaper && this.blankPaper.dispose();
+    if (this.pages) {
+      for (const rec of this.pages.values()) rec.tex && rec.tex.dispose();
+      this.pages.clear();
+    }
+    this.carrier && this.carrier.clear();
+    if (this.meta) renderQueue.cancelWhere((j) => j.key.startsWith(this.meta.id + ':'));
     this.letDocsGo(this.docs, this.painters);
     this.docs = [];
     this.painters = [];
@@ -497,7 +506,7 @@ export class Reader {
     renderQueue.lanes = 1;
     if (app.reader === this) renderQueue.hold = null;
     pagestore.trim();
-    this.ink.dispose();
+    this.ink && this.ink.dispose();
     this.disposeMarkers();
     this.root.visible = false;
     app.shelf.hiddenEntry = null;

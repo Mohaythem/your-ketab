@@ -54,7 +54,7 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
     const normPath = normalizePath(extPath);
     if (normPath && (byPath.has(normPath) || freshPaths.has(normPath))) {
       skipped.push(rawEntry.name);
-      if (byPath.has(normPath)) already.push({ meta: await cameFrom(byPath.get(normPath), about), file: rawEntry });
+      if (byPath.has(normPath)) already.push({ meta: await cameFrom(byPath.get(normPath), about), file: rawEntry, externalPath: extPath });
       else twins.push({ meta: freshPaths.get(normPath), file: rawEntry, at: { addedAt: Date.now() + i, ...(order != null ? { order: order + i } : {}) } });
       continue;
     }
@@ -89,7 +89,7 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
         const fp = await printOf(buf);
         if (byPrint.has(fp) || fresh.has(fp)) {
           skipped.push(fileName);
-          if (byPrint.has(fp)) already.push({ meta: await cameFrom(byPrint.get(fp), about), file });
+          if (byPrint.has(fp)) already.push({ meta: await cameFrom(byPrint.get(fp), about), file, externalPath: extPath });
           else twins.push({ meta: fresh.get(fp), file, at: { addedAt: Date.now() + i, ...(order != null ? { order: order + i } : {}) } });
           continue;
         }
@@ -120,7 +120,7 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
       if (had && !(await sameFile(await store.getFile(had.id).catch(() => null), buf))) fp += `:${await digest(buf)}`;
       if (byPrint.has(fp) || fresh.has(fp)) {
         skipped.push(fileName);
-        if (byPrint.has(fp)) already.push({ meta: await cameFrom(byPrint.get(fp), about), file });
+        if (byPrint.has(fp)) already.push({ meta: await cameFrom(byPrint.get(fp), about), file, externalPath: extPath });
         else twins.push({ meta: fresh.get(fp), file, at: { addedAt: Date.now() + i, ...(order != null ? { order: order + i } : {}) } });
         continue;
       }

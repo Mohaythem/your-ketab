@@ -112,7 +112,8 @@ export function putBooks(books) {
   if (!books.length) return Promise.resolve();
   return tx(['books'], 'readwrite', (t) => {
     const s = t.objectStore('books');
-    for (const b of books) s.put(b);
+    for (const b of books) if (!b.lent) s.put(b);
+    commit(t);
   });
 }
 
@@ -125,6 +126,7 @@ export async function addBook(book, fileBlob, coverBlob, made = null) {
       t.objectStore('books').put(book);
       if (storeFile) t.objectStore('files').put({ id: book.id, blob: fileBlob, ...(made || {}) });
       if (coverBlob) t.objectStore('covers').put({ id: book.id, blob: coverBlob });
+      commit(t);
     });
   try {
     return await add();
@@ -150,20 +152,27 @@ export function dropFiles(prefix) {
   return tx(['files'], 'readwrite', (t) => void t.objectStore('files').delete(IDBKeyRange.bound(prefix, prefix + '\uffff')));
 }
 
-export async function getFile(id) {
+export async function getFile(id, fallbackPath = null) {
   const r = await tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id)));
   const blob = (r && r.blob) || (await oldFile(id))?.blob || undefined; // (one still being copied: read where it was kept)
   if (blob) return blob;
 
   const book = await getBook(id);
-  if (book && book.externalPath && isDesktopLinkedEnv()) {
+  const filePath = (book && book.externalPath) || fallbackPath || null;
+  if (filePath && isDesktopLinkedEnv()) {
     try {
-      const raw = await window.__TAURI__.core.invoke('read_file_bytes', { filePath: book.externalPath });
+      const raw = await window.__TAURI__.core.invoke('read_file_bytes', { filePath });
       if (raw == null) throw new Error('Empty file response');
-      const bytes = raw instanceof Uint8Array ? raw : raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw);
+      let bytes;
+      if (raw instanceof Uint8Array) bytes = raw;
+      else if (raw instanceof ArrayBuffer) bytes = new Uint8Array(raw);
+      else if (ArrayBuffer.isView(raw)) bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+      else if (Array.isArray(raw)) bytes = new Uint8Array(raw);
+      else throw new Error('Unexpected file response type');
+      if (bytes.byteLength === 0) throw new Error('Empty file response');
       return new Blob([bytes], { type: 'application/pdf' });
     } catch (err) {
-      throw createFileMissingError(book.externalPath, err);
+      throw createFileMissingError(filePath, err);
     }
   }
   return undefined;
@@ -217,7 +226,10 @@ export function getCover(id) {
 
 /** Something small, kept at once: what is only in localStorage may be lost when the app is closed a moment later. */
 export function putNote(name, note) {
-  return tx(['covers'], 'readwrite', (t) => void t.objectStore('covers').put({ id: `|${name}`, note }));
+  return tx(['covers'], 'readwrite', (t) => {
+    t.objectStore('covers').put({ id: `|${name}`, note });
+    commit(t);
+  });
 }
 export async function getNote(name) {
   const r = await tx(['covers'], 'readonly', (t) => reqP(t.objectStore('covers').get(`|${name}`)));

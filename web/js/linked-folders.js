@@ -7,8 +7,9 @@
  */
 export function normalizePath(p) {
   if (typeof p !== 'string') return '';
-  const trimmed = p.trim();
+  let trimmed = p.trim();
   if (!trimmed) return '';
+  if (/^(\\\\\?\\|\/\/\?\/)/.test(trimmed)) trimmed = trimmed.slice(4);
   const hadBackslash = trimmed.includes('\\');
   let out = trimmed.replace(/\\/g, '/').replace(/\/+/g, '/');
   const isWindows = hadBackslash || /^[a-zA-Z]:\//.test(out);
