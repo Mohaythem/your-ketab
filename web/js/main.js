@@ -1395,7 +1395,51 @@ class App {
     });
   }
 
-  pickFiles() {
+  async pickFiles() {
+    if (window.__TAURI__?.dialog?.open && window.__TAURI__?.core?.invoke) {
+      try {
+        const selected = await window.__TAURI__.dialog.open({
+          multiple: true,
+          directory: false,
+          filters: [{ name: 'Books', extensions: ['pdf', 'epub', 'txt', 'md'] }],
+        });
+        const paths = Array.isArray(selected) ? selected : selected ? [selected] : [];
+        if (!paths.length) return;
+        const files = [];
+        const restored = [];
+        const knownByPath = new Map(
+          this.metas.filter((m) => m.externalPath).map((m) => [normalizePath(m.externalPath), m]),
+        );
+        for (const filePath of paths) {
+          const existing = knownByPath.get(normalizePath(filePath));
+          if (existing) {
+            if (existing.missing) {
+              existing.missing = false;
+              restored.push(existing);
+            }
+            continue;
+          }
+          try {
+            files.push(await this.readDesktopFile(filePath));
+          } catch (err) {
+            console.warn('pickFiles read_file_bytes', filePath, err);
+          }
+          await yieldToFrame();
+        }
+        if (restored.length) {
+          await store.putBooks(restored).catch(() => {});
+          this.ui.toast(`Restored ${restored.length} book${restored.length === 1 ? '' : 's'}`, 2600);
+          if (['details', 'index', 'shelf'].includes(this.ui.panelMode)) this.ui.anew && this.ui.anew();
+          this.invalidate();
+        }
+        if (files.length) this.addFiles(files);
+        else if (!restored.length) this.ui.toast('Already in your library', 2200);
+      } catch (err) {
+        console.error('pickFiles', err);
+        this.ui.toast('Could not open files: ' + (err.message || err), 5000);
+      }
+      return;
+    }
     const input = document.getElementById('file-input');
     input.value = '';
     input.click();
@@ -1743,6 +1787,7 @@ class App {
           if (this.ui.panelMode === 'shelf' || this.ui.panelMode === 'index' || this.ui.panelMode === 'details') {
             this.ui.anew && this.ui.anew();
           }
+          this.invalidate();
         } else {
           const sName = this.shelfOf(shelfId)?.name || folderName;
           this.ui.toast(alreadyLinked ? 'Folder is up to date' : `Linked folder “${sName}”`, 2600);
@@ -1860,9 +1905,20 @@ class App {
               addedCount++;
             },
           });
-          // If an existing un-shelved book matched by fingerprint, place it on this shelf
+          // Auto-relink renamed/restored missing books on this shelf (or unshelved) matched by fingerprint
           for (const { meta } of res.known || []) {
-            if (!meta.shelf) {
+            if ((!meta.shelf || meta.shelf === shelf.id) && meta.missing === true) {
+              meta.shelf = shelf.id;
+              meta.shelfName = shelf.name;
+              meta.section = section;
+              meta.externalPath = filePath;
+              meta.linked = true;
+              meta.missing = false;
+              dirtyMetas.push(meta);
+              restoredCount++;
+              if (missingBookIds.includes(meta.id)) missingCount = Math.max(0, missingCount - 1);
+              await store.putBook(meta);
+            } else if (!meta.shelf) {
               meta.shelf = shelf.id;
               meta.shelfName = shelf.name;
               meta.section = section;
@@ -1924,7 +1980,9 @@ class App {
       target.missing = true;
       store.putBook(target).catch(() => {});
     }
-    this.ui.openDetails(target, { openAt });
+    requestAnimationFrame(() => {
+      this.ui.openDetails(target, { openAt });
+    });
     this.ui.toast('File not found on disk — locate it to continue reading', 4200);
   }
 
@@ -2039,6 +2097,12 @@ class App {
         let twice = res.twins.length;
         for (const { meta, file } of res.known) {
           const its = g.sectionOf.get(file) || null;
+          if (file.externalPath && (meta.missing || !meta.externalPath)) {
+            meta.externalPath = file.externalPath;
+            meta.linked = true;
+            meta.missing = false;
+            changed.push(meta);
+          }
           if (!meta.shelf) {
             meta.shelf = s.id;
             meta.shelfName = s.name;
@@ -2075,11 +2139,16 @@ class App {
       }
       if (linkedDir) {
         const normLinked = String(linkedDir).replace(/\\/g, '/').replace(/\/+$/, '');
+        const normPrefix = normalizePath(linkedDir) + '/';
         const dirName = (normLinked.split('/').filter(Boolean).pop() || '').replace(/:$/, '').toLowerCase();
+        const knownShelfId = this.metas.find(
+          (m) => m.shelf && m.externalPath && normalizePath(m.externalPath).startsWith(normPrefix) && this.shelfOf(m.shelf),
+        )?.shelf;
         const targetShelf =
           report.shelves.find((x) => x.name.toLowerCase() === dirName) ||
           report.shelves[0] ||
           (report.first && report.first.shelf && this.shelfOf(report.first.shelf)) ||
+          (knownShelfId && this.shelfOf(knownShelfId)) ||
           this.shelves.find((x) => x.name.toLowerCase() === dirName) ||
           null;
         if (targetShelf) await this.registerLinkedFolder(targetShelf.id, linkedDir);
@@ -2249,6 +2318,7 @@ class App {
     });
 
     c.addEventListener('pointerdown', (e) => this.onPointerDown(e));
+    c.addEventListener('contextmenu', (e) => this.onContextMenu(e));
     window.addEventListener('pointermove', (e) => this.onPointerMove(e));
     window.addEventListener('pointerup', (e) => this.onPointerUp(e));
     window.addEventListener('pointercancel', (e) => this.onPointerUp(e));
@@ -2286,6 +2356,16 @@ class App {
     // is Ctrl (⌘) really held? a pinch on a touchpad only says so (see wheelZoom)
     for (const type of ['keydown', 'keyup']) window.addEventListener(type, (e) => (this.ctrlDown = e.ctrlKey || e.metaKey), true);
     window.addEventListener('blur', () => (this.ctrlDown = false));
+    if (isDesktopLinkedEnv()) {
+      window.addEventListener('focus', () => {
+        if (this.reader.isOpen || this.importing) return;
+        if (!Object.keys(this.linkedFolders || {}).length) return;
+        const now = performance.now();
+        if (now - (this._lastFocusSyncAt || 0) < 4000) return;
+        this._lastFocusSyncAt = now;
+        this.syncAllLinkedFolders().catch((e) => console.warn('focus syncAllLinkedFolders', e));
+      });
+    }
     // (going away, it gives its graphics back, or an iPad may have none for the page that comes next; Safari may keep it for the way back: then it gets them again)
     window.addEventListener('pagehide', () => {
       this.saveNow();
@@ -2441,7 +2521,36 @@ class App {
     return new THREE.Vector2((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1);
   }
 
+  onContextMenu(e) {
+    e.preventDefault();
+    if (this.reader.isOpen || this.lexicon.on) return;
+    if (this.bookcase.on) {
+      const hit = this.bookcase.pick(e.clientX, e.clientY);
+      if (hit?.item?.meta) {
+        const meta = this.metas.find((m) => m.id === hit.item.meta.id) || hit.item.meta;
+        if (this.bookcase.t === 1) {
+          this.bookcase.found = meta.id;
+          this.bookcase.tend?.();
+          this.invalidate();
+        }
+        this.ui.openDetails(meta);
+      }
+      return;
+    }
+    const hit = this.shelf.pick(this.ndc(e.clientX, e.clientY));
+    if (!hit || !hit.entry || !hit.entry.meta) return;
+    const meta = this.metas.find((m) => m.id === hit.entry.meta.id) || hit.entry.meta;
+    if (hit.entry.row !== this.shelf.r) {
+      this.shelf.selectById(meta.id);
+    } else {
+      const i = this.shelf.entryIndex(hit.entry);
+      if (i >= 0 && i !== this.shelf.selected) this.shelf.select(i);
+    }
+    this.ui.openDetails(meta);
+  }
+
   onPointerDown(e) {
+    if (e.button === 2) return;
     if (this.lexicon.alone && this.ui.chromeHidden && e.clientY < 70) {
       this.woke = true;
       return this.ui.pokeChrome(); // (as over your own book, below)
@@ -2599,6 +2708,7 @@ class App {
   }
 
   onPointerUp(e) {
+    if (e.button === 2) return;
     if (this.forLexicon?.delete(e.pointerId)) return void (this.lexicon.on && this.lexicon.input('pointerUp', e));
     if (this.lens && this.lens.id === e.pointerId) {
       const l = this.lens;

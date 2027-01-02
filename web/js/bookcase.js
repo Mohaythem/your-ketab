@@ -1207,6 +1207,7 @@ export class Bookcase {
 
   // ------------------------------------------------------------------ by hand
   down(e) {
+    if (e.button === 2) return;
     // (a touch beside a name being written ends that, and does nothing else)
     if (this.endWriting(true) || performance.now() - (this.wroteAt ?? -1e4) < 80) return;
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
@@ -1292,6 +1293,7 @@ export class Bookcase {
     return { x: this.app.width * 0.62, y: (PITCH * this.k) / this.wpp };
   }
   up(e) {
+    if (e.button === 2) return;
     this.pointers.delete(e.pointerId);
     if (this.pinch) return this.pinchEnd(e.type === 'pointercancel');
     if (this.hand?.id === e.pointerId) {
