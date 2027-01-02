@@ -152,7 +152,7 @@ test('the 4 surgical Tauri v2 desktop hooks exist in web/js/main.js', () => {
   assert.match(mainJs, /window\.__TAURI__\?\.dialog\?\.open\s*&&\s*window\.__TAURI__\?\.core\?\.invoke/);
   assert.match(mainJs, /invoke\('scan_book_folder'/);
   assert.match(mainJs, /invoke\('read_file_bytes'/);
-  assert.match(mainJs, /this\.addFolder\(files,\s*\(f\)\s*=>\s*pathMap\.get\(f\)\)/);
+  assert.match(mainJs, /this\.addFolder\(files,\s*\(f\)\s*=>\s*pathMap\.get\(f\)(?:,\s*\{[^}]*\})?\)/);
 
   // 4) Your Ketab backup branding while preserving font names & localStorage keys
   assert.match(mainJs, /giveFile\(file,\s*'Your Ketab'\)/);
