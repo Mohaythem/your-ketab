@@ -96,5 +96,5 @@ test('the library, its pages, its texts and a backup are kept under the names us
   assert.match(text('web/js/textstore.js'), /const NAME = 'folio-text'/);
   assert.match(text('web/js/main.js'), /localStorage\.getItem\('folio\.' \+ key\)/);
   assert.match(text('web/js/recent.js'), /RECENT_KEY = 'folio\.recentFiles'/);
-  assert.match(text('web/js/backup.js'), /`Your Ketab \$\{day\}\.zip`/);
+  assert.match(text('web/js/backup.js'), /`Raff \$\{day\}\.zip`/);
 });
