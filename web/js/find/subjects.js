@@ -4,6 +4,9 @@
 import { fold } from './words.js';
 
 export const SUBJECTS = { n: 'Novels', s: 'Short stories', c: 'Crime', f: 'Science fiction & fantasy', a: 'Adventure', l: 'Romance', o: 'Historical novels', u: 'Humour', k: 'For children', p: 'Poetry', d: 'Drama', g: 'Myths & folklore', h: 'Philosophy', r: 'Religion', i: 'History', b: 'Biography', t: 'Travel', e: 'Essays, letters & speeches', w: 'Politics & society', x: 'Science', m: 'Medicine & psychology', y: 'Nature', v: 'Art & architecture', q: 'Music', j: 'Language & reference', z: 'Crafts & technology', J: 'Magazines' };
+/** A book of several kinds is, above all, of the first of these. */
+export const FIRST = 'cfknsoalgudpqvmyxztbhriwejJ';
+export const mainOf = (sub) => [...(sub || '')].sort((a, b) => FIRST.indexOf(a) - FIRST.indexOf(b))[0] || null;
 export const ERAS = { anc: 'Antiquity', med: 'Middle Ages', c15: '15th–16th century', c17: '17th century', c18: '18th century', c19: '19th century', c20: '20th century' };
 const SPANS = [['anc', -3000, 600], ['med', 600, 1400], ['c15', 1400, 1600], ['c17', 1600, 1700], ['c18', 1700, 1800], ['c19', 1800, 1900], ['c20', 1900, 2100]];
 
@@ -19,6 +22,13 @@ export function erasOf(b, d, active = false) {
     const n = Math.min(to, z) - Math.max(from, a);
     return n >= 15 || (n >= 0 && n >= 0.45 * long);
   }).map(([k]) => k);
+}
+
+/** The one of them most of their work fell in. */
+export function mostOf(b, d, active = false) {
+  const from = active ? b ?? d : b !== null ? b + 20 : d - 40;
+  const to = Math.max(from + 1, active ? d ?? b : Math.min(d ?? 9999, (b ?? d - 60) + 70));
+  return SPANS.map(([k, a, z]) => [k, Math.min(to, z) - Math.max(from, a)]).sort((x, y) => y[1] - x[1])[0][0];
 }
 
 const ANCIENT = {

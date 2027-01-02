@@ -52,8 +52,9 @@ function wander(x) {
 // ------------------------------------------------------------------ what they share
 /**
  * off → starting → on → ending → out → off. `level` is the light's own envelope (0 … 1), `dim` how far the room has gone
- * over to its mood. Subclasses: step(dt) and, for one that stands somewhere, `foot` (its radius, cm) and `rise` (how
- * high its light is over that); far ones give `from`, the direction they shine from, and `far`, how far off (cm).
+ * over to its mood. Subclasses: step(dt) and, for one that stands somewhere, `foot` (its radius, cm), `girth` (half its
+ * width where it is widest) and `rise` (how high its light is over its foot); far ones give `from`, the direction they
+ * shine from, and `far`, how far off (cm).
  */
 export class Light {
   constructor(app, id) {
@@ -201,7 +202,7 @@ export const CANDLE = { full: 10.5, end: 1.6, socket: 2.3, wick: 1.0 };
 export class Candle extends Light {
   constructor(app) {
     super(app, 'candle');
-    Object.assign(this, { startTime: 1.2, endTime: 1.8, outTime: 4.6, foot: 5.6, size: 1.1, night: 0.1, tint: [1.0, 0.95, 1.03], usual: 1000, shelfK: 0.58 });
+    Object.assign(this, { startTime: 1.2, endTime: 1.8, outTime: 4.6, foot: 5.6, girth: 5.6, size: 1.1, night: 0.1, tint: [1.0, 0.95, 1.03], usual: 1000, shelfK: 0.58 });
     this.flame = new Flame(1);
     this.tall = CANDLE.full; // cm of candle left
     this.fire = 0; // the flame's size, 0 … about 1
@@ -241,7 +242,7 @@ export class Candle extends Light {
 export class OilLamp extends Light {
   constructor(app) {
     super(app, 'oil');
-    Object.assign(this, { startTime: 1.6, endTime: 2, outTime: 3.4, foot: 5.2, rise: 13, size: 1.4, night: 0.11, tint: [0.98, 0.95, 1.06], usual: 1300, shelfK: 0.6 });
+    Object.assign(this, { startTime: 1.6, endTime: 2, outTime: 3.4, foot: 5.2, girth: 6, rise: 13, size: 1.4, night: 0.11, tint: [0.98, 0.95, 1.06], usual: 1300, shelfK: 0.6 });
     this.flame = new Flame(0.22);
     this.fire = 0;
     this.smoke = -1;
@@ -273,7 +274,7 @@ export class OilLamp extends Light {
 export class DeskLamp extends Light {
   constructor(app) {
     super(app, 'desk');
-    Object.assign(this, { startTime: 0.5, outTime: 0.6, foot: 6, rise: 19.7, size: 5, night: 0.1, tint: [0.94, 0.97, 1.08], usual: 2600, shelfK: 0.42 });
+    Object.assign(this, { startTime: 0.5, outTime: 0.6, foot: 6, girth: 10, rise: 19.7, size: 5, night: 0.1, tint: [0.94, 0.97, 1.08], usual: 2600, shelfK: 0.42 });
     this.cone = { dir: new THREE.Vector3(0, -1, 0), out: 0.2, in: 0.62, shelf: [0.2, 0.62], table: [0.7, 0.93] }; // (beside the book it hangs higher: its pool ends on the table)
   }
   sole = [6, 0, 0.9, 6];

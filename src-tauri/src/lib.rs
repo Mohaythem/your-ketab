@@ -57,6 +57,49 @@ fn take_pending_open_files(state: State<'_, PendingOpenFiles>) -> Vec<String> {
     state.take()
 }
 
+fn validate_external_url(url: &str) -> Result<&str, String> {
+    let trimmed = url.trim();
+    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        Ok(trimmed)
+    } else {
+        Err("only http(s) URLs are allowed".to_string())
+    }
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let url = validate_external_url(&url)?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("failed to open URL: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("failed to open URL: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("failed to open URL: {e}"))?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err("opening external URLs is not supported on this platform".to_string())
+}
+
 #[tauri::command]
 fn get_app_info(db: State<'_, Database>) -> AppInfo {
     AppInfo {
@@ -291,6 +334,7 @@ pub fn run() {
             check_for_update,
             install_update,
             take_pending_open_files,
+            open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Your Ketab");
@@ -363,5 +407,20 @@ mod tests {
             vec!["/tmp/first.pdf".to_string(), "/tmp/second.epub".to_string()]
         );
         assert!(pending.take().is_empty());
+    }
+
+    #[test]
+    fn validate_external_url_allows_only_http_schemes() {
+        assert_eq!(
+            validate_external_url(" https://github.com/Mohaythem/your-ketab/releases "),
+            Ok("https://github.com/Mohaythem/your-ketab/releases")
+        );
+        assert_eq!(
+            validate_external_url("http://example.com/notes"),
+            Ok("http://example.com/notes")
+        );
+        assert!(validate_external_url("file:///C:/Windows/System32/calc.exe").is_err());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("").is_err());
     }
 }

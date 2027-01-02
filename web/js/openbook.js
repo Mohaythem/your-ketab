@@ -345,6 +345,7 @@ export class OpenBook {
     yield* this.field.steps(rig);
     for (const p of this.pieces) if (p !== this.hollow) yield* p.light(bulk, rig, glow);
     this.against(rig);
+    this.lit = (this.lit || 0) + 1; // (still.js)
     for (const p of this.pieces) if (p !== this.hollow) p.spread();
     // down in the hollow the light goes out quickly
     const H = this.hollow;

@@ -19,33 +19,39 @@ import { seedOf } from './years.js';
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 // ------------------------------------------------------------------ folders in folders
+const NEWS = 'shelf:new'; // (arrange.js)
 const newNode = (name, up, more = {}) => ({ name, up, kids: [], books: [], count: 0, key: up ? `${up.key}\n${name}` : '', ...more });
 
 /** The library as the table has it: your shelves and their folders, or the sections of the one row. → its root */
 export function treeOf(shelf) {
-  const root = newNode('', null);
+  const root = newNode('', null, { place: { shelfId: null, path: [] } });
   const rows = shelf.rows.filter((r) => r.entries.length || r.shelfId);
   const one = rows.length === 1 && !rows[0].shelfId;
+  const mine = shelf.app?.group === 'shelves'; // (else they stand by what they are about, say: nothing can be put there)
   for (const row of rows) {
     const metas = row.entries.map((e) => e.meta);
     if (shelf.mode === 'case' && !one) {
-      const n = newNode(row.label, root, { key: `\n${row.key}`, row: row.key });
+      const n = newNode(row.label, root, { key: `\n${row.key}`, row: row.key, place: row.key === NEWS || !mine ? null : { shelfId: row.shelfId || null, path: [] }, fresh: row.key === NEWS });
       root.kids.push(n);
       const known = new Map([['', n]]);
-      for (const m of metas) {
+      const nodeAt = (parts) => {
         let at = n;
         let way = '';
-        for (const p of row.shelfId ? partsOf(m.section) : []) {
+        for (const p of parts) {
           way += `\n${p}`;
           if (!known.has(way)) {
-            const k = newNode(p, at, { row: row.key });
+            const k = newNode(p, at, { row: row.key, place: at.place && { shelfId: row.shelfId, path: [...at.place.path, p] } });
             at.kids.push(k);
             known.set(way, k);
           }
           at = known.get(way);
         }
-        at.books.push(m);
-      }
+        return at;
+      };
+      if (!mine && row.sections) for (const s of row.sections) nodeAt([s.label]).books.push(...metas.slice(s.from, s.to));
+      else for (const m of metas) nodeAt(row.shelfId ? partsOf(m.section) : []).books.push(m);
+      // (folders somebody has made and put nothing into yet)
+      for (const x of shelf.app?.shelves.find((s) => s.id === row.shelfId)?.made || []) nodeAt(partsOf(x));
     } else if (row.sections && row.sections.length > 1) {
       for (const s of row.sections) root.kids.push(newNode(s.label, root, { row: row.key, books: metas.slice(s.from, s.to) }));
     } else root.books = metas;
@@ -76,11 +82,12 @@ export function homeOf(root, id) {
   }
   return null;
 }
-/** A folder with nothing in it but one folder is told with that one. → { node, name } */
-function chain(n) {
+/** A folder with nothing in it but one folder is told with that one. → { node, name, top (the first of them) } */
+function chain(top) {
+  let n = top;
   const names = [bare(n.name)];
   while (!n.books.length && n.kids.length === 1) names.push(bare((n = n.kids[0]).name));
-  return { node: n, name: names.join(' › ') };
+  return { node: n, name: names.join(' › '), top };
 }
 /** Do the books that lie in this folder itself stand in that one's bookcase, where they can be seen? */
 export function seenIn(n, home) {
@@ -106,30 +113,62 @@ export function caseFor(home) {
 
 // ------------------------------------------------------------------ what goes where
 const GAP = 0.16; // between two books
+const SLIP = 1.3; // how high the slips are that look out of new books
 const SIDE = 2.2; // before the first
 const END = 1.6; // after the last
 const LEAD = 1.3; // before a card between two runs of books
-const boxWide = (count) => Math.min(16, 8.2 + Math.sqrt(count) * 1.35);
+export const boxWide = (count) => Math.min(16, 8.2 + Math.sqrt(count) * 1.35);
 const MANY = 18; // so many books in a folder of a folder go into a box
 
 export const sizeOf = (app, m) => bookDims(m.pages, m.aspect, app.paperFor(m).calRel, fromOf(m));
 
+/** A book by itself, as a thing on a board. */
+export function loneItem(app, meta) {
+  const d = sizeOf(app, meta);
+  return { kind: 'book', meta, d, x: SIDE, w: d.T * S, more: 0 };
+}
+
+/** A strip so wide is on a card that has nothing behind it yet: it takes that much of the board. */
+const bareCard = (name) => (setStrip(name, '', STRIP)?.wide || 12) + 1.2;
+
+/** The books read last, as many as a board has room for: where several shelves stand, a first board shows them once more. null: too few to be worth it. */
+export function lately(app, node, wide) {
+  const all = [];
+  const each = (n) => (all.push(...n.books), n.kids.forEach(each));
+  each(node);
+  if (all.length < 12) return null;
+  let room = wide - SIDE - END - (wide > 45 ? 13.6 : 0);
+  const out = [];
+  for (const m of all.filter((x) => x.openedAt).sort((a, b) => b.openedAt - a.openedAt)) {
+    room -= sizeOf(app, m).T * S + GAP;
+    if (room < 0 || out.length === 14) break;
+    out.push(m);
+  }
+  return out.length > 2 ? out : null;
+}
+
 /**
- * node → [{ items: [{ kind: 'book' | 'mark' | 'box', x, w, … }] }], from the top. wide: the boards'; few: how many can be seen at once. A mark
- * is a card (marks.js): level 0 before each folder, 1 before the folders in it.
+ * node → [{ items: [{ kind: 'book' | 'mark' | 'box', x, w, … }] }], from the top. wide: the boards'; few: how many can be seen at once; faces: the
+ * books that show their covers now (they go on doing so); late: books to stand on a first board of their own, a second time. A mark is a card
+ * (marks.js): level 0 before each folder, 1 before the folders in it; `top`: the folder it is all of (a card may tell several, one in the other).
  */
-export function plan(app, node, { wide, few }) {
+export function plan(app, node, { wide, few, faces = null, late = null }) {
   const runs = [];
+  if (late) runs.push({ name: 'Lately', node: null, late: true, items: late.map((meta) => ({ meta, late: true })) });
   if (node.books.length) runs.push({ name: '', node, items: node.books.map((meta) => ({ meta })) });
   for (const k of node.kids) {
     const { node: n, name } = k.kids.length === 1 && !k.kids[0].kids.length ? { node: k, name: bare(k.name) } : chain(k);
     const items = n.books.map((meta) => ({ meta }));
     for (const g of n.kids) {
       const c = chain(g);
-      if (c.node.kids.length || c.node.count > MANY) items.push({ kind: 'box', node: c.node, name: c.name, count: c.node.count, w: boxWide(c.node.count) });
-      else c.node.books.forEach((meta, i) => items.push({ meta, slip: i ? null : c.name, in: c.node }));
+      if (c.node.kids.length || c.node.count > MANY) items.push({ kind: 'box', node: c.node, top: g, name: c.name, count: c.node.count, w: boxWide(c.node.count) });
+      else if (!c.node.count) items.push({ kind: 'none', slip: c.name, of: c.name, in: c.node, top: g, w: bareCard(c.name) });
+      else c.node.books.forEach((meta, i) => items.push({ meta, slip: i ? null : c.name, of: c.name, in: c.node, top: g }));
     }
-    runs.push({ name, node: n, items });
+    if (!items.length) items.push({ kind: 'none', w: bareCard(name) });
+    // (books that have no place yet: a card with a box to tick, and from those that Folio knows a place for a slip looks out)
+    if (k.fresh) for (const it of items) if (it.meta && (it.tip = app.tipOf(it.meta))) it.tipSet = setStrip('', it.tip, SLIP);
+    runs.push({ name, node: n, top: k, items, ...(k.fresh ? { sub: 'sorts itself', tick: app.byItself } : {}) });
   }
   for (const r of runs)
     for (const it of r.items) {
@@ -150,18 +189,26 @@ export function plan(app, node, { wide, few }) {
     const room = () => wide - END - b.x - (b.books ? spare : 0);
     for (const r of runs) {
       const all = r.items.reduce((s, it) => s + it.w + GAP + (it.slip ? LEAD : 0) + (it.kind === 'box' ? 1.4 : 0), 0);
-      if (b && share && b.items.length && b.x + 4 + Math.max(all, 9) < wide - END - spare) b.x = Math.max(b.x + 4, (b.from || 0) + 13);
+      if (b && share && !b.late && b.items.length && b.x + 4 + Math.max(all, 9) < wide - END - spare) b.x = Math.max(b.x + 4, (b.from || 0) + 13);
       else fresh();
       b.from = b.x;
-      if (r.name) b.items.push({ kind: 'mark', level: 0, name: r.name, node: r.node, x: b.x, w: 0.12, run: r });
+      b.late = !!r.late;
+      if (r.name) b.items.push({ kind: 'mark', level: 0, name: r.name, sub: r.sub, tick: r.tick, node: r.node, top: r.top, x: b.x, w: 0.12, run: r });
+      let slip = 0; // (so far the last slip reaches)
       for (const it of r.items) {
-        const first = !b.items.some((x) => x.kind !== 'mark');
-        const lead = (it.slip || it.kind === 'box') && !first ? LEAD : it.slip ? 0.2 : 0;
-        if (!first && lead + it.w > room()) fresh();
-        else b.x += lead;
-        if (it.slip) b.items.push({ kind: 'mark', level: 1, name: it.slip, node: it.in, x: b.x, w: 0.12, run: r });
+        const first = !b.items.some((x) => x.kind !== 'mark') && b.x < b.from + 0.1;
+        const lead = it.tipSet && slip > b.x ? slip - b.x + 0.5 : (it.slip || it.kind === 'box') && !first ? LEAD : it.slip ? 0.2 : 0;
+        if (!first && lead + (it.tipSet ? Math.max(it.w, it.tipSet.wide) : it.w) > room()) {
+          fresh();
+          slip = 0;
+          // (it goes on here: that is said, too)
+          const name = it.of || r.name;
+          if (name && !it.slip) b.items.push({ kind: 'mark', level: 0, name: `${name} …`, node: it.in || r.node, top: it.in ? it.top : r.top, x: b.x, w: 0.12, run: r, more: true });
+        } else b.x += lead;
+        if (it.slip) b.items.push({ kind: 'mark', level: 1, name: it.slip, node: it.in, top: it.top, x: b.x, w: 0.12, run: r });
         else if (!b.items.length) b.x = SIDE;
-        b.items.push({ ...it, x: b.x, run: r });
+        if (it.kind !== 'none') b.items.push({ ...it, x: b.x, run: r });
+        if (it.tipSet) slip = b.x + it.tipSet.wide;
         b.x += it.w + (it.kind === 'box' ? 0.2 : GAP);
         if (it.kind === 'book') b.books++;
       }
@@ -173,11 +220,11 @@ export function plan(app, node, { wide, few }) {
   // one book on a board shows its cover: the one read last, or (none read yet) one of them
   boards.forEach((b, i) => {
     b.wide = wide;
-    b.two = b.items.some((it) => it.kind === 'mark' && it.level);
-    const can = b.items.filter((it) => it.kind === 'book' && b.x + it.more < wide - END);
+    b.two = b.items.some((it) => (it.kind === 'mark' && it.level) || it.tipSet);
+    const can = b.items.filter((it) => it.kind === 'book' && b.x + it.more < wide - END && !b.items.some((o) => o.tipSet));
     if (!can.length) return;
     const read = can.filter((it) => it.meta.openedAt).sort((p, q) => q.meta.openedAt - p.meta.openedAt)[0];
-    turn(b, read || can[Math.min(can.length - 1, [2, 0, 1, 1][i % 4])], 1);
+    turn(b, can.find((it) => faces?.has(it.meta.id)) || read || can[Math.min(can.length - 1, [2, 0, 1, 1][i % 4])], 1);
   });
   return boards;
 }
@@ -191,7 +238,7 @@ function turn(b, it, way) {
 }
 /** This one shows its cover instead (it is in front on the table). Whether anything changed. */
 export function showCover(b, id) {
-  const it = b.items.find((x) => x.meta && x.meta.id === id);
+  const it = !b.late && b.items.find((x) => x.meta && x.meta.id === id);
   const was = b.items.find((x) => x.face);
   if (!it || it === was) return false;
   if (b.x - (was ? was.more : 0) + it.more > b.wide - END) return false;
@@ -205,7 +252,7 @@ export function showCover(b, id) {
 class Mass {
   constructor() {
     for (const k of ['pos', 'nor', 'uv', 'occ', 'col', 'at', 'age', 'kind', 'cords', 'idx']) this[k] = [];
-    this.parts = []; // what each piece of idx belongs to: [thing, from, to]
+    this.parts = []; // what each piece of idx belongs to: [thing, from, to, and its corners: from, to]
   }
   get n() {
     return this.occ.length;
@@ -236,9 +283,9 @@ class Mass {
   }
   /** What comes now belongs to this. */
   of(thing, make) {
-    const from = this.idx.length;
+    const [from, corner] = [this.idx.length, this.n];
     make();
-    this.parts.push([thing, from, this.idx.length]);
+    this.parts.push([thing, from, this.idx.length, corner, this.n]);
   }
   geometry() {
     const g = new THREE.BufferGeometry();
@@ -249,6 +296,8 @@ class Mass {
 }
 const NO = [[0, 0], [0, 0], [0, 0], [0, 0]];
 const BRASS = new THREE.Color(0xc9a05a);
+const INSIDE = new THREE.Color(0x14100c);
+const SLIPS = new THREE.Color('#f7f3e8');
 const BOXES = ['#5d2a27', '#2b453d', '#2c3a55', '#5b4a2c', '#433350', '#37452b'].map((c) => new THREE.Color(c));
 const hashOf = (s) => [...s].reduce((a, c) => (Math.imul(a, 31) + c.charCodeAt(0)) >>> 0, 7);
 
@@ -261,7 +310,7 @@ function shutBook(to, app, it, at, spine, cover) {
   const { look } = meta;
   const r = app.paperFor(meta);
   const cloth = new THREE.Color(look.cloth);
-  const kind = bindingKind(look) === 'leather' ? 1 : 0;
+  const kind = { leather: 1, paper: 2 }[bindingKind(look)] || 0;
   const age = [r.worn, r.settings.age, seedOf(meta)];
   const gilt = r.edge === 'gilt';
   const paper = gilt ? new THREE.Color(0.86, 0.6, 0.24) : PAGE_EDGE.clone().multiply(r.edgeColor);
@@ -359,8 +408,60 @@ function printed(cv, w, h) {
   return { data, width: w, height: h };
 }
 
+/** What has been drawn is kept for a while: a book that is carried to another board stands there at once as it is. */
+const DRAWN = 24e6; // bytes
+const drawn = new Map();
+let held = 0;
+function kept(key, make) {
+  let p = drawn.get(key);
+  if (p) drawn.delete(key);
+  else if (!(p = make())) return p;
+  else held += p.data.length;
+  drawn.set(key, p);
+  for (const [k, old] of drawn) {
+    if (held < DRAWN || old === p) break;
+    drawn.delete(k);
+    held -= old.data.length;
+  }
+  return p;
+}
+/** All that a book looks like from outside, in a line: as long as that is the same, so is its picture. */
+export function looksOf(app, m) {
+  const r = app.paperFor(m);
+  return [m.id, m.title, m.author, m.pages, (m.aspect || 0).toFixed(4), !!m.rtl, fromOf(m), JSON.stringify(m.look), JSON.stringify(r.settings), (r.worn || 0).toFixed(2), app.bookcase?.turned.get(m.id) || 0].join('|');
+}
+/** … and a board with what stands on it: two that say the same are the same. */
+export const printOf = (app, b) => `${b.two ? 2 : 1}${b.late ? 'l' : ''}/${b.items.map((it) => `${it.x.toFixed(2)}:${it.kind === 'book' ? `${it.face ? 'f' : 's'}${it.tip || ''}${looksOf(app, it.meta)}` : `${it.kind}${it.level ?? ''}${it.name}${it.count ?? ''}${it.tick ?? ''}`}`).join('/')}`;
+/** What a thing in the bookcase is, wherever it stands there: a book, a folder's card or box. */
+export const keyOf = (it) => (it.meta ? `${it.late ? 'late' : 'book'} ${it.meta.id}` : `${it.kind}${it.more ? '…' : ''} ${it.node ? it.node.key : it.name}`);
+
 const CAPS = '"Folio Caps", "Folio Serif", Georgia, serif';
-/** The paper label on a box. */
+const ruler = document.createElement('canvas').getContext('2d');
+/** How a name is set on a label so large (cm): { fs, lines, y (the first line, from above) }. */
+export function labelSet(name, w, h) {
+  const wide = (t, fs) => ((ruler.font = `400 100px ${CAPS}`), (ruler.measureText(t).width / 100) * fs);
+  let fs = 1.72;
+  const wrap = () => {
+    const lines = [];
+    let s = '';
+    for (const q of name.split(' ')) {
+      if (s && wide(`${s} ${q}`, fs) > w - 0.89) {
+        lines.push(s);
+        s = q;
+      } else s = `${s} ${q}`.trim();
+    }
+    lines.push(s);
+    return lines;
+  };
+  let lines = wrap();
+  while ((lines.length > 3 || lines.some((l) => wide(l, fs) > w - 0.79)) && fs > 0.46) {
+    fs *= 0.93;
+    lines = wrap();
+  }
+  if (lines.length > 2) fs *= 0.9;
+  return { fs, lines, y: h * 0.4 - ((lines.length - 1) * fs * 1.06) / 2 + fs * 0.3 };
+}
+/** The paper label on a box. count null: its name is just being written, on the screen before it. */
 function cardPicture(name, count, w, h) {
   const px = 56;
   const cv = document.createElement('canvas');
@@ -375,42 +476,21 @@ function cardPicture(name, count, w, h) {
   g.strokeRect(17, 17, cv.width - 34, cv.height - 34);
   g.lineWidth = 1.5;
   g.strokeRect(25, 25, cv.width - 50, cv.height - 50);
+  if (count == null) return cv;
   g.fillStyle = '#2b2520';
   g.textAlign = 'center';
-  let fs = 1.72 * px;
-  const wrap = () => {
-    const lines = [];
-    let s = '';
-    g.font = `400 ${fs}px ${CAPS}`;
-    for (const q of name.split(' ')) {
-      if (s && g.measureText(`${s} ${q}`).width > cv.width - 50) {
-        lines.push(s);
-        s = q;
-      } else s = `${s} ${q}`.trim();
-    }
-    lines.push(s);
-    return lines;
-  };
-  let lines = wrap();
-  while ((lines.length > 3 || lines.some((l) => g.measureText(l).width > cv.width - 44)) && fs > 26) {
-    fs *= 0.93;
-    lines = wrap();
-  }
-  if (lines.length > 2) {
-    fs *= 0.9;
-    g.font = `400 ${fs}px ${CAPS}`;
-  }
-  const y = cv.height * 0.4 - ((lines.length - 1) * fs * 1.06) / 2 + fs * 0.3;
-  lines.forEach((l, k) => g.fillText(l, cv.width / 2, y + k * fs * 1.06));
+  const { fs, lines, y } = labelSet(name, w, h);
+  g.font = `400 ${fs * px}px ${CAPS}`;
+  lines.forEach((l, k) => g.fillText(l, cv.width / 2, (y + k * fs * 1.06) * px));
   g.font = `400 ${1.25 * px}px "Folio Serif", Georgia, serif`;
   g.globalAlpha = 0.6;
   g.fillText(String(count), cv.width / 2, cv.height * 0.88);
   return cv;
 }
 
-const BOX = { h: 20.2, d: 14.5, lid: 0.8 };
+export const BOX = { h: 20.2, d: 14.5, lid: 0.8, label: [1.3, 5.5, 2.6, 7.2] }; // (its label: so far in and up, so much narrower than the box, so high)
 /** Where the strips of the cards are: over the books, those of the folders over those of the folders in them. */
-const stripAt = (b, it) => (it.level ? 18.95 : b.two ? 20.65 : 19.15);
+export const stripAt = (b, it) => (it.level ? 18.95 : b.two ? 20.65 : 19.15);
 
 /** How high it stands along a board (0 … 1 of the way to the next), evened out over 1, 3 and 8 cm: niche.js. */
 export function heightsOf(b, wide) {
@@ -462,11 +542,12 @@ export class Board {
       if (it.kind === 'mark') {
         // (as much of its name as there is room for before the next like it)
         const next = b.items.find((o) => o.kind === 'mark' && o.x > it.x + 0.5 && (o.level === it.level || (!it.level && !o.level)));
-        const free = (next ? next.x : wide - 0.8) - it.x - 0.4;
-        it.set = setStrip(it.name, '', STRIP, free) || setShort(it.name, STRIP, free);
+        const free = it.blank ? 90 : (next ? next.x : wide - 0.8) - it.x - 0.4;
+        it.set = (it.sub && setStrip(it.name, it.sub, STRIP, free, it.tick)) || setStrip(it.name, '', STRIP, free) || setShort(it.name, STRIP, free);
+        if (it.blank && it.set) it.set = { ...it.set, name: '', wide: Math.max(it.set.wide + 0.6, 7) }; // (its name is just being written, on the screen before it)
         rooms.set(it, [room(it.set ? it.set.wide : 0.1, STRIP)]);
       } else if (it.kind === 'box') rooms.set(it, [room(it.w - 2.6, 7.2)]);
-      else rooms.set(it, it.face ? [room(it.d.arc * S, it.d.Hc * S), room(it.d.Wc * S, it.d.Hc * S)] : [room(it.d.arc * S, it.d.Hc * S)]);
+      else rooms.set(it, [room(it.d.arc * S, it.d.Hc * S), it.face ? room(it.d.Wc * S, it.d.Hc * S) : null, it.tipSet ? room(it.tipSet.wide, SLIP) : null]);
     }
     const W = (this.W = Math.min(maxPicture, at));
     const H = (this.H = tall + 2);
@@ -475,7 +556,7 @@ export class Board {
     const mass = new Mass();
     for (const it of b.items) {
       const x = X0 + it.x;
-      const [r, r2] = rooms.get(it);
+      const [r, r2, r3] = rooms.get(it);
       if (it.kind === 'mark') {
         const y = stripAt(b, it);
         mass.of(it, () => {
@@ -491,8 +572,8 @@ export class Board {
         });
         if (it.set) this.jobs.push(() => this.lay(printed(stripPicture(it.set, STRIP, Math.max(40, dots * 1.5)), r.w, r.h), r));
       } else if (it.kind === 'box') {
-        mass.of(it, () => this.box(mass, x, it, where(r)));
-        this.jobs.push(() => this.lay(printed(cardPicture(it.name, it.count, it.w - 2.6, 7.2), r.w, r.h), r));
+        this.box(mass, x, it, where(r));
+        this.jobs.push(() => this.lay(printed(cardPicture(it.name, it.blank ? null : it.count, it.w - 2.6, 7.2), r.w, r.h), r));
       } else {
         const { d, meta, face } = it;
         const h = d.Hc * S;
@@ -502,12 +583,30 @@ export class Board {
         const place = { x: x + it.w / 2, y: h / 2, z, yaw, turned };
         this.places.set(meta.id, place);
         mass.of(it, () => shutBook(mass, app, it, put(place.x, place.y, place.z, turned), where(r), face ? where(r2) : null));
+        const print = `${looksOf(app, meta)}|${dots.toFixed(3)}`;
         this.jobs.push(() => {
-          const t = spineArt(meta, meta.look, d.arc, d.Hc, d.T + 0.35, 1, dots * S);
-          this.lay(fit({ ...t.image, up: true }, r.w, r.h), r);
-          t.dispose();
+          const make = () => {
+            const t = spineArt(meta, meta.look, d.arc, d.Hc, d.T + 0.35, 1, dots * S);
+            const p = fit({ ...t.image, up: true }, r.w, r.h);
+            t.dispose();
+            return p;
+          };
+          this.lay(kept(`${print}|spine`, make), r);
         });
-        if (face) this.jobs.push(() => this.cover(it, r2));
+        if (r3) {
+          // the slip that looks out of it: a leaf of paper, its end folded towards you over the books beside it
+          const paper = { tint: SLIPS, kind: 2 };
+          const at = SPINES + 0.12;
+          mass.of({ tip: it }, () => {
+            this.crate(mass, x, x + 0.1, h - 1.6, h + 0.3 + SLIP, at, SPINES - 7, paper);
+            const g = stripShape(it.tipSet.wide, SLIP);
+            const [u, v, uw, vh] = where(r3);
+            for (let k = 0; k < g.uv.length; k += 2) (g.uv[k] = u + uw * g.uv[k]), (g.uv[k + 1] = v + vh * g.uv[k + 1]);
+            mass.shape(g, put(x, h + 0.3, at), { ...paper, printed: 1 });
+          });
+          this.jobs.push(() => this.lay(printed(stripPicture(it.tipSet, SLIP, Math.max(40, dots * 1.5), SLIPS), r3.w, r3.h), r3));
+        }
+        if (face) this.jobs.push(() => this.cover(it, r2, `${print}|cover`));
       }
     }
     this.mat = makeSkin({ stamped: true, tinted: true, merged: true, niche });
@@ -550,14 +649,19 @@ export class Board {
       to.quad([[a, y0, z - d], [a, y0, z - e], [a, y1, z - e], [a, y1, z - d]], [-1, 0, 0], o, NO, cm, size);
       to.quad([[a, y1, z - e], [b, y1, z - e], [b, y1, z - d], [a, y1, z - d]], [0, 1, 0], o, NO, cm, size);
     };
-    part(0, h * lid, 0);
-    part(h * lid + 0.06, h, 0.14);
-    const [lw, lh] = [w - 2.6, 7.2];
-    const [u, v, uw, vh] = art;
-    to.quad(at(x + 1.3, 5.5, x + 1.3 + lw, 5.5 + lh).map((p) => [...p, zf + 0.05]), [0, 0, 1], { tint: CARD, kind: 2, printed: 1 }, at(u, v, u + uw, v + vh));
-    const brass = { tint: BRASS, kind: 3 };
-    to.shape(new THREE.TorusGeometry(0.82, 0.13, 10, 32), put(x + w / 2, 2.6, zf + 0.2), brass);
-    to.shape(new THREE.SphereGeometry(0.3, 14, 10), put(x + w / 2, 3.4, zf + 0.1), brass);
+    // (its lid is a thing of its own: it opens)
+    to.of({ lid: it }, () => part(h * lid + 0.06, h, 0.14));
+    to.of(it, () => {
+      part(0, h * lid, 0);
+      // (what is seen of its inside when the lid is up)
+      this.crate(to, x + 0.4, x + w - 0.4, h * lid - 0.1, h - 0.5, zf - 0.7, zf - d + 0.6, { tint: INSIDE, occ: 0.7 });
+      const [lw, lh] = [w - 2.6, 7.2];
+      const [u, v, uw, vh] = art;
+      to.quad(at(x + 1.3, 5.5, x + 1.3 + lw, 5.5 + lh).map((p) => [...p, zf + 0.05]), [0, 0, 1], { tint: CARD, kind: 2, printed: 1 }, at(u, v, u + uw, v + vh));
+      const brass = { tint: BRASS, kind: 3 };
+      to.shape(new THREE.TorusGeometry(0.82, 0.13, 10, 32), put(x + w / 2, 2.6, zf + 0.2), brass);
+      to.shape(new THREE.SphereGeometry(0.3, 14, 10), put(x + w / 2, 3.4, zf + 0.1), brass);
+    });
   }
 
   /** A picture into the board's, there. */
@@ -570,7 +674,12 @@ export class Board {
       this.data.set(data.subarray(from, from + w * 4), ((r.y + y) * this.W + r.x) * 4);
     }
   }
-  async cover(it, r) {
+  cover(it, r, print) {
+    const have = drawn.get(print);
+    if (have) return void this.lay(kept(print), r);
+    return this.drawCover(it, r, print);
+  }
+  async drawCover(it, r, print) {
     const { meta, d } = it;
     const { look } = meta;
     const mine = look.coverMode === 'own' ? store.getOwnCover(meta.id) : look.coverMode === 'image' ? store.getCover(meta.id) : null;
@@ -578,12 +687,12 @@ export class Board {
     if (this.gone) return;
     if (img) {
       const c = coverPicture(img, d.Wc / d.Hc);
-      this.lay(printed(c, r.w, r.h), r);
+      this.lay(kept(print, () => printed(c, r.w, r.h)), r);
       img.close?.();
       return;
     }
     const t = coverArt(meta, look, d.Wc, d.Hc, 1, this.app.bookcase.dots * S * 1.2);
-    this.lay(fit({ ...t.image, up: true }, r.w, r.h), r);
+    this.lay(kept(print, () => fit({ ...t.image, up: true }, r.w, r.h)), r);
     t.dispose();
   }
 
@@ -613,11 +722,12 @@ export class Board {
     u.art.value = t;
     u.artPx.value.set(1 / this.W, 1 / this.H);
     u.inked.value = 1;
+    this.app.renderer.initTexture(t); // (over to the graphics chip now, one at a time, and not all of them with the first step back)
     this.data = null;
     this.done = true;
   }
 
-  /** Without these books (they are on their way to the table, or from it); null: with all. */
+  /** Without these (books on their way to the table, or from it; what somebody has in the hand): ids, or things on it. null: with all. */
   without(ids) {
     const g = this.geometry;
     if (!ids || !ids.size) {
@@ -625,7 +735,7 @@ export class Board {
       this.whole = true;
       return;
     }
-    const keep = this.parts.filter(([it]) => !(it.meta && ids.has(it.meta.id)));
+    const keep = this.parts.filter(([it]) => !((it.meta && ids.has(it.meta.id)) || ids.has(it) || (it.lid && ids.has(it.lid)) || (it.tip?.meta && (ids.has(it.tip) || ids.has(it.tip.meta.id)))));
     const out = new Uint32Array(keep.reduce((n, [, a, b]) => n + b - a, 0));
     let n = 0;
     for (const [, a, b] of keep) {
@@ -645,13 +755,63 @@ export class Board {
     return g;
   }
 
-  /** What is there, so many cm from the middle and up: an item, or null. */
-  at(x, y) {
-    const at = x + this.wide / 2;
+  /** Where a thing has its middle: what it is turned about. */
+  middle(it) {
+    const x = -this.wide / 2 + it.x;
+    if (it.meta) {
+      const p = this.places.get(it.meta.id);
+      return [p.x, p.y, p.z];
+    }
+    return it.kind === 'box' ? [x + it.w / 2, BOX.h / 2, SPINES - BOX.d / 2] : [x, 10, FRONT - 0.3];
+  }
+  /**
+   * A thing stands so far (cm) from its place, turned by so much (radians) about its middle and so large; with a box goes its lid, open by so much.
+   * p: { x, y, z, turn, size, open }, null: it is in its place.
+   */
+  pose(it, p) {
+    const { position, normal } = this.geometry.attributes;
+    this.base ||= [position.array.slice(), normal.array.slice()];
+    const [P, N] = this.base;
+    for (const [thing, , , a, b] of this.parts) {
+      if (thing !== it && thing.lid !== it && thing.tip !== it) continue;
+      if (!p) {
+        position.array.set(P.subarray(3 * a, 3 * b), 3 * a);
+        normal.array.set(N.subarray(3 * a, 3 * b), 3 * a);
+        continue;
+      }
+      const { x = 0, y = 0, z = 0, turn = 0, size = 1, open = 0 } = p;
+      const [cx, cy, cz] = this.middle(it);
+      const [c, s] = [Math.cos(turn), Math.sin(turn)];
+      // (a lid turns about its lower edge behind)
+      const lid = thing.lid && open ? [Math.cos(open), Math.sin(open), BOX.h * BOX.lid, SPINES - BOX.d] : null;
+      for (let i = 3 * a; i < 3 * b; i += 3) {
+        let [px, py, pz, nx, ny, nz] = [P[i], P[i + 1], P[i + 2], N[i], N[i + 1], N[i + 2]];
+        if (lid) {
+          const [dy, dz] = [py - lid[2], pz - lid[3]];
+          [py, pz] = [lid[2] + dy * lid[0] + dz * lid[1], lid[3] + dz * lid[0] - dy * lid[1]];
+          [ny, nz] = [ny * lid[0] + nz * lid[1], nz * lid[0] - ny * lid[1]];
+        }
+        const [dx, dy, dz] = [(px - cx) * size, (py - cy) * size, (pz - cz) * size];
+        position.array[i] = cx + dx * c + dz * s + x;
+        position.array[i + 1] = cy + dy + y;
+        position.array[i + 2] = cz + dz * c - dx * s + z;
+        normal.array[i] = nx * c + nz * s;
+        normal.array[i + 1] = ny;
+        normal.array[i + 2] = nz * c - nx * s;
+      }
+    }
+    position.needsUpdate = normal.needsUpdate = true;
+  }
+
+  /** What is there, so many cm from the middle and up: an item, or null. moves, out: what isn't in its place, or not there (carry.js). */
+  at(x, y, { moves = null, out = null } = {}) {
+    const from = (it) => x + this.wide / 2 - (moves?.get(it)?.now.x || 0);
     // (a card's strip reaches over the books behind it)
-    const strip = this.b.items.filter((it) => it.kind === 'mark' && it.set && at > it.x && at < it.x + it.set.wide && y > stripAt(this.b, it) && y < stripAt(this.b, it) + STRIP);
+    const strip = this.b.items.filter((it) => it.kind === 'mark' && it.set && !out?.has(it) && from(it) > it.x && from(it) < it.x + it.set.wide && y > stripAt(this.b, it) && y < stripAt(this.b, it) + STRIP);
     if (strip.length) return strip[0];
-    return (y < 20.4 && this.b.items.find((it) => it.kind !== 'mark' && at > it.x - 0.15 && at < it.x + it.w + 0.15)) || null;
+    const slip = this.b.items.find((it) => it.tipSet && !out?.has(it) && from(it) > it.x && from(it) < it.x + it.tipSet.wide + 0.3 && y > it.d.Hc * S && y < it.d.Hc * S + SLIP + 0.9);
+    if (slip) return { kind: 'tip', of: slip };
+    return (y < 20.4 && this.b.items.find((it) => it.kind !== 'mark' && !out?.has(it) && from(it) > it.x - 0.15 && from(it) < it.x + it.w + 0.15)) || null;
   }
   dispose() {
     this.gone = true;

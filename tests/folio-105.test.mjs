@@ -140,3 +140,29 @@ test('Recent CSS, bookcase exit before openExternal, and Dictionaries/Catalogue 
 
   assert.match(mainJs, /if\s*\(this\.bookcase\s*&&\s*this\.bookcase\.on\)\s*this\.bookcase\.drop1\(\);[\s\S]*?this\.reader\.openExternal\(/, 'web/js/main.js must exit bookcase before openExternal');
 });
+
+test('Folio 1.1.0 bookcase drag-drop, undo doings, pre-turn wings, and GPU context-lost guards exist', () => {
+  const expected110 = [
+    'js/carry.js',
+    'js/casemove.js',
+    'js/clock.js',
+    'js/doings.js',
+    'js/facts.js',
+    'js/manners.js',
+    'js/naming.js',
+    'js/parcels.js',
+    'js/placing.js',
+    'js/putaway.js',
+    'js/sorting.js',
+    'js/still.js',
+    'js/find/folders.js',
+  ];
+  for (const rel of expected110) {
+    const full = path.join(webDir, rel);
+    assert.equal(fs.existsSync(full), true, `Expected Folio 1.1.0 file web/${rel}`);
+  }
+  assert.match(read('web/js/still.js'), /isContextLost/, 'still.js must guard against lost WebGL context (0b117f9)');
+  assert.match(read('web/js/main.js'), /webglcontextlost/, 'main.js must guard against lost WebGL context');
+  assert.match(read('web/js/main.js'), /repaint\(\)\s*\{[\s\S]*this\.haze\.drop\(\)/, 'main.js repaint() must drop haze GPU cache after context restore');
+  assert.match(read('web/js/turning.js'), /readyWings/, 'turning.js must pre-dress adjacent leaves for instant page turning');
+});

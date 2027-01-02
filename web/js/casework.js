@@ -1,6 +1,6 @@
-// The furniture of the bookcase (bookcase.js), in centimetres: a frame with a cornice, a foot and panelled ends, a back of tongued boards, a
-// brass light over it, and the boards the books stand on. All bookcases are alike, so it is made once; the boards are single pieces, for
-// they glide up and down inside it.
+// The furniture of the bookcase (bookcase.js), in centimetres: a frame with a cornice, a foot and panelled ends, a back of tongued boards, the
+// boards the books stand on, and over each shelf a small brass lamp on two arms. Bookcases with the same number of shelves are alike, so a frame is made once for
+// each number; the boards are single pieces: only those near the shelf you look at are there.
 
 import * as THREE from 'three';
 
@@ -13,7 +13,8 @@ export const CROWN = 4.6;
 export const STILE = 4.4; // the frame's posts
 export const FRONT = DEEP / 2 - 0.55; // where the boards end …
 export const SPINES = DEEP / 2 - 1.9; // … and where the spines stand
-export const LAMP = { up: 1.7, out: 19, half: 24, r: 1.55 }; // the light: over the rail, before the front; half its length
+const LAMP = { up: 0.5, out: 7.5, half: 26.2, r: 1.15 }; // a shelf's lamp: over the middle of the board's edge, before it; half its length at the most (as long to the eye as the one that hung further out over the whole case)
+export const RAIL = { up: 3.4, out: DEEP / 2 - 0.08 - FRONT }; // (that of the topmost shelf hangs on the frame's rail: so much higher, and further out)
 
 // ------------------------------------------------------------------ shapes
 const _a = new THREE.Vector3();
@@ -251,10 +252,34 @@ function backPicture(w, look, wood) {
 }
 
 /**
- * A case W wide with room for so many boards: { front (the frame), inside (cheeks, and the board under its top), back, backMap, board (one, its
- * top at 0), brass, bulb }: geometries, but for the picture.
+ * The lamp of a shelf, as over a picture: a brass tube, open below, on two arms that spring from the edge of the board above and arch over to it.
+ * In the space of the board it lights. → { brass, bulb, lamp: { half (its length), y, z (where it burns) } }
  */
-export function joinery(W, rows, look, wood) {
+function lampOf(W) {
+  const { r, up, out } = LAMP;
+  const half = Math.min(LAMP.half, W * 0.3);
+  const [y, z] = [PITCH - THICK / 2 + up, FRONT + out];
+  const at = PITCH - 0.6; // (the arms spring from high up on that edge: behind the tube, as you see it)
+  const brass = new Shape();
+  brass.add(new THREE.CylinderGeometry(r, r, half * 2 + 1.8, 40, 1, true, -0.62, Math.PI * 1.3).rotateZ(Math.PI / 2), put(0, y, z));
+  const way = new THREE.CatmullRomCurve3([[at, FRONT - 0.2], [at + 0.4, FRONT + 1.2], [y + r + 0.95, FRONT + out * 0.42], [y + r + 1.2, FRONT + out * 0.72], [y + r + 0.6, z - 0.25], [y + r - 0.15, z - 0.1]].map(([v, w]) => new THREE.Vector3(0, v, w)));
+  for (const e of [-1, 1]) {
+    brass.add(new THREE.SphereGeometry(r, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.34, 1).rotateZ((-e * Math.PI) / 2), put(e * (half + 0.9), y, z));
+    brass.add(new THREE.SphereGeometry(0.27, 16, 12), put(e * (half + 1.4), y, z));
+    brass.add(new THREE.TubeGeometry(way, 48, 0.23, 12), put(e * half * 0.42));
+    brass.add(new THREE.CylinderGeometry(0.42, 0.52, 0.3, 28).rotateX(Math.PI / 2), put(e * half * 0.42, at, FRONT + 0.15));
+  }
+  return { brass: brass.geometry(), bulb: new THREE.CylinderGeometry(r * 0.74, r * 0.74, half * 2, 20).rotateZ(Math.PI / 2).translate(0, y - r * 0.23, z), lamp: { half, y: y - r * 0.23, z } };
+}
+
+/** What bookcases so wide have in common: { backMap (its picture), board (one, its top at 0), brass, bulb, lamp (over a shelf: lampOf) }. */
+export function fittings(W, look, wood) {
+  const open = W - 2 * STILE;
+  return { backMap: backPicture(open + 1, look, wood), board: shelfBoard(open, 0).geometry(), ...lampOf(W) };
+}
+
+/** A frame W wide with room for so many boards: { front (the frame), inside (cheeks, and the board under its top), back }: geometries. */
+export function joinery(W, rows) {
   const H = FOOT + rows * PITCH + HEAD;
   const D = DEEP;
   const open = W - 2 * STILE;
@@ -299,30 +324,8 @@ export function joinery(W, rows, look, wood) {
   const bv = back.attributes.uv;
   for (let e = 0; e < bv.count; e++) bv.setY(e, (bv.getY(e) * tall) / GRAIN[0]);
 
-  // its light: a brass tube on two arms, open below
-  const brass = new Shape();
-  const [ly, lz] = [H + LAMP.up, D / 2 + LAMP.out];
-  const half = Math.min(LAMP.half, W * 0.27);
-  brass.add(new THREE.CylinderGeometry(LAMP.r, LAMP.r, half * 2 + 3, 40, 1, true, -0.62, Math.PI * 1.3).rotateZ(Math.PI / 2), put(0, ly, lz));
-  for (const e of [-1, 1]) {
-    brass.add(new THREE.SphereGeometry(LAMP.r, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.34, 1).rotateZ((-e * Math.PI) / 2), put(e * (half + 1.5), ly, lz));
-    brass.add(new THREE.SphereGeometry(0.42, 16, 12), put(e * (half + 2.3), ly, lz));
-    const way = new THREE.CatmullRomCurve3([[H + CROWN - 0.4, D / 2 - 1.4], [H + CROWN + 1.3, D / 2 - 0.6], [H + CROWN + 1.9, D / 2 + 4], [H + CROWN + 1.2, D / 2 + 13], [ly + LAMP.r - 0.2, lz - 0.4]].map(([y, z]) => new THREE.Vector3(0, y, z)));
-    brass.add(new THREE.TubeGeometry(way, 48, 0.36, 12), put(e * half * 0.42));
-    brass.add(new THREE.CylinderGeometry(1.25, 1.45, 0.5, 28), put(e * half * 0.42, H + CROWN - 0.05, D / 2 - 1.4));
-  }
-  return {
-    H,
-    half,
-    front: front.geometry(),
-    inside: inside.geometry(),
-    back,
-    backMap: backPicture(open + 1, look, wood),
-    board: shelfBoard(open, 0).geometry(),
-    brass: brass.geometry(),
-    bulb: new THREE.CylinderGeometry(1.15, 1.15, half * 2, 20).rotateZ(Math.PI / 2).translate(0, ly - 0.35, lz),
-  };
+  return { front: front.geometry(), inside: inside.geometry(), back };
 }
-export function dropJoinery(f) {
-  for (const k of ['front', 'inside', 'back', 'board', 'brass', 'bulb', 'backMap']) f[k].dispose();
+export function drop(made) {
+  for (const x of Object.values(made)) x.dispose?.();
 }

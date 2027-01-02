@@ -104,6 +104,7 @@ export class Titles {
     };
     this.away = 0; // 0 on the shelf … 1 gone, while you read
     this.awayV = { v: 0 };
+    this.mute = null; // this one isn't shown
     this.fresh = 1; // a new set comes in
     this.p = -1;
   }
@@ -129,14 +130,35 @@ export class Titles {
     this.measure();
   }
 
+  /** The line they stand on (px down the screen). */
+  get line() {
+    return this.shared.line.value;
+  }
+
+  /** Which of them is at this point of the screen? −1: none. */
+  nameAt(x, y) {
+    if (Math.abs(y - (this.line - 0.28 * this.em)) > 0.66 * this.em) return -1;
+    const at = x - this.app.width / 2;
+    return this.list.findIndex((t) => t.mesh?.visible && Math.abs(at - t.mid) < t.long / 2 + 0.14 * this.em);
+  }
+  /** Its middle there. */
+  middleOf(i) {
+    return [this.app.width / 2 + (this.list[i]?.mid || 0), this.line - 0.28 * this.em];
+  }
+
   /** How large they can be and where they stand: between the bar and the books, wherever those are on this screen. */
   layout() {
-    const { width: W, height: H, shelf } = this.app;
+    const { width: W, height: H, shelf, bookcase } = this.app;
     if (!shelf || !W || !H) return;
     const top = shelf.headroom();
-    const bar = 16 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--t')) || 0);
-    const em = Math.round(clamp(Math.min(W * 0.1, (top - bar) * 0.6), 34, 132));
-    const line = Math.round(top - 18 - em * 0.24 - Math.max(0, top - 190) * 0.12);
+    const safe = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--t')) || 0;
+    let em = Math.round(clamp(Math.min(W * 0.1, (top - 16 - safe) * 0.6), 34, 132));
+    let line = Math.round(top - 18 - em * 0.24 - Math.max(0, top - 190) * 0.12);
+    // (before a bookcase, which reaches up behind them, they stand close under the bar, in one line or two)
+    if (bookcase && !bookcase.near) {
+      if (H < 520) em = 34;
+      if (H < 520 || W < H) line = Math.round(safe + (W < 640 ? 96 : 56) + em * 0.8);
+    }
     const changed = em !== this.em || line !== this.shared.line.value;
     this.shared.view.value.set(W / 2, H / 2);
     this.shared.line.value = line;
@@ -278,7 +300,8 @@ export class Titles {
     const n = list.length;
     const at = clamp(p, 0, n - 1);
     let made = 0;
-    if (at === this.p && was === this.away && !busy && !this.waiting) return false;
+    if (at === this.p && was === this.away && !busy && !this.waiting && this.muted === this.mute) return false;
+    this.muted = this.mute;
     this.p = at;
     this.waiting = false;
     const i0 = Math.min(n - 1, Math.floor(at));
@@ -307,6 +330,7 @@ export class Titles {
     for (const i of order) {
       const t = list[i];
       const c = spots.get(i);
+      t.mid = c;
       const seen = Math.abs(c) - t.long / 2 < edge;
       if (!seen) {
         if (t.mesh) t.mesh.visible = false;
@@ -345,6 +369,7 @@ export class Titles {
       const size = t.size * (1 - 0.5 * g * t.f);
       q.run.value.set(c - (t.long * size) / t.size / 2 + side * g * app.width * 0.35, size, g * t.f * em * 0.9 + this.fresh * -0.12 * em, deep);
       q.show.value = lerp(pale, 1, t.f) * (1 - this.fresh) * (1 - smoothstep(0.1, t.f > 0.5 ? 0.95 : 0.7, g));
+      if (this.mute === t.id) q.show.value = 0; // (it is just being written)
       q.chosen.value = t.f;
       t.mesh.visible = q.show.value > 0.004;
     }

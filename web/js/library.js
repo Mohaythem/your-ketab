@@ -12,6 +12,7 @@ import * as store from './store.js';
 import { COVER_V, analyseCover, coverCut, judgeCover } from './cover.js';
 import { loadPdf } from './pdfcrypt.js';
 import { coverOf, isText, newChoice, printOf, saidOf, typeset } from './textbook.js';
+import { aboutIn, learn } from './facts.js';
 export { matchLibraryBook } from './recent.js';
 
 function newId() {
@@ -28,7 +29,7 @@ function newId() {
  *   known: files that were already in the library, with the book they are; twins: those that came twice just now, with the book the first
  *   of them has become, and when (at) it would have come here
  */
-export async function importFiles(files, existing, onProgress, { shelf = null, shelfName = null, order = null, sectionFor = null, externalPathFor = null, onAdded = null, about = null } = {}) {
+export async function importFiles(files, existing, onProgress, { shelf = null, shelfName = null, order = null, sectionFor = null, externalPathFor = null, onAdded = null, about = null, news = false } = {}) {
   const added = [];
   const skipped = [];
   const failed = [];
@@ -67,6 +68,7 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
           shelf,
           shelfName,
           section: (shelf && sectionFor && sectionFor(file)) || null,
+          ...(news ? { fresh: true } : {}),
           ...(extPath ? { externalPath: extPath } : {}),
           ...(order != null ? { order: order + i } : {}),
         });
@@ -119,9 +121,11 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
         shelf,
         shelfName,
         section: (shelf && sectionFor && sectionFor(file)) || null,
+        ...(news ? { fresh: true } : {}),
         ...(extPath ? { externalPath: extPath } : {}),
         ...(order != null ? { order: order + i } : {}),
       };
+      if (m.about) learn(meta, { sub: aboutIn(m.about.words), lang: m.about.lang }, 'file');
       if (analysis.text) meta.cut = 1; // (should you want it on the outside, it is still there to read)
       else if (look.coverMode === 'image') meta.cut = await coverCut(doc).catch(() => undefined);
       if (fromFor(meta) > 1) meta.from = fromFor(meta);
@@ -284,7 +288,7 @@ async function namePages(meta, doc) {
 }
 
 /** A text or an EPUB becomes a book: → { meta, pdf, cover (Blobs), made (what it is kept with) }. */
-async function makeBook(file, buf, fingerprint, step) {
+async function makeBook(file, buf, fingerprint, step, id = newId()) {
   const choice = newChoice();
   const src = new Blob([buf], { type: /\.epub$/i.test(file.name) ? 'application/epub+zip' : 'text/plain' });
   const made = await typeset({ key: fingerprint, file: { name: file.name, bytes: buf }, choice, cover: true }, step);
@@ -292,7 +296,6 @@ async function makeBook(file, buf, fingerprint, step) {
   const doc = await openPdf(made.pdf);
   try {
     const m = await readMeta(doc, file.name);
-    const id = newId();
     const title = made.about.title || m.title;
     // its own cover, or its title page for want of one (the board is stamped then; under a free library's picture, too, but that
     // can be had: Details)
@@ -328,12 +331,30 @@ async function makeBook(file, buf, fingerprint, step) {
       text: saidOf(made, choice),
       ...(made.rtl ? { rtl: true } : {}),
     };
+    const { series, subjects = [], lang } = made.about;
+    learn(meta, { series, sub: aboutIn(subjects), lang }, 'file');
+    for (const k of ['series', 'subjects']) delete meta.text[k]; // (they are known now)
     meta.spread = startOf(meta);
     await namePages(meta, doc);
     return { meta, pdf, cover: coverBlob, made: { src, srcName: file.name, map: made.map } };
   } finally {
     doc.destroy();
   }
+}
+
+/** A wrapped book has come (parcels.js): it keeps its place and all that is known of it. → its meta now */
+export async function arrive(was, file, { step = null } = {}) {
+  const buf = await file.arrayBuffer();
+  const { meta, pdf, cover, made } = await makeBook(file, buf, await printOf(buf), step, was.id);
+  const { row } = was.wrap;
+  const sure = /^(?:gutenberg|standard)$/.test(row.lib);
+  if (sure) meta.title = curly(row.title);
+  if (row.author && (sure || !meta.author)) meta.author = row.author;
+  const facts = meta.facts;
+  for (const k of ['source', 'addedAt', 'openedAt', 'shelf', 'shelfName', 'section', 'order', 'fresh', 'facts', 'gone']) if (was[k] !== undefined) meta[k] = was[k];
+  if (facts) for (const k of ['series', 'sub', 'lang']) if (facts[k]) learn(meta, { [k]: facts[k] }, facts.by?.[k] || 'file');
+  await store.addBook(meta, pdf, cover, made);
+  return meta;
 }
 
 // ------------------------------------------------------------------ folders

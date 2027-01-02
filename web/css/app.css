@@ -291,7 +291,23 @@ body[data-mode='reading'] .cap,
   padding: 0 18px;
   border-radius: 19px;
   font: 400 18px/38px var(--serif);
-  white-space: nowrap;
+  white-space: pre;
+  overflow: hidden;
+  display: flex;
+}
+#bar-name[hidden] {
+  display: none;
+}
+/* (each step of the way is as easy to hit as it is to read) */
+#bar-name button {
+  font: inherit;
+  color: inherit;
+  flex: none;
+  min-width: 24px;
+}
+#bar-name button:last-child {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -929,6 +945,51 @@ input[type='range']::-moz-range-thumb {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* a library as folders: into one by its name, all of it by the sign */
+.cat li.fold {
+  display: flex;
+  align-items: center;
+}
+.cat li.fold > button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.cat li.fold > .w {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 10px 9px 12px;
+}
+.cat li.fold .state {
+  flex: none;
+}
+.cat li.fold .sp {
+  align-self: center;
+  display: grid;
+  place-items: center;
+}
+.cat.all {
+  margin-bottom: 12px;
+}
+.cat li.fold[data-sure] .state {
+  background: var(--fill2);
+}
+.way {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin: 2px 0 10px;
+  color: var(--text2);
+}
+.way button {
+  padding: 7px 4px;
+  color: var(--text2);
+}
+.way b {
+  padding: 7px 4px;
+  font-weight: 600;
+  color: var(--fg);
+}
 /* yours, and those there are */
 .cat li.has + li:not(.has) {
   margin-top: 22px;
@@ -1565,7 +1626,7 @@ input[type='range']::-moz-range-thumb {
 /* every book: its spine, as thick and as tall as it is */
 .books button {
   min-height: 58px;
-  padding: 0 10px;
+  padding: 7px 10px;
 }
 .books .sp {
   width: 24px;
@@ -2126,7 +2187,7 @@ summary svg {
   left: 50%;
   bottom: calc(var(--b) + 26px);
   transform: translate(-50%, 10px);
-  max-width: min(560px, calc(100vw - 40px));
+  max-width: min(640px, calc(100vw - 40px));
   padding: 12px 20px;
   border-radius: 23px;
   z-index: 40;
@@ -2146,10 +2207,65 @@ summary svg {
   padding: 8px 8px 8px 20px;
   pointer-events: auto;
 }
+#toast s {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0.62;
+}
+/* a name being written on a card, a label or over the bookcase: only the letters are seen, the paper is the bookcase's own (naming.js) */
+.on-card {
+  position: fixed;
+  z-index: 6;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #2f2822;
+  caret-color: #2f2822;
+  font: 400 16px 'Folio Caps', 'Folio Serif', Georgia, serif;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.on-card::selection {
+  background: rgb(150 104 40 / 0.32);
+}
+.on-card.large::selection {
+  background: rgb(128 128 128 / 0.3);
+}
+textarea.on-card,
+.on-card.large {
+  text-align: center;
+}
+.on-card.large {
+  font-family: 'Folio Display', 'Folio Serif', Georgia, serif;
+  caret-color: currentColor;
+  line-height: normal;
+}
+/* the folder you are at while a finger runs along the bookcase's post */
+.post-name {
+  position: fixed;
+  z-index: 6;
+  transform: translateY(-50%);
+  padding: 9px 16px;
+  border-radius: 21px;
+  background: var(--panel);
+  box-shadow: var(--lift);
+  pointer-events: none;
+  white-space: nowrap;
+}
 #toast .bin {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+#toast .bin span {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 #toast .bin b {
   font-weight: 600;

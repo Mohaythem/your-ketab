@@ -8,6 +8,7 @@ import { NARC, STATIONS } from './block.js';
 import { BookLight } from './booklight.js';
 import { seedOf } from './years.js';
 import { CloseUp } from './closeup.js';
+import { Still } from './still.js';
 import { dressOpenBook, END_OF_SKIN, END_TINT, fitPages, lightUniforms, openBookMaterials, pagesOn } from './bookmats.js';
 import { bookDims, makeBookMaterials, SHELF_SCALE } from './book3d.js';
 import { spineArt } from './stamping.js';
@@ -64,6 +65,8 @@ export class Reader {
     this.penUpAt = -1e9;
     this.pool = [];
     this.leafOf = new Map();
+    this.wings = new Map(); // … and those that wait for the next turn, unseen (turning.readyWings)
+    this.wentOn = 1; // which way you last turned
     this.flights = []; // leaves on their way over (turning.js)
     this.lifted = null; // the leaf whose edge the mouse has raised
     this.fan = null; // a jump: many leaves going over in one block (jump.js)
@@ -107,6 +110,7 @@ export class Reader {
     this.model = new OpenBook(openBookMaterials(app.shared.edges));
     this.carrier = new PageTextures(app.renderer, app.maxAniso);
     this.closeup = new CloseUp(this);
+    this.still = new Still(this);
     this.leafGroup = new THREE.Group();
     this.model.group.add(this.leafGroup);
     for (let i = 0; i < 3; i++) this.pool.push(new Leaf(app.shared.paper));
@@ -193,6 +197,7 @@ export class Reader {
     this.jumpLanded = this.finger || at != null ? this.sTarget : null;
     this.s = this.meta.rtl ? Math.min(startOf(this.meta), this.sTarget + OPEN.short) : Math.max(0, this.sTarget - OPEN.short);
     this.flights.length = 0;
+    this.wentOn = 1;
     this.lifted = this.fan = null;
     this.hover.target = this.hover.amount = 0;
     this.startView();
@@ -235,6 +240,7 @@ export class Reader {
     book.lightPages();
     this.openText();
     this.initMarkers();
+    if (app.reader === this) renderQueue.hold = this.waitForLeaf;
 
     this.scanSamples = [];
     this.innerSamples = [];
@@ -417,9 +423,9 @@ export class Reader {
   finishClose(again = false) {
     const app = this.app;
     this.closeup.clear();
+    this.still.clear();
     this.lightBack(); // (or the next book would lie in light from below)
-    for (const leaf of this.leafOf.values()) this.releaseLeaf(leaf);
-    this.leafOf.clear();
+    this.releaseLeaves();
     this.root.remove(this.model.group);
     this.model.dress(null);
     this.sheets.length = 0;
@@ -443,6 +449,7 @@ export class Reader {
     clearTimeout(this._zoomSharpenT);
     this._zoomSharpenT = 0;
     renderQueue.lanes = 1;
+    if (app.reader === this) renderQueue.hold = null;
     pagestore.trim();
     this.ink.dispose();
     this.disposeMarkers();
@@ -464,6 +471,7 @@ export class Reader {
       app.shelf.syncMarkers(this.entry); // its flags as you left them
       app.shelf.syncPaper(this.entry); // and its page block, a little more read
     }
+    if (!again && app.reader === this) app.shelf.update(0, true); // (it stands on the table in this very picture, not only in the next)
     if (!again && app.onReaderClosed) app.onReaderClosed(this.entry);
     this.entry = null;
     app.invalidate();
@@ -562,6 +570,7 @@ export class Reader {
       r.quaternion.slerp(P.c.quat, k);
       r.scale.setScalar(lerp(r.scale.x, P.c.scale, k));
       if (r.position.distanceToSquared(P.c.pos) > 1e-6 || 1 - Math.abs(r.quaternion.dot(P.c.quat)) > 1e-7) busy = true;
+      else this.applyPose(P.c); // (there: from now on it lies exactly still)
     }
 
     // zoom & pan
@@ -591,12 +600,40 @@ export class Reader {
     this.layStacks();
     if (this.phase === 'opening' && open >= 1) this.opened();
     this.syncLeaves();
+    const air = this.flights.length > 0 || !!this.fan;
     if (this.updateMarkers(dt, this.leftCount())) busy = true;
     this.updateLight();
     // ink drawn since the last frame: just the changed pixels, onto the GPU in place
-    if (this.ink) this.ink.flush(this.uploadRect);
+    if (this.ink) this.ink.flush(this.uploadRect, this.inSight, air || busy ? 4 : 9);
+    if (!air && !busy) this.sendAhead();
     this.closeup.step(time);
     return busy;
+  }
+
+
+  /**
+   * Where pages are painted on this thread (Safari: pdfdoc.js), the next ones wait until the leaf that is turning is down. Not
+   * when it follows another one closely, or a page is missing that can be seen: then every moment counts.
+   */
+  waitForLeaf = () => {
+    if (this.painters.length || this.phase !== 'reading' || this.flights.length !== 1 || this.quickly) return false;
+    return [...this.leafOf.keys()].every((k) => this.sidesOf(k).every((n) => !n || (this.pages.get(n) || {}).tex));
+  };
+
+  /** Does page n lie open, or on a leaf in the air? */
+  inSight = (n) => this.leafOf.has(this.leafWith(n));
+
+  /**
+   * three.js hands a picture to the graphics chip when a leaf is first drawn with it: for the leaves that wait, now, one
+   * a frame, and not in the turn's first moment. A page painted on this thread (pagetex.js) not before it has lain there a
+   * while: Safari paints it in its own time, and who asks for it sooner waits, a second at times.
+   */
+  sendAhead() {
+    const { renderer } = this.app;
+    const now = performance.now();
+    const send = (tex) => tex.version > 0 && renderer.properties.get(tex).__version !== tex.version && !(now - tex.userData.painted < 1800) && (renderer.initTexture(tex), true);
+    for (const { u } of this.wings.values()) if (send(u.mapFront.value) || send(u.mapBack.value)) return;
+    for (const [n, l] of this.ink.layers) if (!l.dirty && !this.inSight(n) && send(l.tex)) return;
   }
 
 
@@ -716,7 +753,8 @@ export class Reader {
     this.flew = true;
     if (this.model) this.model.shade.on = true;
     if (this.carrier) this.carrier.restore();
-    this.closeup.restore();
+    this.closeup?.restore();
+    this.still?.restore();
     if (!this.active) return;
     for (const rec of this.pages.values()) rec.tex && rec.tex.dispose();
     this.pages.clear();
@@ -741,9 +779,10 @@ export class Reader {
 
   /**
    * Put one rectangle of an ink layer's canvas onto its texture on the GPU (texSubImage2D), instead of sending
-   * the whole page again. Returns false when the texture isn't on the GPU yet (three then uploads all of it).
+   * the whole page again. Returns false when the texture isn't on the GPU yet (three then uploads all of it). last: no more
+   * pieces come after this one.
    */
-  uploadRect = (tex, canvas, r) => {
+  uploadRect = (tex, canvas, r, last = true) => {
     const renderer = this.app.renderer;
     const props = renderer.properties.get(tex);
     const glTex = props.__webglTexture;
@@ -758,7 +797,7 @@ export class Reader {
       gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
       // three flipped the canvas on its way up: count rows from the bottom
       gl.texSubImage2D(gl.TEXTURE_2D, 0, r.x, tex.flipY ? canvas.height - r.y - r.h : r.y, gl.RGBA, gl.UNSIGNED_BYTE, img);
-      if (tex.generateMipmaps) gl.generateMipmap(gl.TEXTURE_2D);
+      if (tex.generateMipmaps && last) gl.generateMipmap(gl.TEXTURE_2D);
       return true;
     } catch {
       return false;
@@ -971,6 +1010,7 @@ export class Reader {
     if (!this.meta) return;
     const r = this.app.paperFor(this.meta);
     this.paperRes = r;
+    this.paperStamp = (this.paperStamp || 0) + 1; // (still.js)
     this.app.shared.paper.use(r.type); // the type's own fibres, formation and surface
     this.setPress(r.press);
     applyPaper(this.app.shared.paper.u, r, this.d.Wp, this.d.Hp);
@@ -982,7 +1022,7 @@ export class Reader {
     dressOpenBook(this.model.mats, { cloth: look.cloth, maps: bindingMaps(look), paper: r, book: this.past });
     if (this.entry && !this.entry.external) this.app.shelf.syncPaper(this.entry, r); // the page block's colour and edges too
     this.quick = quick;
-    for (const leaf of this.leafOf.values()) this.ageLeaf(leaf);
+    for (const leaf of this.dressed) this.ageLeaf(leaf);
     this.ends.forEach((leaf, sd) => {
       leaf.u.leafTint.value.copy(r.skin ? END_OF_SKIN : END_TINT);
       this.ageLeaf(leaf, sd ? -1 : leaves);
@@ -1189,8 +1229,7 @@ export class Reader {
     this.jumpLanded = null;
     this.s = this.sTarget = at.s;
     this.side = this.sideOf(at.s, at.side);
-    for (const leaf of this.leafOf.values()) this.releaseLeaf(leaf);
-    this.leafOf.clear();
+    this.releaseLeaves();
     if ((to - from) % 2) this.innerSamples = [];
     this.layStacks();
     this.applyPaper();

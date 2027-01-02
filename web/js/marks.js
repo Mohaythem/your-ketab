@@ -15,19 +15,24 @@ export const SHEET = { high: 23.75, thick: 0.11, deep: 15 }; // cm, beside a boo
 export const STRIP = 1.45; // how high the strip is
 const FOLD = 0.16; // the round it is folded over
 
+const BOXED = 1.35; // so much room a box to tick takes before the words (of the letters' size)
+
 let _pen = null;
 const getPen = () => (_pen ||= document.createElement('canvas').getContext('2d'));
-/** How a strip so high is set: { name, sub (what the section lies in, smaller), fs, wide }. room: it has to do with so much (cm); null: it won't. */
-export function setStrip(name, sub, high, room = Infinity) {
+/**
+ * How a strip so high is set: { name, sub (what the section lies in, smaller), fs, wide }. room: it has to do with so much (cm); null: it won't.
+ * tick: before the smaller words there is a box, ticked (true) or not (false).
+ */
+export function setStrip(name, sub, high, room = Infinity, tick = null) {
   const fs = high * 0.66;
   const wide = (t, f) => {
     const pen = getPen();
     pen.font = `${f} 100px ${f ? ITALIC : CAPS}`;
     return pen.measureText(t).width / 100;
   };
-  const all = (n, s, k = 1) => (wide(n, '') + (s ? 0.5 + 0.8 * wide(s, 'italic') : 0)) * fs * k + 0.95 * high * k + 0.1;
+  const all = (n, s, k = 1) => (wide(n, '') + (s ? (n ? 0.5 : 0) + (tick == null ? 0 : BOXED) + 0.8 * wide(s, 'italic') : 0)) * fs * k + 0.95 * high * k + 0.1;
   for (const s of sub ? [sub, ''] : [''])
-    for (const k of [1, 0.9]) if (all(name, s, k) <= room) return { name, sub: s, fs: fs * k, wide: all(name, s, k) };
+    for (const k of [1, 0.9]) if (all(name, s, k) <= room) return { name, sub: s, fs: fs * k, wide: all(name, s, k), tick: s ? tick : null };
   return null;
 }
 /** … and shortened where it must be. */
@@ -42,12 +47,12 @@ export function setShort(name, high, room) {
 }
 
 /** The strip's print, px to a centimetre. */
-export function stripPicture({ name, sub, fs, wide }, high, px) {
+export function stripPicture({ name, sub, fs, wide, tick = null }, high, px, paper = CARD) {
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(wide * px));
   c.height = Math.max(1, Math.round(high * px));
   const x = c.getContext('2d');
-  x.fillStyle = `#${CARD.getHexString()}`;
+  x.fillStyle = `#${paper.getHexString()}`;
   x.fillRect(0, 0, c.width, c.height);
   x.fillStyle = INK;
   x.textBaseline = 'alphabetic';
@@ -56,7 +61,24 @@ export function stripPicture({ name, sub, fs, wide }, high, px) {
   x.font = `400 ${fs * px}px ${CAPS}`;
   x.fillText(name, at, base);
   if (sub) {
-    at += x.measureText(name).width + 0.5 * fs * px;
+    at += name ? x.measureText(name).width + 0.5 * fs * px : 0;
+    if (tick != null) {
+      const e = 0.82 * fs * px; // (drawn with a pen: a box, and the tick a little out of it)
+      const [l, t] = [at, base - 0.72 * fs * px];
+      x.strokeStyle = INK;
+      x.lineJoin = x.lineCap = 'round';
+      x.lineWidth = 0.075 * fs * px;
+      x.strokeRect(l, t, e, e);
+      if (tick) {
+        x.lineWidth = 0.13 * fs * px;
+        x.beginPath();
+        x.moveTo(l + 0.2 * e, t + 0.5 * e);
+        x.lineTo(l + 0.45 * e, t + 0.8 * e);
+        x.lineTo(l + 1.08 * e, t - 0.12 * e);
+        x.stroke();
+      }
+      at += BOXED * fs * px;
+    }
     x.font = `italic 400 ${fs * 0.8 * px}px ${ITALIC}`;
     x.fillText(sub, at, base);
   }

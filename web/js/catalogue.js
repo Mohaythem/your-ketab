@@ -25,7 +25,8 @@ export const LIBRARIES = [
 
 // ------------------------------------------------------------------ searching
 /** In the lists that came with the app (find/texts.js says what may be asked, and what comes back). */
-export { find as search, forget, warm, whenTold } from './find/ask.js';
+export { find as search, folder, forget, gather, warm, whenTold } from './find/ask.js';
+export { FOLDERED } from './find/folders.js';
 export { ERAS, SUBJECTS } from './find/subjects.js';
 /** … and what of it is for those that are asked: the words, without author: or -this. '' if it is a book's own number or link. */
 export function asked(text) {

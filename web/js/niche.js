@@ -1,10 +1,12 @@
 // What of the room's light, the window's and the lamps' reaches a place in a bookcase (bookcase.js). Nothing is worked out beforehand: a
 // compartment is a box open in front, so what a place in it sees of the room is a rectangle, and how much light comes through a
 // rectangle can be written down. Its upper edge is the board above, its lower one the books that stand in front, whose heights lie in a
-// small picture, a row to a board. (Only what stands in a bookcase is compiled with it: NICHE, binding.js.)
+// small picture, a row to a board. Every shelf has a lamp of its own under the board above it, and only the one you look at burns; by day
+// the others lie in the shade. (Only what stands in a bookcase is compiled with it: NICHE, binding.js.)
 
 import * as THREE from 'three';
 
+export const AHEAD = 5; // cm (caseOut)
 /** A case's own light, shared by all that is in it. */
 export const makeNiche = () => ({
   caseOn: { value: 1 }, // 0 … 1: how much it counts (a book on its way out of the case: less and less)
@@ -13,17 +15,30 @@ export const makeNiche = () => ({
   caseRow: { value: new THREE.Vector4() }, // where its topmost compartment ends above, from board to board, a board's thickness, how many boards there are
   caseTop: { value: 0 }, // the underside of the case's top
   caseLid: { value: 1e4 }, // over this it is hidden behind the top of the case (cm, in its own space)
-  caseFrom: { value: 0 }, // how many of them have gone up out of it (they glide: also between two)
+  caseFrom: { value: 0 }, // which of its boards the topmost compartment is (a board with what stands on it has a space of its own)
+  caseFocus: { value: 0 }, // the shelf you look at (also between two)
+  caseOwn: { value: -1 }, // the shelf it belongs to, whatever height it is at now (a book on its way there, also between two; below 0: the one it is in)
+  caseUp: { value: new THREE.Vector3() }, // from one shelf to the one over it, in the room
+  caseOut: { value: new THREE.Vector3() }, // the lamp's light comes from so far before it: close to the books it would light little but their tops
+  caseHeld: { value: 0 }, // what is held before the case is lit from further ahead: so many times that
+  caseLift: { value: 0 }, // … and by a lamp hung higher by so many shelves: over its head, wherever it is carried
+  caseShade: { value: 1 }, // so much of the day is left on the others
   tRow: { value: null }, // how high what stands there is, along each board, evened out over 1, 3 and 8 cm (r, g, b)
 });
 
 export const NICHE_GLSL = /* glsl */ `
-uniform float caseOn;
 uniform mat4 caseM;
 uniform vec4 caseBox;
 uniform vec4 caseRow;
 uniform float caseFrom;
 uniform float caseLid;
+uniform float caseFocus;
+uniform float caseOwn;
+uniform vec3 caseUp;
+uniform vec3 caseOut;
+uniform float caseHeld;
+uniform float caseLift;
+uniform float caseShade;
 uniform float caseTop;
 uniform sampler2D tRow;
 float standing(float x, float row, float wide) { // so high it stands there, cm; evened out over so wide (1, 3 or 8 cm: its three colours)
@@ -56,13 +71,25 @@ vec4 caseSees(vec3 p, vec3 N) {
   vec3 n = normalize(mat3(caseM) * N);
   q += n * 0.07;
   float zo = caseBox.z;
-  if (q.z > zo || q.x < caseBox.x - 0.4 || q.x > caseBox.y + 0.4 || q.y > caseRow.x) return vec4(1.0);
-  float row = floor(caseFrom + (caseRow.x - q.y) / caseRow.y);
+  float at = caseFrom + (caseRow.x - q.y) / caseRow.y;
+  // (the frame round them: the light fades along its posts, and little of the lamp gets round to its front)
+  float lit = 1.0 - smoothstep(0.3, 1.0, abs((caseOwn < 0.0 ? max(at - 0.5, 0.0) : caseOwn) - caseFocus));
+  vec4 much = vec4(mix(caseShade, 1.0, lit));
+  much.z = 1.0;
+  lampAt = flameP[1].xyz + caseOut * caseHeld + caseUp * caseLift;
+  lampLit = 0.8 * lit;
+  if (q.z > zo || q.x < caseBox.x - 0.4 || q.x > caseBox.y + 0.4 || q.y > caseRow.x) return much;
+  float row = floor(at);
+  // (from shelf to shelf it is handed over in the middle of the way)
+  float own = caseOwn < 0.0 ? row : caseOwn;
+  lampLit = 1.0 - smoothstep(0.22, 0.86, abs(own - caseFocus));
+  much.xyw = vec3(mix(caseShade, 1.0, lampLit));
+  lampAt = flameP[1].xyz + caseOut - caseUp * (own - caseFocus);
   float y0 = caseRow.x - (row - caseFrom + 1.0) * caseRow.y;
   float y1 = y0 + caseRow.y;
   y1 = row > 0.5 && y1 < caseTop - 0.05 ? y1 - caseRow.z : min(y1, caseTop); // (is there a board over it?)
   row = min(row, caseRow.w);
-  if (q.y > y1) return vec4(1.0); // (a board's own rounded edge)
+  if (q.y > y1) return much; // (a board's own rounded edge)
   float dz = max(zo - q.z, 0.12);
   vec4 gap = (vec4(caseBox.x, y0, caseBox.y, y1) - q.xyxy) / dz;
   // past what stands in front of it
@@ -94,8 +121,8 @@ vec4 caseSees(vec3 p, vec3 N) {
     if (behind > 0.0) u.y = mix(u.y, max(u.y, (y0 + standing(q.x + way.x * depth, row, 0.5 * depth) - q.y) / max(depth, 0.15)), behind);
     vis.y = seenAt(way, u, vec2(0.34));
   }
-  if (flameC[1].x > 0.0) vis.z = lampSeen(flameP[1], tube, q, gap, y0, row, depth, behind);
+  if (flameC[1].x > 0.0) vis.z = lampSeen(vec4(lampAt, flameP[1].w), tube, q, gap, y0, row, depth, behind);
   if (flameC[0].x > 0.0) vis.w = lampSeen(flameP[0], vec3(0.0), q, gap, y0, row, depth, behind);
-  return vis;
+  return vis * much;
 }
 `;

@@ -71,14 +71,15 @@ export class Pages {
 
 
   refreshLeafTexturesFor(page) {
-    const leaf = this.leafOf.get(this.leafWith(page));
+    const k = this.leafWith(page);
+    const leaf = this.leafOf.get(k) || this.wings.get(k);
     if (leaf) this.assignLeafTextures(leaf);
   }
 
 
   refreshAllLeafTextures() {
     if (!this.active) return;
-    for (const leaf of this.leafOf.values()) this.assignLeafTextures(leaf);
+    for (const leaf of this.dressed) this.assignLeafTextures(leaf);
     this.app.invalidate();
   }
 
@@ -132,10 +133,13 @@ export class Pages {
       const had = this.keptPage(n, kept).catch(() => null);
       had.then((canvas) => {
         if (this.visit !== visit || this.pages.get(n) !== rec) return;
-        rec.pending = 0;
         if (canvas && canvas.typed && press !== this.press) canvas = null;
+        // (it stays pending until it has gone over to the graphics chip, or it would be painted once more meanwhile)
         if (canvas) this.showPage(n, canvas, kept);
-        else this.kept.delete(n);
+        else {
+          rec.pending = 0;
+          this.kept.delete(n);
+        }
         this.requestPage(n, priority, height, behind); // (sharper, if need be)
       });
       return;
@@ -261,6 +265,10 @@ export class Pages {
     const { blob, typed } = (await pagestore.get(this.meta.id, n, height, this.press ? this.press.key : '')) || {};
     if (!blob) return null;
     try {
+      // (unpacked in the background if somebody is there for it: here it would hold up a turn for a tenth of a second)
+      const [painter] = this.painters;
+      const out = painter && (await painter.page({ n, kept: blob, sample: this.sampling(n), right: onRight(this.d.from, n), thumb: this.thumbSize(n) }));
+      if (out) return Object.assign(out, { typed, words: undefined, native: undefined });
       const img = await createImageBitmap(blob);
       const c = document.createElement('canvas');
       c.width = img.width;
@@ -348,16 +356,18 @@ export class Pages {
 
 
   evictPages() {
+    this.thinned = false;
     // ink layers (two page-sized canvases each) only for the pages on the leaves in use
     if (this.ink) {
       const keep = new Set();
-      for (const k of this.leafOf.keys()) for (const n of this.sidesOf(k)) keep.add(n);
+      for (const { k } of this.dressed) for (const n of this.sidesOf(k)) keep.add(n);
       this.ink.evict(keep);
     }
-    // page images kept: this spread and two either side (each ≈ 18 MB on the GPU at an iPad's resolution)
+    // page images kept: this spread and two either side (each ≈ 18 MB on the GPU at an iPad's resolution). While a leaf turns, round the spread it
+    // turns to: what has come for that one would be let go of as it came, and be fetched again
     const two = this.texH < 2700; // (one of the larger ones: that many more bytes)
     if (this.pages.size <= (two ? 10 : 7)) return;
-    const l = 2 * this.s + this.d.from - 1;
+    const l = 2 * this.bound + this.d.from - 1;
     const lo = l - (two ? 4 : 2);
     const hi = l + (two ? 5 : 3);
     // Keep the opening target spread protected (both LTR and RTL) so opening/jumping never evicts its left or right page
@@ -366,9 +376,8 @@ export class Pages {
     const keepHi = Math.max(hi, lT + 3);
     for (const [n, rec] of this.pages) {
       if ((n < keepLo || n > keepHi) && rec.tex) {
-        let inUse = false;
-        if (this.leafOf.has(this.leafWith(n))) inUse = true;
-        if (!inUse) {
+        const k = this.leafWith(n);
+        if (!this.leafOf.has(k) && !this.wings.has(k)) {
           rec.tex.dispose();
           this.pages.delete(n);
         }

@@ -196,6 +196,8 @@ export function makeStroke(tool, settings = inkSettings) {
 // and ink creeps along them.
 const WIDE = 1600;
 const FINE = 2560;
+const SPARE = 2; // layers kept for the next pages with marks: a new one takes 40 ms to make and to hand to the graphics chip
+const STRIP = 200; // rows of a layer handed over in one go, when nobody waits for it (2–3 ms)
 
 export class InkLayer {
   constructor(bookId, pageAspect, onTexture, onDirty = null, { ephemeral = false } = {}) {
@@ -203,7 +205,10 @@ export class InkLayer {
     this.ephemeral = !!ephemeral;
     this.aspect = pageAspect; // width / height of the page box
     this.marks = new Map(); // page → strokes[]
-    this.layers = new Map(); // page → { canvas, ctx, base, bctx, tex, dirty, baseDirty }; base: the marks without the one being written
+    // page → { canvas, ctx, base, bctx, tex, dirty, baseDirty, drawn }; base: the marks without the one being written; drawn: how
+    // much of it is there, on a page that is still to come (`ahead`)
+    this.layers = new Map();
+    this.spare = [];
     this.fine = new Set(); // the pages drawn finer
     this.finds = new Map(); // page → what a search found there: [{ x0, x1, y0, y1, on }] (words.js)
     this.over = null; // what is picked up, or about to be highlighted: { page, wash: [boxes], ends, strokes, box }
@@ -230,36 +235,52 @@ export class InkLayer {
     return n;
   }
 
+  has(page) {
+    const list = this.marks.get(page);
+    return (!!list && list.length > 0) || this.finds.has(page);
+  }
+
   pagesWithMarks() {
     return [...this.marks.keys()].filter((p) => this.marks.get(p).length).sort((a, b) => a - b);
   }
 
   /** Overlay texture for a page, or null when the page has no ink. */
   texture(page) {
-    const strokes = this.marks.get(page);
     const live = this.live && this.live.page === page;
-    if ((!strokes || !strokes.length) && !live && !this.finds.has(page) && !this.overOn(page)) {
+    if (!this.has(page) && !live && !this.overOn(page)) {
       const l = this.layers.get(page);
-      if (l) {
-        l.tex.dispose();
-        this.layers.delete(page);
-      }
+      if (l) this.retire(page, l);
       return null;
     }
     let l = this.layers.get(page);
     if (!l) {
-      const canvas = document.createElement('canvas');
-      canvas.width = this.fine.has(page) ? FINE : WIDE;
-      canvas.height = Math.round(canvas.width / this.aspect);
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 8;
-      // read back in small pieces while writing (see flush): keep it where reading back is cheap
-      l = { canvas, ctx: canvas.getContext('2d', { willReadFrequently: true }), base: null, bctx: null, tex, dirty: true, baseDirty: true, full: true, rect: null };
+      const width = this.fine.has(page) ? FINE : WIDE;
+      l = (width === WIDE && this.spare.pop()) || this.newLayer(width);
+      Object.assign(l, { base: null, bctx: null, dirty: true, baseDirty: true, full: true, rect: null, drawn: null });
       this.layers.set(page, l);
       this.onDirty && this.onDirty(page);
     }
     return l.tex;
+  }
+
+  newLayer(width) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = Math.round(width / this.aspect);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    // read back in small pieces while writing (see flush): keep it where reading back is cheap
+    return { canvas, ctx: canvas.getContext('2d', { willReadFrequently: true }), tex };
+  }
+
+  /** A page's layer is done with: kept for the next page that wants one, if there's room. */
+  retire(page, l) {
+    this.layers.delete(page);
+    this.dropBase(l);
+    if (this.spare.length < SPARE && l.canvas.width === WIDE) return void this.spare.push(l);
+    l.tex.dispose();
+    l.canvas.width = l.canvas.height = 1;
   }
 
   /** Zoomed in on some pages: draw their marks finer, and the others' as before. */
@@ -273,6 +294,7 @@ export class InkLayer {
       this.dropBase(l);
       l.tex.dispose(); // (its size on the graphics chip changes)
       l.dirty = l.full = l.baseDirty = true;
+      l.drawn = null;
       this.onDirty && this.onDirty(page);
     }
   }
@@ -304,10 +326,7 @@ export class InkLayer {
         if (l.base && !this.writing(page)) this.dropBase(l);
         continue;
       }
-      l.tex.dispose();
-      l.canvas.width = l.canvas.height = 1;
-      this.dropBase(l);
-      this.layers.delete(page);
+      this.retire(page, l);
     }
   }
 
@@ -316,10 +335,16 @@ export class InkLayer {
    * only the few pixels around its newest part are redrawn, and `upload(tex, canvas, rect)` puts just those on the
    * GPU (returns false to fall back to a whole upload). Before, every Pencil sample (up to 240 a second) redrew
    * the whole page and sent all of it to the GPU, several times a frame.
+   * seen: (page) => can it be seen now? One that is still to come gets its marks a few at a time, `ms` a frame at most.
    */
-  flush(upload = null) {
+  flush(upload = null, seen = null, ms = 4) {
+    const until = performance.now() + ms;
     for (const [page, l] of this.layers) {
       if (!l.dirty) continue;
+      if (seen && !seen(page) && l.full && !l.base && !this.overOn(page)) {
+        if (!this.live && performance.now() < until) this.ahead(page, l, upload, until);
+        continue;
+      }
       const W = l.canvas.width;
       const H = l.canvas.height;
       if (l.full || l.baseDirty || !l.rect) this.redraw(page);
@@ -336,6 +361,35 @@ export class InkLayer {
       l.full = false;
       l.rect = null;
     }
+  }
+
+  /** Some more of a page nobody looks at yet: first its marks are drawn, then they go over to the graphics chip in strips. */
+  ahead(page, l, upload, until) {
+    const { ctx, canvas } = l;
+    const { width: W, height: H } = canvas;
+    const marks = this.marks.get(page) || [];
+    if (!l.drawn) {
+      ctx.clearRect(0, 0, W, H);
+      drawFinds(ctx, this.finds.get(page), W, H);
+      l.drawn = { marks: 0, rows: 0 };
+    }
+    const d = l.drawn;
+    while (d.marks < marks.length) {
+      if (performance.now() > until) return;
+      drawStroke(ctx, marks[d.marks++], W, H);
+      ctx.getImageData(0, 0, 1, 1); // (a canvas only takes note of what it is told, and does it all when it is looked at: a second, on an iPad)
+    }
+    while (d.rows < H) {
+      if (performance.now() > until) return;
+      const r = { x: 0, y: d.rows, w: W, h: Math.min(STRIP, H - d.rows) };
+      d.rows += r.h;
+      if (upload && upload(l.tex, canvas, r, d.rows === H)) continue;
+      // (it has never been there: all of it at once)
+      l.tex.needsUpdate = true;
+      break;
+    }
+    l.drawn = null;
+    l.dirty = l.full = l.baseDirty = false;
   }
 
   /** Redraw one rectangle of a page's layer: the committed marks under it, and the stroke being written. */
@@ -415,10 +469,16 @@ export class InkLayer {
     const H = canvas.height;
     const live = this.live && this.live.page === page;
     if (live || this.overOn(page)) this.keepBase(l);
+    const { drawn } = l;
+    l.drawn = null;
     const all = (x) => {
-      x.clearRect(0, 0, W, H);
-      drawFinds(x, this.finds.get(page), W, H);
-      for (const s of this.marks.get(page) || []) drawStroke(x, s, W, H);
+      const marks = this.marks.get(page) || [];
+      const from = drawn && x === ctx ? drawn.marks : 0; // (some of them are there already: uncovered sooner than it was ready)
+      if (!drawn || x !== ctx) {
+        x.clearRect(0, 0, W, H);
+        drawFinds(x, this.finds.get(page), W, H);
+      }
+      for (let i = from; i < marks.length; i++) drawStroke(x, marks[i], W, H);
     };
     if (l.base) {
       if (l.baseDirty) all(l.bctx);
@@ -441,6 +501,7 @@ export class InkLayer {
     if (l) {
       l.dirty = true;
       l.full = true;
+      l.drawn = null;
       if (strokes) l.baseDirty = true;
     }
     if (strokes || !l) this.onTexture && this.onTexture(page);
@@ -772,8 +833,9 @@ export class InkLayer {
   }
 
   dispose() {
-    for (const l of this.layers.values()) l.tex.dispose();
+    for (const l of [...this.layers.values(), ...this.spare]) l.tex.dispose();
     this.layers.clear();
+    this.spare.length = 0;
     this.saveNow();
   }
 }

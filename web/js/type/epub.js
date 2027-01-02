@@ -90,6 +90,15 @@ async function openEpub(bytes) {
     others: more.map((n) => [role(n), name(n.text)]),
     lang: (get('language')[0] || { text: '' }).text.toLowerCase(),
     year: +(date.text.match(/\b(1[4-9]\d\d|20\d\d)\b/) || [0])[0],
+    // (the series it is in, as EPUB 3 has it, or as Calibre writes it)
+    series: (() => {
+      const m = all(md, 'meta');
+      const own = m.find((x) => x.a.property === 'belongs-to-collection' && !/^set$/i.test((x.a.id && refine(x.a.id, 'collection-type')) || ''));
+      if (own) return [textOf(own).replace(/\s+/g, ' ').trim(), parseFloat(own.a.id && refine(own.a.id, 'group-position')) || null];
+      const at = (n) => m.find((x) => x.a.name === n)?.a.content;
+      return at('calibre:series') ? [at('calibre:series'), parseFloat(at('calibre:series_index')) || null] : null;
+    })(),
+    subjects: get('subject').map((n) => n.text).slice(0, 12),
     publisher: (get('publisher')[0] || { text: '' }).text,
     gutenberg: /gutenberg/i.test(textOf(md)) || /gutenberg/i.test(src.slice(0, 6000)),
     cover: cover && /^image\//.test(cover.type) ? { href: cover.href, type: cover.type, bytes: await zip.read(cover.href), plain } : null,
