@@ -1,6 +1,9 @@
 // A book has been set anew (textbook.js): its marks go along. What was highlighted along the lines lies on the same words
-// again, wherever they are now; what was written by hand keeps its shape and stands beside the line it stood beside.
+// again, wherever they are now; what was written by hand keeps its shape and stands beside the line it stood beside: on the
+// text if it was on it (a line under a word, a ring), in an empty place if it was in one. Set as it was before, it is back
+// exactly where it was written.
 
+import { planOf } from './blank.js';
 import { MARKER_COLORS, TOOL_KIND } from './ink.js';
 import { boxes, readPage } from './text.js';
 import { alongLine, markHigh } from './words.js';
@@ -127,6 +130,25 @@ function wordsDown(p, s, x0, x1) {
   return { b: at.b, from: at.l + letters(p.t, downTo(p, L, at.y), a), to: to.l + letters(p.t, downTo(p, L, to.y), b), s, high: (s.w * p.t.place) / markHigh(L) };
 }
 
+/** One way of setting a book, told from every other by where its lines are. */
+function keyOf(map) {
+  let h = map.lines.length;
+  for (const l of map.lines) for (const v of l) h = (Math.imul(h, 31) + Math.round(v * 10)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+/** A stroke moved and sized: u × au + bu, v × av + bv. `o` says where it was written: [setting, page, au, bu, av, bv from there]. */
+const place = (s, n, key, [au, bu, av, bv]) => {
+  const [k, page, a, b, c, d] = s.o || [key, n, 1, 0, 1, 0];
+  return { ...s, w: s.w * au, pts: s.pts.map((v, i) => +(i % 2 ? v * av + bv : v * au + bu).toFixed(5)), o: [k, page, a * au, b * au + bu, c * av, d * av + bv] };
+};
+const home = (s) => {
+  const [, page, a, b, c, d] = s.o;
+  const back = { ...s, w: s.w / a, pts: s.pts.map((v, i) => +(i % 2 ? (v - d) / c : (v - b) / a).toFixed(5)) };
+  delete back.o;
+  return [page, back];
+};
+
 /**
  * marks: Map(page → strokes); before, after: { doc, map }. → { marks: Map }
  */
@@ -135,6 +157,13 @@ export async function moveMarks(marks, before, after) {
   const news = new Map();
   const out = new Map();
   const put = (n, list) => out.set(n, [...(out.get(n) || []), ...list]);
+  const [was, now] = [keyOf(before.map), keyOf(after.map)];
+  const plans = new Map();
+  const plan = async (at, q) => {
+    const id = `${at === before ? 'b' : 'a'}${q.n}`;
+    if (!plans.has(id)) plans.set(id, await planOf(at.doc, q.n, q.W, q.H));
+    return plans.get(id);
+  };
 
   // every line of a block, in the order they are read
   const byBlock = new Map();
@@ -167,7 +196,10 @@ export async function moveMarks(marks, before, after) {
     for (const s of list) {
       const w = followsWords(s) ? wordsOf(p, s) : null;
       if (!w) {
-        free.push(s);
+        if (s.o && s.o[0] === now) {
+          const [page, back] = home(s);
+          put(page, [back]);
+        } else free.push(s);
         continue;
       }
       const last = runs[runs.length - 1];
@@ -236,11 +268,16 @@ export async function moveMarks(marks, before, after) {
       const hh = ((g.y1 - g.y0) / 2) * p.H;
       x = Math.max(hw + 3, Math.min(q.W - hw - 3, x));
       y = Math.max(hh + 3, Math.min(q.H - hh - 3, y));
-      put(m, g.strokes.map((s) => ({
-        ...s,
-        w: (s.w * p.W) / q.W,
-        pts: s.pts.map((v, i) => +(i % 2 ? (y + v * p.H - mid) / q.H : (x + v * p.W - cx) / q.W).toFixed(5)),
-      })));
+      // (it stood where nothing else was: so it shall again)
+      let k = 1;
+      if ((await plan(before, p)).free(cx, mid, hw, hh)) {
+        const P = await plan(after, q);
+        const at = P.taken(x, y, hw + 2, hh + 2) === 0 ? null : P.find(x, y, hw, hh);
+        if (at) ({ x, y, k } = at);
+        P.take(x, y, k * hw, k * hh);
+      }
+      const move = [(k * p.W) / q.W, (x - k * cx) / q.W, (k * p.H) / q.H, (y - k * mid) / q.H];
+      put(m, g.strokes.map((s) => place(s, n, was, move)));
     }
   }
   return { marks: out };

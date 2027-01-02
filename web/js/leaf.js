@@ -2,7 +2,7 @@
 // is its paper). The reader keeps a few and hands them out to whichever leaves can be seen.
 
 import { LeafMesh } from './airleaf.js';
-import { blankWhite, clearInk, leafUniforms, makePageMaterials } from './bookmats.js';
+import { blankWhite, clearInk, leafUniforms, makePageMaterials, makeStillMaterials } from './bookmats.js';
 import { BEND_FULL, CLEAN } from './years.js';
 
 // Whatever covers other things is drawn before them: leaves in the air, then the pages, then the block and the boards
@@ -31,6 +31,7 @@ export class Leaf extends LeafMesh {
     this.side = 0; // lying on the right (0) or the left (1); −1 in the air
     this.key = ''; // how it lies now (so it's laid down again only when the stack under it changes)
     this.close = null; // a piece of the page that lies open, painted finer (closeup.js)
+    this.stamp = 0; // counts what has been changed on it (still.js)
   }
 
   get resting() {
@@ -49,6 +50,7 @@ export class Leaf extends LeafMesh {
 
   setPages(front, back, inkFront, inkBack) {
     const { u } = this;
+    this.stamp++;
     u.mapFront.value = front || blankWhite;
     u.mapBack.value = back || blankWhite;
     u.inkFront.value = inkFront || clearInk;
@@ -58,6 +60,7 @@ export class Leaf extends LeafMesh {
   /** A piece of its front (0) or back (1), finer than its own picture; at: where on the page, from its upper left. Null: none. */
   setClose(face, tex, at) {
     const { u } = this;
+    this.stamp++;
     this.close = tex;
     u.closeMap.value = tex || blankWhite;
     if (tex) {
@@ -77,6 +80,7 @@ export class Leaf extends LeafMesh {
   /** What years and hands left on it; null: nothing, and it only waves a little (`cockle`: how much). */
   setPast(past, cockle = 0) {
     const { u } = this;
+    this.stamp++;
     const s = u.paperSeed.value;
     this.past = past;
     u.tStain.value = past ? past.stain.texture : CLEAN;
@@ -84,6 +88,11 @@ export class Leaf extends LeafMesh {
     if (past) u.bendAt.value.set(1 / past.W, 1 / past.H, 0, 0);
     else u.bendAt.value.set(1 / 19, 1 / 19, s.y, s.x);
     u.bendK.value = past ? BEND_FULL : 0.72 * cockle;
+  }
+
+  /** Its materials for lying still while others turn (still.js). */
+  get still() {
+    return (this.stills ||= makeStillMaterials(this.paper, this.u));
   }
 
   /** Lie on a side of the block. */

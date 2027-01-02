@@ -2,17 +2,15 @@
 // a few spreads kept either side of your place. A scan whose pages take long to unpack gets a second worker, the pages
 // ahead are got ready while you read, and what is done is kept (pagestore.js). Mixed into Reader (reader.js).
 import { clamp } from './anim.js';
-import { canvasToBlob, innerMargin, innerOf, marginTone, openBookPdf, PAINTS_ITSELF, renderPageToCanvas, renderQueue, TONE_V, toneOf } from './pdfdoc.js';
+import { canvasToBlob, innerMargin, innerOf, marginTone, PAINTS_ITSELF, openBookPdf, renderPageToCanvas, renderQueue, TONE_V, toneOf } from './pdfdoc.js';
 import { firstInside, onRight } from './leaves.js';
 import * as pagestore from './pagestore.js';
 import * as store from './store.js';
-import { putThumb } from './textstore.js';
 import { Painter } from './painter.js';
 
 const HEAVY = 330; // a page that takes longer than this (ms) is worth keeping
 const FINER = 1.6; // a page's image against its size on the screen
 const AHEAD = 4; // spreads got ready beyond the neighbours of the open one
-const THUMB_HIGH = 300; // px (matches thumbs.js)
 
 /** A page's picture isn't needed any more: a canvas, or what a painter has sent (painter.js). */
 const letGo = (pic) => {
@@ -73,14 +71,15 @@ export class Pages {
 
 
   refreshLeafTexturesFor(page) {
-    const leaf = this.leafOf.get(this.leafWith(page));
+    const k = this.leafWith(page);
+    const leaf = this.leafOf.get(k) || this.wings.get(k);
     if (leaf) this.assignLeafTextures(leaf);
   }
 
 
   refreshAllLeafTextures() {
     if (!this.active) return;
-    for (const leaf of this.leafOf.values()) this.assignLeafTextures(leaf);
+    for (const leaf of this.dressed) this.assignLeafTextures(leaf);
     this.app.invalidate();
   }
 
@@ -114,8 +113,8 @@ export class Pages {
   }
 
 
-  /** Have page n's image ready, at least this high; one kept from another time comes at once. */
-  requestPage(n, priority = 2, height = this.texH) {
+  /** Have page n's image ready, at least this high; one kept from another time comes at once. behind: a sharper piece lies on it (closeup.js). */
+  requestPage(n, priority = 2, height = this.texH, behind = false) {
     if (n < firstInside(this.d.from) || n > this.d.pages) return;
     const kept = this.kept && this.kept.get(n);
     if (!this.doc && !kept) return;
@@ -134,17 +133,20 @@ export class Pages {
       const had = this.keptPage(n, kept).catch(() => null);
       had.then((canvas) => {
         if (this.visit !== visit || this.pages.get(n) !== rec) return;
-        rec.pending = 0;
         if (canvas && canvas.typed && press !== this.press) canvas = null;
+        // (it stays pending until it has gone over to the graphics chip, or it would be painted once more meanwhile)
         if (canvas) this.showPage(n, canvas, kept);
-        else this.kept.delete(n);
-        this.requestPage(n, priority, height); // (sharper, if need be)
+        else {
+          rec.pending = 0;
+          this.kept.delete(n);
+        }
+        this.requestPage(n, priority, height, behind); // (sharper, if need be)
       });
       return;
     }
     if (!this.doc) return;
     rec.pending = height;
-    this.renderPage(n, priority, height)
+    this.renderPage(n, priority, height, { behind })
       .then((canvas) => {
         if (this.visit === visit) this.showPage(n, canvas, height);
       })
@@ -163,17 +165,6 @@ export class Pages {
       });
   }
 
-  /** Keep a small picture produced by a painter worker (without touching thumbs.js). */
-  async keepPainterThumb(n, canvas) {
-    const { visit, meta } = this;
-    if (this.thumbVisit === visit && this.thumbs && this.thumbs.has(n)) return;
-    const { thumb } = (await canvas.later) || {};
-    const all = await this.thumbsOf();
-    if (!thumb || this.visit !== visit || all.has(n)) return;
-    all.set(n, URL.createObjectURL(thumb));
-    if (!meta.external) putThumb(meta.id, n, thumb);
-  }
-
   /** A page's image is there: onto its leaf. */
   showPage(n, canvas, height) {
     let rec = this.pages.get(n);
@@ -185,14 +176,14 @@ export class Pages {
       return;
     }
     this.samplePage(canvas, n);
-    if (canvas.later) this.keepPainterThumb(n, canvas);
-    else this.keepThumb(n, canvas);
+    this.keepThumb(n, canvas);
     if (rec.tex && rec.h >= height) {
       if (rec.pending === height) rec.pending = 0;
       letGo(canvas); // (zoomed in meanwhile: the finer one was done first, and stays)
       return;
     }
     const typed = canvas.typed ?? true; // (not counted: there may be)
+    const { words, native } = canvas; // (a page kept from another time doesn't know)
     this.carrier.send(canvas, () => !rec.tex && this.leafOf.has(this.leafWith(n)), (tex) => {
       if (rec.pending === height) rec.pending = 0;
       if (this.pages.get(n) !== rec || (rec.tex && rec.h >= height)) return tex.dispose();
@@ -200,6 +191,8 @@ export class Pages {
       rec.tex = tex;
       rec.h = height;
       rec.typed = typed;
+      if (words !== undefined) Object.assign(rec, { words, native });
+      this.closeup.again(n);
       this.refreshLeafTexturesFor(n);
       this.evictPages();
       this.app.invalidate();
@@ -211,7 +204,8 @@ export class Pages {
     if ((press && press.key) === (this.press && this.press.key)) return;
     this.press = press;
     if (!this.pages.size) return;
-    if (this.carrier) this.carrier.drop(); // (printed the old way)
+    this.carrier.drop(); // (printed the old way)
+    this.closeup.clear();
     for (const rec of this.pages.values()) {
       rec.pending = 0;
       if (rec.typed || !rec.tex) rec.h = 0;
@@ -234,7 +228,7 @@ export class Pages {
 
 
   /** Render a page through the queue; one that took long is kept for another time. */
-  renderPage(n, priority, height, ahead = false) {
+  renderPage(n, priority, height, { ahead = false, behind = false } = {}) {
     const { visit, meta, press } = this;
     const aspect = this.d.Wp / this.d.Hp;
     return renderQueue.push({
@@ -242,40 +236,19 @@ export class Pages {
       page: n,
       priority,
       ahead,
-      run: async (lane, job) => {
+      run: async (lane) => {
         if (this.visit !== visit || !this.doc) throw new Error('stale');
         const t = performance.now();
         const W = Math.round(height * aspect);
         const how = { press: press && { ...press, perCm: height / this.d.Hp } };
         // (a finer one, for a closer look, is painted here: nothing is turning then, and it is to be there at once)
-        const painter = height <= this.texH && this.painters && (this.painters[lane] || this.painters[0]);
+        const painter = (behind || height <= this.texH || this.meta.lent) && (this.painters[lane] || this.painters[0]);
         const keep = !meta.external && height <= this.texH && this.kept;
-        const needThumb = !(this.thumbVisit === visit && this.thumbs && this.thumbs.has(n));
-        const painted =
-          painter &&
-          (await painter.page({
-            n,
-            W,
-            H: height,
-            ...how,
-            sample: this.sampling(n),
-            right: onRight(this.d.from, n),
-            thumb: needThumb ? THUMB_HIGH : 0,
-            heavy: keep ? HEAVY : 0,
-          }));
-        if (painted && job && job.gone) {
-          letGo(painted);
-          throw new Error('cancelled');
-        }
-        const canvas = painted || (await renderPageToCanvas(this.docs[lane] || this.doc, n, W, height, { ...how, job }));
-        if (this.visit !== visit) {
-          letGo(canvas);
-          throw new Error('stale');
-        }
-        if (canvas.typed && press !== this.press) {
-          letGo(canvas);
-          throw new Error('stale'); // (on another paper by now: asked for again)
-        }
+        const canvas =
+          (painter && (await painter.page({ n, W, H: height, ...how, sample: this.sampling(n), right: onRight(this.d.from, n), thumb: this.thumbSize(n), heavy: keep ? HEAVY : 0 }))) ||
+          (await renderPageToCanvas(this.docs[lane] || this.doc, n, W, height, how));
+        if (this.visit !== visit) throw new Error('stale');
+        if (canvas.typed && press !== this.press) throw new Error('stale'); // (on another paper by now: asked for again)
         const took = canvas.took || performance.now() - t;
         if (took > HEAVY && keep) {
           this.heavy = true;
@@ -292,6 +265,10 @@ export class Pages {
     const { blob, typed } = (await pagestore.get(this.meta.id, n, height, this.press ? this.press.key : '')) || {};
     if (!blob) return null;
     try {
+      // (unpacked in the background if somebody is there for it: here it would hold up a turn for a tenth of a second)
+      const [painter] = this.painters;
+      const out = painter && (await painter.page({ n, kept: blob, sample: this.sampling(n), right: onRight(this.d.from, n), thumb: this.thumbSize(n) }));
+      if (out) return Object.assign(out, { typed, words: undefined, native: undefined });
       const img = await createImageBitmap(blob);
       const c = document.createElement('canvas');
       c.width = img.width;
@@ -345,7 +322,7 @@ export class Pages {
     want.push(l - 4, l - 3);
     want.forEach((n, i) => {
       if (n < firstInside(this.d.from) || n > this.d.pages || this.kept.has(n) || this.pages.has(n)) return;
-      this.renderPage(n, 10 + i, this.texH, true)
+      this.renderPage(n, 10 + i, this.texH, { ahead: true })
         .then((canvas) => {
           const rec = this.pages.get(n);
           if (this.visit === visit && rec && rec.pending) return; // (it's wanted by now: its own request takes it)
@@ -379,16 +356,18 @@ export class Pages {
 
 
   evictPages() {
+    this.thinned = false;
     // ink layers (two page-sized canvases each) only for the pages on the leaves in use
     if (this.ink) {
       const keep = new Set();
-      for (const k of this.leafOf.keys()) for (const n of this.sidesOf(k)) keep.add(n);
+      for (const { k } of this.dressed) for (const n of this.sidesOf(k)) keep.add(n);
       this.ink.evict(keep);
     }
-    // page images kept: this spread and two either side (each ≈ 18 MB on the GPU at an iPad's resolution)
+    // page images kept: this spread and two either side (each ≈ 18 MB on the GPU at an iPad's resolution). While a leaf turns, round the spread it
+    // turns to: what has come for that one would be let go of as it came, and be fetched again
     const two = this.texH < 2700; // (one of the larger ones: that many more bytes)
     if (this.pages.size <= (two ? 10 : 7)) return;
-    const l = 2 * this.s + this.d.from - 1;
+    const l = 2 * this.bound + this.d.from - 1;
     const lo = l - (two ? 4 : 2);
     const hi = l + (two ? 5 : 3);
     // Keep the opening target spread protected (both LTR and RTL) so opening/jumping never evicts its left or right page
@@ -397,9 +376,8 @@ export class Pages {
     const keepHi = Math.max(hi, lT + 3);
     for (const [n, rec] of this.pages) {
       if ((n < keepLo || n > keepHi) && rec.tex) {
-        let inUse = false;
-        if (this.leafOf.has(this.leafWith(n))) inUse = true;
-        if (!inUse) {
+        const k = this.leafWith(n);
+        if (!this.leafOf.has(k) && !this.wings.has(k)) {
           rec.tex.dispose();
           this.pages.delete(n);
         }
@@ -417,7 +395,7 @@ export class Pages {
     this.ink.sharpen(this.zoom * glass > 1.25 ? [l, l + 1] : []);
     if (want > this.texH * 1.1) {
       const right = this.pan.x > 0 ? 1 : 0; // (the one you look at comes first)
-      for (const n of [l + right, l + 1 - right]) this.requestPage(n, 0, want);
+      for (const n of [l + right, l + 1 - right]) this.requestPage(n, 0, want, this.closeup.covers(n));
     }
   }
 

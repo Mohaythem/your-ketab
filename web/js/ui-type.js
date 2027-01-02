@@ -14,17 +14,16 @@ const NAMES = {
   essay: 'Essay',
   modern: 'Modern',
   classic: 'Classic',
-  study: 'Study',
+  critical: 'Critical',
   antique: 'Antique',
-  roll: ['Papyrus roll', 'c. 100'],
-  minuscule: ['Minuscule', 'c. 900'],
+  press: 'Fine press',
+  roll: ['Papyrus roll', 'c. 150'],
   eadui: ['English scribe', 'c. 1020'],
   gutenberg: ['Gutenberg', '1455'],
   alcala: ['Alcalá', '1514'],
   oxford: ['Oxford', '1670'],
   fraktur: ['Fraktur', 'c. 1900'],
   kurrent: ['Kurrent letter', 'c. 1850'],
-  school: ['School book', 'c. 1920'],
   neue: ['New Typography', '1928'],
   typescript: ['Typescript', 'c. 1950'],
   song: ['Song print', 'c. 1100'],
@@ -53,8 +52,15 @@ export class TypeUI {
     const body = this.openPanel(
       'type',
       'Type',
-      `<div data-pane="now">
-         <section><div class="styles" role="radiogroup" aria-label="Style">${Object.keys(STYLES).map(pic).join('')}</div></section>
+      `<section id="ty-steps">${[
+         ['size', 'Size', 'small', 'large'],
+         ['lead', 'Space between lines', 'tight', 'airy'],
+         ['wide', 'Margins', 'narrow', 'broad'],
+       ]
+         .map(([k, name, from, to]) => slider({ k, min: 0, max: STEPS[k] - 1, step: 1, value: t.choice[k] ?? START[k], name, from, to }).replace('</span>', `<i style="left:calc(13px + (100% - 26px) * ${(START[k] / (STEPS[k] - 1)).toFixed(4)})"></i></span>`))
+         .join('')}</section>
+       <div data-pane="now">
+         <section><div class="styles" role="radiogroup" aria-label="Style">${this.stylesFor(text).map(pic).join('')}</div></section>
          ${suits.length ? `<section><button type="button" class="more" data-tab="then"><span>Curiosities</span>${ICON.right}</button></section>` : ''}
          <section id="ty-faces"><div class="faces" role="radiogroup" aria-label="Typeface">${Object.keys(TYPES)
            .map((k) => `<button type="button" role="radio" data-face="${k}" aria-checked="false"><i style="${tile('faces', FACE_TILES.indexOf(k), FACE_TILES.length).replace('background-image', '--m').replace('background-size', '--s').replace('background-position', '--at')}"></i><small>${esc(TYPES[k].name)}</small></button>`)
@@ -62,13 +68,6 @@ export class TypeUI {
        </div>
        ${suits.length ? `<div data-pane="then"><button type="button" class="more back" data-tab="now">${ICON.left}<span>Curiosities</span></button><section><div class="styles" role="radiogroup" aria-label="Curiosities">${suits.map(pic).join('')}</div></section></div>` : ''}
        <section class="line" id="ty-easy" hidden><span>Easier to read</span><button type="button" class="switch" role="switch" aria-label="Easier to read"></button></section>
-       <section id="ty-steps">${[
-         ['size', 'Size', 'small', 'large'],
-         ['lead', 'Space between lines', 'tight', 'airy'],
-         ['wide', 'Margins', 'narrow', 'broad'],
-       ]
-         .map(([k, name, from, to]) => slider({ k, min: 0, max: STEPS[k] - 1, step: 1, value: t.choice[k] ?? START[k], name, from, to }).replace('</span>', `<i style="left:calc(13px + (100% - 26px) * ${(START[k] / (STEPS[k] - 1)).toFixed(4)})"></i></span>`))
-         .join('')}</section>
        <details id="ty-more"><summary>${ICON.right}<span>Details</span></summary>${SWITCHES.map(([k, name]) => `<div class="line" data-line="${k}"><span>${name}</span><button type="button" class="switch" role="switch" data-k="${k}" aria-label="${name}"></button></div>`).join('')}</details>
        <section class="line"><span>New books too</span><button type="button" class="switch" id="ty-new" role="switch" aria-label="Set new books like this"></button></section>
        <div class="confirm" id="ty-sure" hidden><span>Your handwriting moves along with its lines</span><button type="button" class="btn main" data-act="yes" aria-label="Go ahead">${ICON.check}</button><button type="button" class="btn" data-act="no" aria-label="Leave it as it is">${ICON.close}</button></div>`,
@@ -104,6 +103,12 @@ export class TypeUI {
     return { lang: text.lang, greek: suits.includes('roll') ? 1 : 0, han: suits.includes('song') };
   }
 
+  /** The styles there are for a text: what is made for Greek and Latin only stands first there, and nowhere else. */
+  stylesFor(text) {
+    const own = Object.keys(STYLES).filter((k) => !STYLES[k].suits || STYLES[k].suits(this.typeStory(text)));
+    return own.sort((a, b) => !!STYLES[b].suits - !!STYLES[a].suits);
+  }
+
   syncType() {
     const { type: t, panelBody: body } = this;
     const meta = this.app.metas.find((m) => m.id === t.id);
@@ -114,7 +119,7 @@ export class TypeUI {
     choose(body, 'style', style);
     choose(body, 'face', look.type);
     body.querySelectorAll('[data-pane="now"] #ty-faces').forEach((s) => (s.hidden = old || look.han));
-    $('ty-easy').hidden = !old || !CURIOS[style].easy;
+    $('ty-easy').hidden = !old || !CURIOS[style]?.easy; // (a style there is no longer has none)
     $('ty-easy').lastElementChild.setAttribute('aria-checked', String(!!t.choice.easy));
     body.querySelectorAll('#ty-steps input').forEach((f) => {
       f.value = t.choice[f.dataset.k] ?? START[f.dataset.k];

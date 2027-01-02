@@ -9,6 +9,7 @@ import { roomUniforms, ROOM_GLSL } from './room.js';
 import { FAR_CM, NEAR_CM } from './papermaps.js';
 import { CLEAN, LEAF_YEARS_GLSL, NOISE_GLSL, RUB_GLSL, scuffs, SCUFF_CM, YEARS_GLSL } from './years.js';
 import { LAMP_GLSL, PAST_RIMS_GLSL, roomLight } from './roomlight.js';
+import { TOP_GLSL, topUniforms } from './table.js';
 
 // Day on a flat open page gives the paper exactly the tone it has always had in Folio.
 const EXPO = 'vec3(1.081, 1.061, 1.056)';
@@ -269,7 +270,7 @@ export function makePageMaterials(paper, u, used = true) {
  * lines, dark pages …). Called before every picture; it costs something only when that has changed.
  */
 export function fitPages(paper) {
-  const { skinK, printK, throughK, laidK } = paperUniforms(paper);
+  const { skinK, printK, throughK, laidK } = paper.u;
   const on = traits(skinK.value.x, skinK.value.w, printK.value.w, throughK.value.y, laidK.value);
   const key = on.join(' ');
   if (key === paper.fitted) return;
@@ -325,13 +326,41 @@ const fit = (m, on) => {
   m.needsUpdate = true;
 };
 
-function makePageMaterial(paper, u, air, back) {
+/**
+ * A page at rest in two steps (still.js), each [its front, its back]. `bake`: its paper, print and ink as every dot of the screen
+ * shows them, not lit yet, and beside that how it leans to the light and what it mirrors. `lay`: that, in the light of this moment.
+ */
+export function makeStillMaterials(paper, u) {
+  const [bake, lay] = ['BAKE', 'LAY'].map((step) => [false, true].map((back) => makePageMaterial(paper, u, false, back, step)));
+  (paper.pages ||= []).push(...bake, ...lay);
+  delete paper.fitted; // (fitPages: these want the same as the others)
+  return { bake, lay };
+}
+// (two pictures at once can only be drawn in the newer dialect of the language)
+const STEP = {
+  BAKE: `#define varying in
+#define texture2D texture
+layout(location = 0) out vec4 gKeep0;
+layout(location = 1) out vec4 gKeep1;
+`,
+  LAY: `#define varying in
+#define texture2D texture
+layout(location = 0) out vec4 gColor;
+#define gl_FragColor gColor
+uniform highp sampler2D keep0;
+uniform highp sampler2D keep1;
+uniform vec2 keepAt; // where on the screen the kept picture begins
+`,
+};
+
+function makePageMaterial(paper, u, air, back, step = null) {
   const [near, far] = back ? ['Back', 'Front'] : ['Front', 'Back'];
   const sides = { mapNear: u[`map${near}`], mapFar: u[`map${far}`], inkNear: u[`ink${near}`], inkFar: u[`ink${far}`] };
   return new THREE.ShaderMaterial({
-    defines: { ...(air && { AIR: 1 }), ...(back && { BACK: 1 }) },
-    uniforms: { ...lightUniforms, ...roomUniforms, ...paperUniforms(paper), ...u, ...sides },
-    vertexShader: /* glsl */ `
+    defines: { ...(air && { AIR: 1 }), ...(back && { BACK: 1 }), ...(step && { [step]: 1 }) },
+    ...(step && { glslVersion: THREE.GLSL3 }),
+    uniforms: { ...lightUniforms, ...roomUniforms, ...paperUniforms(paper), ...u, ...sides, ...(step === 'LAY' && { keep0: { value: null }, keep1: { value: null }, keepAt: { value: new THREE.Vector2() } }) },
+    vertexShader: (step ? '#define attribute in\n#define varying out\n' : '') + /* glsl */ `
 attribute vec2 aLm;
 attribute vec2 aLc;
 attribute float aRest;
@@ -350,7 +379,7 @@ void main() {
   vP = position;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`,
-    fragmentShader: /* glsl */ `
+    fragmentShader: (STEP[step] || '') + /* glsl */ `
 varying vec2 vUv;
 varying vec2 vLm;
 varying vec2 vLc;
@@ -596,6 +625,25 @@ vec3 ground(sampler2D map, vec2 uv, float gutter, out float solid) {
   solid = smoothstep(0.5, 0.25, solid) * smoothstep(0.045, 0.02, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
   return max(g / pagePaper, vec3(mix(0.06, 0.34, smoothstep(0.03, 0.16, gutter))));
 }
+#ifdef LAY
+void main() {
+  ivec2 at = ivec2(gl_FragCoord.xy - keepAt);
+  vec4 b = texelFetch(keep1, at, 0);
+  if (b.a < 0.5) { // (the page's very edge: this pixel's middle lay beside it)
+    ivec2 by = ivec2(1, 0);
+    for (int i = 0; i < 4 && b.a < 0.5; i++) {
+      at = ivec2(gl_FragCoord.xy - keepAt) + by;
+      b = texelFetch(keep1, at, 0);
+      by = ivec2(-by.y, by.x);
+    }
+  }
+  vec4 a = texelFetch(keep0, at, 0);
+  float open;
+  vec3 E = restLight(front ? 0.0 : 1.0, open) * a.a;
+  vec3 c = a.rgb * folioAdapt(reach > 0.0 ? folioReach(E, reach) : E) + b.rgb * open;
+  gl_FragColor = vec4(folioOut(c), 1.0);
+}
+#else
 void main() {
   vec2 puv = front ? vUv : vec2(1.0 - vUv.x, vUv.y);
   vec2 pcm = vUv * pageSize; // this spot on the sheet, in cm from the gutter's foot (the same on both faces)
@@ -805,8 +853,12 @@ void main() {
 #else
   float sd = front ? 0.0 : 1.0;
   float rel = slant(n, n0, restFrom(sd));
+#ifdef BAKE
+  vec3 c = vec3(0.0);
+#else
   vec3 E = restLight(sd, open) * rel;
   vec3 c = col * folioAdapt(reach > 0.0 ? folioReach(E, reach) : E);
+#endif
 #endif
   // a glossy (coated) paper mirrors the room a little, a matte one (book wove) not at all; dried ink does, on any
   float roomGloss = smoothstep(0.7, 0.3, paperRough);
@@ -826,8 +878,14 @@ void main() {
     c += gold * open * folioRoomEnv(toWorld * reflect(-w, m), 0.36 - 0.12 * fibres.b) * vec3(1.0, 0.70, 0.29) * 0.85;
   }
 #endif
+#ifdef BAKE
+  gKeep0 = vec4(col, rel);
+  gKeep1 = vec4(c, 1.0);
+#else
   gl_FragColor = vec4(folioOut(c), 1.0);
-}`,
+#endif
+}
+#endif`,
     side: !air ? THREE.DoubleSide : back ? THREE.BackSide : THREE.FrontSide,
     // (a leaf just lifted is all but touching the page under it: it's the one you see)
     polygonOffset: air,
@@ -1011,7 +1069,9 @@ uniform vec4 lies; // the book on it: from x, to x, half its height, how thick i
 uniform float over; // 1: something lies under the book, and all that falls on it from here is the book's shade
 uniform vec4 swing; // the left half on its way down: where its edge is (out from the gutter, up), half its height, how far from lying
 ${PAST_RIMS_GLSL}
-// What of the light above gets past a cover standing up at a slant from the gutter: a soft shade that draws in and
+#define FOLIO_TEX texture2D
+#define FOLIO_GRAD texture2DGradEXT
+${TOP_GLSL}// What of the light above gets past a cover standing up at a slant from the gutter: a soft shade that draws in and
 // sharpens as the cover comes down.
 float pastCover(vec3 p) {
   float x = -p.x;
@@ -1057,7 +1117,9 @@ void main() {
   float soft = shadeOf(vP.xy, -keyDir.xy / keyDir.z * up, 5.5);
   // (the window's light is a little warm, the room's a little cool: together the wall's own colour)
   vec3 day = (vec3(0.48, 0.5, 0.526) * gets.x * domeK * (1.0 - 0.16 * soft) + vec3(0.52, 0.5, 0.474) * gets.w * s.x * nearer(vP * 1.5) * keyK * (1.0 - 0.42 * soft)) * ring;
-  vec3 want = folioEase(mix(paint * (day + lamps), vec3(0.03, 0.027, 0.023) * lamps, black));
+  vec3 own = topAt(vP.xy, paint);
+  // (in a black room a table of wood is seen by the lamps, and hardly by day)
+  vec3 want = folioEase(mix(own * (day + lamps), top > 0.5 ? own * (0.3 * day + lamps) : vec3(0.03, 0.027, 0.023) * lamps, black));
   want = mix(want * 12.92, 1.055 * pow(max(want, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, want));
   vec3 r = mix(vec3(1.0), want / max(under, vec3(1e-3)), step(1e-3, under));
   float m = min(1.0, min(r.r, min(r.g, r.b)));
@@ -1083,6 +1145,7 @@ void main() {
         dish: { value: [new THREE.Vector4(), new THREE.Vector4()] },
         lies: { value: new THREE.Vector4(-16, 16, 11.5, 2) },
         over: { value: 0 },
+        ...topUniforms,
         swing: { value: new THREE.Vector4() },
         rims: roomLight.rims,
         reach: roomLight.reach,

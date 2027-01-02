@@ -16,8 +16,8 @@ export const tile = (name, k, n, over = 0) => {
   return `background-image:url(${at(name)});background-size:${+(n * z * 100).toFixed(2)}% ${+(z * 100).toFixed(2)}%;background-position:${n > 1 ? (((k * z + over) / (n * z - 1)) * 100).toFixed(3) : 50}% ${over ? 50 : 0}%`;
 };
 export const LIGHT_TILES = ['candle', 'oil', 'desk', 'fire', 'sun', 'rain'];
-export const BOARD_TILES = ['none', 'painted', 'oak', 'glass'];
-export const FACE_TILES = ['garamond', 'source', 'basker', 'termes', 'modern', 'noto', 'inter', 'jost', 'courier'];
+export const TABLE_TILES = ['none', 'painted', 'oak', 'walnut', 'leather'];
+export const FACE_TILES = ['garamond', 'source', 'basker', 'termes', 'modern', 'fell', 'noto', 'inter', 'jost', 'courier'];
 export const SKIN_TILES = ['papyrus', 'parchment', 'bamboo', 'letter', 'indigo'];
 
 function load(name) {
@@ -120,8 +120,8 @@ const dimsOf = (app, meta) => bookDims(meta.pages, meta.aspect, app.paperFor(met
 /** A book's front cover as `look` binds it. */
 export async function coverPic(app, meta, look, h) {
   const d = dimsOf(app, meta);
-  if (look.coverMode === 'image') {
-    const blob = await store.getCover(meta.id).catch(() => null);
+  if (look.coverMode === 'image' || look.coverMode === 'own') {
+    const blob = await (look.coverMode === 'own' ? store.getOwnCover(meta.id) : store.getCover(meta.id)).catch(() => null);
     const im = blob && (await createImageBitmap(blob).catch(() => null));
     if (im) {
       const c = blank(h, d.Wc / d.Hc);

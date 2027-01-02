@@ -2,6 +2,9 @@
 // real thing and as this very book's covers and spines.
 import { ICON, nameIt } from './icons.js';
 import { sectionsOf } from './arrange.js';
+import { bare, folders, partsOf, way, within } from './places.js';
+import { subjectOf } from './facts.js';
+import { SUBJECTS } from './find/subjects.js';
 import { firstInside, fromOf, pageOf, readTo } from './leaves.js';
 import { BINDINGS, bindingKind, defaultBinding, setDefaultBinding } from './binding.js';
 import { GSM_RANGE, PAPER_ORDER, PAPER_TYPES, fullSettings } from './paper.js';
@@ -10,27 +13,26 @@ import * as store from './store.js';
 import { CLOTHS, CLOTH_NAMES } from './textures.js';
 import { flagsOf } from './markers.js';
 import { Numbers, fold } from './text.js';
-import { $, choose, esc, field, fill, slider, typing } from './ui-common.js';
-import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 import { folderHintOf, loadRecent } from './recent.js';
+import { $, DESKTOP, books, choose, esc, field, fill, slider, typing, clearing, wantsDesktop } from './ui-common.js';
+import { SKIN_TILES, coverPic, spinePic, spineSize, tile } from './ui-pictures.js';
 
-const INDEX_CLOSED_KEY = 'folio.indexClosed';
-function loadIndexClosed() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(INDEX_CLOSED_KEY) || '[]');
-    return new Set(Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : []);
-  } catch {
-    return new Set();
-  }
-}
-function saveIndexClosed(set) {
-  try {
-    localStorage.setItem(INDEX_CLOSED_KEY, JSON.stringify([...set]));
-  } catch {}
-}
-
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.4.0';
+const RELEASES_URL = 'https://github.com/Mohaythem/your-ketab/releases';
 const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
+const openExternalUrl = (url) => {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (typeof invoke === 'function') {
+    Promise.resolve(invoke('open_external_url', { url })).catch(() => window.open(url, '_blank', 'noopener'));
+    return;
+  }
+  const opener = window.__TAURI__?.opener?.openUrl;
+  if (typeof opener === 'function') {
+    Promise.resolve(opener(url)).catch(() => window.open(url, '_blank', 'noopener'));
+    return;
+  }
+  window.open(url, '_blank', 'noopener');
+};
 const friendlyUpdateError = (err, fallback) => {
   const raw = (typeof err === 'string' ? err : err?.message || '').trim();
   if (!raw) return fallback;
@@ -44,7 +46,6 @@ const friendlyUpdateError = (err, fallback) => {
 };
 const bytes = (n) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(n > 1e7 ? 0 : 1)} MB` : `${Math.max(1, Math.round((n || 0) / 1e3))} KB`);
 const byTitle = (a, b) => (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base', numeric: true });
-const books = (n) => `${n} ${n === 1 ? 'book' : 'books'}`;
 const read = (m) => (m.pages ? Math.min(100, Math.round((100 * readTo(m)) / m.pages)) : 0);
 
 /** A bin that asks before it acts: ✓ does it, × doesn't. */
@@ -61,18 +62,18 @@ function ask(body, act, go) {
   };
   bin.addEventListener('click', () => open(true));
   no.addEventListener('click', () => open(false));
-  yes.addEventListener('click', go);
+  yes.addEventListener('click', () => go(open));
 }
 
 export class PanelUI {
   initPanel() {
     const toggle = (id, mode, open) => $(id).addEventListener('click', () => (this.panelMode === mode ? this.closePanel() : open()));
     $('now-btn').addEventListener('click', () => {
-      if (this.panelMode === 'index' || this.panelMode === 'book') this.closePanel();
+      if (['index', 'bin', 'book'].includes(this.panelMode)) this.closePanel();
       else if (this.reading) this.openBook();
       else this.openIndex();
     });
-    toggle('details-btn', 'details', () => this.openDetails(this.app.currentMeta()));
+    toggle('details-btn', 'details', () => this.openDetails(this.app.meantMeta()));
     toggle('type-btn', 'type', () => this.openType());
     toggle('settings-btn', 'settings', () => this.openSettings());
     $('panel-close').addEventListener('click', () => this.closePanel());
@@ -84,15 +85,18 @@ export class PanelUI {
       if (!this.panelMode) return;
       const t = e.target;
       if (!t || this.panel.contains(t)) return;
-      if (t.closest && t.closest('#now-btn, #find-btn, #details-btn, #type-btn, #settings-btn, #bar-name, #find-what, #win-drag, .win-btn, .pop, dialog, [role="dialog"], #toast')) return;
+      if (t.closest && t.closest('#now-btn, #find-btn, #details-btn, #type-btn, #settings-btn, #dict-btn, #case-btn, #bar-name, #find-what, #win-drag, .win-btn, .pop, dialog, [role="dialog"], #toast')) return;
       this.closePanel();
     });
   }
 
   openPanel(mode, name, html, tools = '') {
+    if (!this.panel.contains(document.activeElement)) this.opener = this.app.tabbing ? document.activeElement : null;
+    const inside = this.app.tabbing;
     this.closePopovers();
     this.panelMode = mode;
-    this.panel.dataset.side = mode === 'index' || mode === 'book' ? 'left' : 'right';
+    this.anew = null; // how it is shown again when what it shows has changed under it (something was taken back)
+    this.panel.dataset.side = mode === 'index' || mode === 'book' || mode === 'bin' ? 'left' : 'right';
     this.panel.setAttribute('aria-label', name || 'About this book');
     this.panel.toggleAttribute('data-bare', !name && !tools);
     $('panel-name').hidden = tools.includes('class="find"');
@@ -102,7 +106,8 @@ export class PanelUI {
     this.panel.hidden = false;
     this.panelBody.scrollTop = 0;
     this.panel.removeAttribute('data-scrolled');
-    for (const [id, m] of [['now-btn', 'index'], ['now-btn', 'book'], ['details-btn', 'details'], ['type-btn', 'type'], ['settings-btn', 'settings']]) if (id !== 'now-btn' || m === mode || m === 'index') $(id).setAttribute('aria-pressed', String(m === mode));
+    if (inside) this.panel.focus({ preventScroll: true });
+    for (const [id, m] of [['now-btn', 'index'], ['now-btn', 'bin'], ['now-btn', 'book'], ['details-btn', 'details'], ['type-btn', 'type'], ['settings-btn', 'settings'], ['dict-btn', 'dicts']]) if (id !== 'now-btn' || m === mode || m === 'index') $(id)?.setAttribute('aria-pressed', String(m === mode));
     return this.panelBody;
   }
 
@@ -111,11 +116,15 @@ export class PanelUI {
     if (this.panel.contains(document.activeElement)) document.activeElement.blur(); // (a name being typed is kept)
     this.panel.hidden = true;
     this.panelMode = null;
+    if (this.opener && this.app.tabbing && this.opener.isConnected) this.opener.focus();
+    this.opener = null;
     if (was === 'book') {
       this.app.reader.forgetThumbs();
       this.syncFinder();
     }
-    for (const id of ['now-btn', 'details-btn', 'type-btn', 'settings-btn']) $(id).setAttribute('aria-pressed', 'false');
+    if (was === 'catalogue') this.leaveCatalogue();
+    if (was === 'dicts') this.app.lexicon.rest();
+    for (const id of ['now-btn', 'details-btn', 'type-btn', 'settings-btn', 'dict-btn']) $(id)?.setAttribute('aria-pressed', 'false');
   }
 
   // ------------------------------------------------------------------ every book
@@ -125,137 +134,153 @@ export class PanelUI {
     const metas = app.sortedMetas();
     const cur = app.currentMeta();
     const recent = (app.recent = loadRecent());
-    const closed = loadIndexClosed();
-    const hasShelves = app.shelves.length > 0;
-
-    const bookRow = (m) => {
-      const s = spineSize(app, m);
-      const p = read(m);
-      return `<li><button type="button" data-id="${esc(m.id)}" class="${cur && cur.id === m.id ? 'here' : ''}"><span class="tick" aria-hidden="true">${ICON.check}</span><span class="sp" aria-hidden="true"><i class="cloth" data-kind="${bindingKind(m.look)}" style="--w:${s.w};--h:${s.h};--c:${m.look.cloth}"></i></span><span class="w"><b>${esc(m.title)}</b>${m.author ? `<small>${esc(m.author)}</small>` : ''}</span>${p ? `<span class="ring" style="--p:${p}" role="img" aria-label="${p} percent read"></span>` : ''}</button></li>`;
-    };
-
-    const groupHtml = (key, title, count, innerHtml) => {
-      const isClosed = closed.has(key);
-      return `<div class="tree-group${isClosed ? ' collapsed' : ''}" data-group="${esc(key)}">
-        <button type="button" class="tree-head" aria-expanded="${!isClosed}"><span class="chev" aria-hidden="true">${ICON.right}</span><span class="tree-title">${esc(title)}</span><span class="n">${count}</span></button>
-        <div class="tree-body"><div class="tree-inner">${innerHtml}</div></div>
-      </div>`;
-    };
-
-    let recentHtml = '';
-    if (recent.length > 0) {
-      const items = recent
-        .map((r) => {
-          const hint = folderHintOf(r.path);
-          const label = r.title || r.name;
-          return `<li class="recent-item"><button type="button" class="recent-open" data-recent-path="${esc(r.path)}"><span class="recent-ic" aria-hidden="true">${ICON.file}</span><span class="w"><b>${esc(label)}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</span></button><button type="button" class="recent-rm" data-recent-rm="${esc(r.path)}" aria-label="Remove ${esc(label)} from Recent" title="Remove from Recent">${ICON.close}</button></li>`;
-        })
-        .join('');
-      recentHtml = groupHtml('__recent__', 'Recent', recent.length, `<ul class="rows recent-rows tree-sub">${items}</ul>`);
-    }
-
-    let libraryHtml = '';
-    if (hasShelves) {
-      const shelfIds = new Set(app.shelves.map((s) => s.id));
-      const parts = app.shelves.map((s) => {
-        const list = metas.filter((m) => m.shelf === s.id);
-        return groupHtml(s.id, s.name, list.length, `<ul class="rows books tree-sub">${list.map(bookRow).join('')}</ul>`);
-      });
-      const unshelved = metas.filter((m) => !m.shelf || !shelfIds.has(m.shelf));
-      if (unshelved.length > 0) {
-        parts.push(groupHtml('__unshelved__', 'Unshelved', unshelved.length, `<ul class="rows books tree-sub">${unshelved.map(bookRow).join('')}</ul>`));
-      }
-      libraryHtml = parts.join('');
-    } else if (metas.length > 0) {
-      libraryHtml = `<ul class="rows books">${metas.map(bookRow).join('')}</ul>`;
-    }
-
-    const panelTitle = metas.length ? books(metas.length) : recent.length ? 'Recent' : books(0);
+    const recentHtml = recent.length
+      ? `<section id="recent-sec"><h3>Recent</h3><ul class="rows recent-rows" id="recent-books">${recent
+          .map((r) => {
+            const label = r.title || r.name || 'Untitled';
+            const hint = folderHintOf(r.path);
+            return `<li class="recent-item"><button type="button" class="recent-open" data-recent-path="${esc(r.path)}"><span class="recent-ic" aria-hidden="true">${ICON.file}</span><span class="w"><b>${esc(label)}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</span></button><button type="button" class="recent-rm" data-recent-rm="${esc(r.path)}" aria-label="Remove ${esc(label)} from Recent" title="Remove from Recent">${ICON.close}</button></li>`;
+          })
+          .join('')}</ul></section>`
+      : '';
     const body = this.openPanel(
       'index',
-      panelTitle,
+      metas.length ? books(metas.length) : recent.length ? 'Recent' : books(0),
       `<div class="confirm" id="bulk-confirm" style="margin:4px 0 12px" hidden><button type="button" class="btn red" data-act="yes" aria-label="Delete them">${ICON.trash}<b class="count"></b>${ICON.check}</button><button type="button" class="btn" data-act="no" aria-label="Keep them">${ICON.close}</button></div>
-       <div class="index-tree">${recentHtml}${libraryHtml}</div>`,
+       ${recentHtml}
+       <ul class="rows books" id="found-folders" hidden></ul>
+       <ul class="rows books" id="all-books">${metas
+         .map((m) => {
+           const s = spineSize(app, m);
+           const p = read(m);
+           return `<li><button type="button" data-id="${esc(m.id)}" class="${cur && cur.id === m.id ? 'here' : ''}"><span class="tick" aria-hidden="true">${ICON.check}</span><span class="sp" aria-hidden="true"><i class="cloth" data-kind="${bindingKind(m.look)}" style="--w:${s.w};--h:${s.h};--c:${m.look.cloth}"></i></span><span class="w"><b>${esc(m.title)}</b>${m.author ? `<small>${esc(m.author)}</small>` : ''}</span>${p ? `<span class="ring" style="--p:${p}" role="img" aria-label="${p} percent read"></span>` : ''}</button></li>`;
+         })
+         .join('')}</ul>
+       <div id="to-bin" class="to-bin" hidden><button type="button" class="btn" data-act="bin" aria-label="Removed books" title="Removed books">${ICON.trash}<b></b></button></div>`,
       `${field('f-books', 'Search your books')}<button type="button" class="ib" data-act="delete" aria-label="Delete the ticked books" title="Delete the ticked books" hidden>${ICON.trash}<b class="count"></b></button>
+       <label class="ib onto" data-act="onto" title="Onto a shelf" hidden>${ICON.shelf}<select id="f-onto" aria-label="Put the ticked books on a shelf"></select></label>
        <button type="button" class="ib" data-act="all" aria-label="Tick all" title="Tick all" hidden>${ICON.all}</button>
-       <button type="button" class="ib" data-act="select" aria-label="Tick several" title="Tick several" aria-pressed="false"${metas.length ? '' : ' hidden'}>${ICON.select}</button>`,
+       <button type="button" class="ib" data-act="select" aria-label="Tick several" title="Tick several" aria-pressed="false">${ICON.select}</button>`,
     );
-    const tree = body.querySelector('.index-tree');
-    const here = tree.querySelector('.here');
-    if (here) here.scrollIntoView({ block: 'center' });
-
-    const setGroupCollapsed = (groupEl, isClosed) => {
-      groupEl.classList.toggle('collapsed', isClosed);
-      const head = groupEl.querySelector(':scope > .tree-head');
-      if (head) head.setAttribute('aria-expanded', String(!isClosed));
+    this.anew = () => {
+      const words = $('f-books')?.value;
+      this.openIndex();
+      if (words && $('f-books')) ($('f-books').value = words), $('f-books').dispatchEvent(new Event('input'));
     };
-
+    const list = body.querySelector('#all-books');
+    const recentList = body.querySelector('#recent-books');
+    if (recentList) {
+      recentList.addEventListener('click', (e) => {
+        const rm = e.target.closest('[data-recent-rm]');
+        if (rm) {
+          e.stopPropagation();
+          const left = app.removeRecentFile && app.removeRecentFile(rm.dataset.recentRm);
+          rm.closest('li')?.remove();
+          if (!left || !left.length) body.querySelector('#recent-sec')?.remove();
+          return;
+        }
+        const rec = e.target.closest('[data-recent-path]');
+        if (rec) {
+          this.closePanel();
+          app.openExternalFile && app.openExternalFile(rec.dataset.recentPath);
+        }
+      });
+    }
+    const here = list.querySelector('.here');
+    if (here) here.scrollIntoView({ block: 'center' });
+    store.goneBooks().then((gone) => {
+      const row = body.querySelector('#to-bin');
+      if (!row || !gone.length) return;
+      row.hidden = false;
+      row.querySelector('b').textContent = gone.length;
+      row.firstElementChild.addEventListener('click', () => this.openBin());
+    });
     const find = $('f-books');
     if (find) {
-      const bookSearch = new Map(metas.map((m) => [m.id, fold(`${m.title} ${m.author || ''}`).f]));
-      const recentSearch = new Map(recent.map((r) => [r.path, fold(`${r.title || ''} ${r.name || ''} ${folderHintOf(r.path)}`).f]));
+      clearing(find);
+      const shelfOf = new Map(app.shelves.map((s) => [s.id, s.name]));
+      const its = new Map(
+        metas.map((m) => {
+          const at = shelfOf.has(m.shelf) ? [shelfOf.get(m.shelf), ...partsOf(m.section).map(bare)] : [];
+          return [m.id, { own: fold(`${m.title} ${m.author || ''}`).f, place: fold(at.join(' ')).f, said: way(at) }];
+        }),
+      );
+      const all = app.shelves.flatMap((s) => [
+        { s, path: [], name: s.name, above: '', count: metas.filter((m) => m.shelf === s.id).length },
+        ...folders(metas, s.id, s.made).map((x) => ({ s, path: x.path, name: bare(x.name), above: way([s.name, ...x.path.slice(0, -1).map(bare)]), count: x.count })),
+      ]).map((x) => ({ ...x, f: fold(x.name).f }));
+      body.querySelector('#found-folders').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-folder]');
+        if (!b) return;
+        const { s, path } = all[+b.dataset.folder];
+        this.closePanel();
+        if (app.reader.isOpen) return void app.openBookById(metas.find((m) => m.shelf === s.id && within(partsOf(m.section), path)).id);
+        app.goToFolder(s.id, path);
+      });
       find.addEventListener('input', () => {
         const words = fold(find.value).f.split(' ').filter(Boolean);
         let n = 0;
-        for (const b of tree.querySelectorAll('[data-id]')) {
-          const hit = words.every((w) => (bookSearch.get(b.dataset.id) || '').includes(w));
+        for (const b of list.querySelectorAll('[data-id]')) {
+          const { own, place, said } = its.get(b.dataset.id);
+          const hit = words.every((w) => own.includes(w) || place.includes(w));
           b.parentElement.hidden = !hit;
           n += hit;
+          // (where it stands is always said; found by that, it is said instead of who wrote it)
+          const tell = hit && words.length > 0 && !!said;
+          const p = b.querySelector('.place');
+          if (tell && !p) b.querySelector('.w').append(Object.assign(document.createElement('small'), { className: 'place', textContent: said }));
+          else if (!tell && p) p.remove();
+          for (const x of b.querySelectorAll('small:not(.place)')) x.hidden = tell && !words.every((w) => own.includes(w));
         }
-        for (const b of tree.querySelectorAll('[data-recent-path]')) {
-          const hit = words.every((w) => (recentSearch.get(b.dataset.recentPath) || '').includes(w));
-          b.closest('li').hidden = !hit;
-          n += hit;
-        }
-        for (const g of tree.querySelectorAll('.tree-group')) {
-          if (words.length) {
-            const vis = g.querySelectorAll('li:not([hidden])').length;
-            g.hidden = vis === 0;
-            if (vis > 0) setGroupCollapsed(g, false);
-          } else {
-            g.hidden = false;
-            setGroupCollapsed(g, closed.has(g.dataset.group));
-          }
-        }
+        // … and the folders that are called so: a tap goes there
+        const found = words.length ? all.filter((x) => words.every((w) => x.f.includes(w))).slice(0, 6) : [];
+        const box = body.querySelector('#found-folders');
+        box.hidden = !found.length;
+        box.innerHTML = found.map((x) => `<li><button type="button" data-folder="${all.indexOf(x)}"><span class="sp" aria-hidden="true">${ICON.shelf}</span><span class="w"><b>${esc(x.name)}</b>${x.above ? `<small>${esc(x.above)}</small>` : ''}</span><span class="n">${x.count}</span></button></li>`).join('');
         this.panel.querySelector('.find .n').textContent = words.length ? n : '';
       });
       typing(find, () => {
-        const firstBook = [...tree.querySelectorAll('[data-id]')].find((x) => !x.parentElement.hidden && !x.closest('.tree-group[hidden]'));
-        const firstRecent = [...tree.querySelectorAll('[data-recent-path]')].find((x) => !x.closest('li').hidden && !x.closest('.tree-group[hidden]'));
-        const target = firstBook || firstRecent;
-        if (target && !on()) target.click();
+        const b = [...list.querySelectorAll('[data-id]')].find((x) => !x.parentElement.hidden);
+        if (b && !on()) b.click();
         else find.blur();
       });
     }
-
     const picked = new Set();
     const act = (a) => this.panel.querySelector(`[data-act="${a}"]`);
-    const on = () => tree.classList.contains('selecting');
+    const on = () => list.classList.contains('selecting');
     const sync = () => {
       act('select').setAttribute('aria-pressed', String(on()));
       act('all').hidden = !on();
       if (find) find.parentElement.hidden = on();
       $('panel-name').hidden = !!find && !on();
-      act('delete').hidden = !on() || !picked.size;
+      $('panel-name').textContent = books(on() ? [...list.children].filter((l) => !l.hidden).length : metas.length); // (after a search: those it left)
+      act('delete').hidden = act('onto').hidden = !on() || !picked.size;
       this.panel.querySelectorAll('.count').forEach((c) => (c.textContent = picked.size || ''));
-      tree.querySelectorAll('[data-id]').forEach((b) => b.parentElement.classList.toggle('picked', picked.has(b.dataset.id)));
+      list.querySelectorAll('[data-id]').forEach((b) => b.parentElement.classList.toggle('picked', picked.has(b.dataset.id)));
       if (!picked.size) $('bulk-confirm').hidden = true;
     };
     act('select').addEventListener('click', () => {
-      tree.classList.toggle('selecting');
+      list.classList.toggle('selecting');
       picked.clear();
       sync();
     });
     act('all').addEventListener('click', () => {
       // (after a search: the ones it left)
-      const seen = metas.filter((m) => {
-        const btn = tree.querySelector(`[data-id="${CSS.escape(m.id)}"]`);
-        return btn && !btn.parentElement.hidden && !btn.closest('.tree-group[hidden]');
-      });
+      const seen = metas.filter((m) => !list.querySelector(`[data-id="${CSS.escape(m.id)}"]`).parentElement.hidden);
       const every = picked.size === seen.length;
       picked.clear();
       if (!every) for (const m of seen) picked.add(m.id);
       sync();
+    });
+    const onto = $('f-onto');
+    onto.innerHTML = `<option value="" selected disabled hidden></option>${app.shelves.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}<option value="__new">New shelf</option><option value="__none">On no shelf</option>`;
+    onto.addEventListener('change', () => {
+      const v = onto.value;
+      const some = metas.filter((m) => picked.has(m.id));
+      const s = v === '__new' ? app.createShelf('') : null;
+      this.closePanel();
+      app.shelve(some, s ? s.id : v === '__none' ? null : v);
+      if (s) this.openShelfPanel({ shelfId: s.id, label: s.name }); // (to give it its name)
     });
     act('delete').addEventListener('click', () => {
       $('bulk-confirm').hidden = false;
@@ -267,44 +292,7 @@ export class PanelUI {
       this.closePanel();
       app.removeBooks(gone);
     });
-    tree.addEventListener('click', (e) => {
-      const head = e.target.closest('.tree-head');
-      if (head) {
-        const groupEl = head.closest('.tree-group');
-        if (!groupEl) return;
-        const nextClosed = !groupEl.classList.contains('collapsed');
-        setGroupCollapsed(groupEl, nextClosed);
-        const key = groupEl.dataset.group;
-        if (nextClosed) closed.add(key);
-        else closed.delete(key);
-        saveIndexClosed(closed);
-        return;
-      }
-      const rm = e.target.closest('[data-recent-rm]');
-      if (rm) {
-        e.stopPropagation();
-        const path = rm.dataset.recentRm;
-        const left = app.removeRecentFile(path);
-        const li = rm.closest('li');
-        const groupEl = rm.closest('.tree-group');
-        if (li) li.remove();
-        if (groupEl) {
-          if (!left.length) groupEl.remove();
-          else {
-            const cnt = groupEl.querySelector(':scope > .tree-head .n');
-            if (cnt) cnt.textContent = left.length;
-          }
-        }
-        return;
-      }
-      const rec = e.target.closest('[data-recent-path]');
-      if (rec) {
-        if (on()) return;
-        const path = rec.dataset.recentPath;
-        this.closePanel();
-        app.openExternalFile(path);
-        return;
-      }
+    list.addEventListener('click', (e) => {
       const b = e.target.closest('[data-id]');
       if (!b) return;
       const { id } = b.dataset;
@@ -315,7 +303,35 @@ export class PanelUI {
       }
       this.closePanel();
       if (app.reader.isOpen) app.openBookById(id);
-      else app.selectBook(id);
+      else if (!app.bookcase.find({ id })) app.selectBook(id); // (before the bookcase, you are shown where it stands)
+    });
+  }
+
+  // ------------------------------------------------------------------ the bin
+  async openBin() {
+    const app = this.app;
+    const gone = (await store.goneBooks()).sort((a, b) => b.gone - a.gone);
+    if (!gone.length) return this.openIndex();
+    const body = this.openPanel(
+      'bin',
+      'Bin',
+      `<ul class="rows books">${gone
+        .map((m) => {
+          const s = spineSize(app, m);
+          return `<li><button type="button" data-id="${esc(m.id)}" aria-label="Bring back ${esc(m.title)}"><span class="sp" aria-hidden="true"><i class="cloth" data-kind="${bindingKind(m.look)}" style="--w:${s.w};--h:${s.h};--c:${m.look.cloth}"></i></span><span class="w"><b>${esc(m.title)}</b>${m.author ? `<small>${esc(m.author)}</small>` : ''}</span>${ICON.undo}</button></li>`;
+        })
+        .join('')}</ul><section>${binRow('empty', 'Delete them for good', 'Delete them for good')}</section>`,
+    );
+    body.querySelector('.rows').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-id]');
+      if (!b) return;
+      b.disabled = true;
+      await app.unbin([gone.find((m) => m.id === b.dataset.id)]);
+      if (this.panelMode === 'bin') (gone.length > 1 ? this.openBin() : this.closePanel());
+    });
+    ask(body, 'empty', async () => {
+      await app.emptyBin(0);
+      this.openIndex();
     });
   }
 
@@ -338,26 +354,35 @@ export class PanelUI {
       typing(f, make);
       return;
     }
-    const secs = sectionsOf(app.metas, s.id);
+    const tree = folders(app.metas, s.id, s.made);
     const nameOf = (id) => (app.shelves.find((x) => x.id === id) || {}).name || '';
     const body = this.openPanel(
       'shelf',
       s.name,
       `<section><div class="card"><input id="f-shelf-name" value="${esc(s.name)}" aria-label="The shelf's name" autocomplete="off" enterkeyhint="done"></div></section>
-       ${secs.length ? `<section><h3>Sections</h3><div class="card">${secs.map((x) => `<input data-sec="${esc(x)}" value="${esc(x)}" placeholder="No section" aria-label="A section's name" autocomplete="off" enterkeyhint="done">`).join('')}</div></section>` : ''}
+       ${tree.length ? `<section><h3>Folders</h3><div class="card tree">${tree.map((x, k) => `<div class="branch" style="--d:${x.depth}"><input data-k="${k}" value="${esc(x.name)}" placeholder="–" aria-label="${esc(x.path.join(', '))}: its name" autocomplete="off" enterkeyhint="done"><button type="button" class="n" data-go="${k}" aria-label="Go to ${esc(x.name)}">${x.count}${ICON.right}</button></div>`).join('')}</div></section>` : ''}
        <section><ul class="rows checks">${[...app.metas]
          .sort(byTitle)
          .map((m) => `<li><label><input type="checkbox" data-id="${esc(m.id)}"${m.shelf === s.id ? ' checked' : ''}><span class="tick" aria-hidden="true">${ICON.check}</span><span class="w">${esc(m.title)}</span>${m.shelf && m.shelf !== s.id ? `<span class="n">${esc(nameOf(m.shelf))}</span>` : ''}</label></li>`)
          .join('')}</ul></section>
        <section>${binRow('shelf', 'Remove the shelf; its books stay', 'Remove the shelf')}</section>`,
     );
-    body.querySelectorAll('[data-sec]').forEach((f) => {
+    this.anew = () => (app.shelfOf(s.id) ? this.openShelfPanel({ shelfId: s.id, label: s.name }) : this.closePanel());
+    body.querySelectorAll('[data-k]').forEach((f) => {
       typing(f);
       f.addEventListener('change', async () => {
-        await app.renameSection(s.id, f.dataset.sec, f.value);
-        f.dataset.sec = f.value.trim();
+        const at = body.scrollTop;
+        await app.renameFolder(s.id, tree[+f.dataset.k].path, f.value);
+        this.openShelfPanel(row);
+        this.panelBody.scrollTop = at;
       });
     });
+    body.querySelectorAll('[data-go]').forEach((b) =>
+      b.addEventListener('click', () => {
+        this.closePanel();
+        app.goToFolder(s.id, tree[+b.dataset.go].path);
+      }),
+    );
     const name = body.querySelector('#f-shelf-name');
     typing(name);
     name.addEventListener('change', () => {
@@ -394,13 +419,14 @@ export class PanelUI {
          <section><div class="line"><span>Wears as you read</span><button type="button" class="switch" id="st-wear" role="switch" aria-checked="${app.livingWear}" aria-label="Books wear as you read them"></button></div>
          <div class="line"><span>Strong shine-through</span><button type="button" class="switch" id="st-through" role="switch" aria-checked="${app.strongThrough}" aria-label="The other side’s print shows through more strongly"></button></div></section>
          <section><h3>New books</h3><div class="kinds" id="st-bind" role="radiogroup" aria-label="Binding for new books">${this.kinds(defaultBinding(), '#6b2238')}</div></section>
-         <section><div class="line"><span>Storage</span><span class="quiet" id="st-storage"></span></div><div class="meter"><i id="st-bar"></i></div><div class="line" style="margin-top:6px"><span>Backup</span><span style="display:flex"><button type="button" class="ib" id="st-save" aria-label="Save everything in one file" title="Save everything in one file"${app.metas.length ? '' : ' disabled'}>${ICON.keep}</button><button type="button" class="ib" id="st-back" aria-label="Bring a backup back" title="Bring a backup back">${ICON.bring}</button></span></div><div id="st-updates" style="margin-top:2px">${
+         <section><div class="line"><span>Storage</span><span class="quiet" id="st-storage"></span></div><div class="meter"><i id="st-bar"></i></div><div class="line" style="margin-top:6px"><span>Backup</span><span style="display:flex"><button type="button" class="ib" id="st-save" aria-label="Save everything in one file" title="Save everything in one file"${app.metas.length ? '' : ' disabled'}>${ICON.keep}</button><button type="button" class="ib" id="st-back" aria-label="Bring a backup back" title="Bring a backup back">${ICON.restore}</button></span></div><div id="st-updates" style="margin-top:2px">${
            hasTauri
-             ? `<div class="line"><span>Updates <span class="quiet" id="up-ver">${ver(APP_VERSION)}</span></span><span style="display:flex;align-items:center"><button type="button" class="ib" id="up-check" aria-label="Check for updates" title="Check for updates">${ICON.reset}</button><button type="button" class="btn main" id="up-install" hidden>Update</button></span></div>
+             ? `<div class="line"><span>Updates <span class="quiet" id="up-ver">${ver(APP_VERSION)}</span></span><span style="display:flex;align-items:center;gap:4px"><button type="button" class="btn" id="up-notes" aria-label="Release Notes" title="Release Notes">Release Notes</button><button type="button" class="ib" id="up-check" aria-label="Check for updates" title="Check for updates">${ICON.reset}</button><button type="button" class="btn main" id="up-install" hidden>Update</button></span></div>
                 <div class="meter" id="up-meter" style="margin-top:6px" hidden><i id="up-bar" style="width:0%;transition:width 0.2s ease"></i></div>
                 <p class="quiet" id="up-status" style="margin:2px 0 0" hidden></p>`
-             : `<div class="line"><span>Updates</span><span class="quiet" id="up-ver">${ver(APP_VERSION)}</span></div>`
+             : `<div class="line"><span>Updates <span class="quiet" id="up-ver">${ver(APP_VERSION)}</span></span><button type="button" class="btn" id="up-notes" aria-label="Release Notes" title="Release Notes">Release Notes</button></div>`
          }</div></section>
+         ${wantsDesktop() ? `<section><div class="line"><span>Desktop app</span><a class="ib" id="st-desktop" href="${DESKTOP}" target="_blank" rel="noopener" aria-label="Download the desktop app" title="Download the desktop app">${ICON.desktop}</a></div></section>` : ''}
        </div>
        <div data-pane="help">${HOW}</div>`,
     );
@@ -418,6 +444,7 @@ export class PanelUI {
     });
     body.querySelector('#st-save').addEventListener('click', () => app.backUp());
     body.querySelector('#st-back').addEventListener('click', () => $('backup-input').click());
+    body.querySelector('#up-notes')?.addEventListener('click', () => openExternalUrl(RELEASES_URL));
     const bind = body.querySelector('#st-bind');
     bind.addEventListener('click', (e) => {
       const b = e.target.closest('[data-material]');
@@ -583,6 +610,7 @@ export class PanelUI {
 
   kinds(now, cloth) {
     return Object.entries(BINDINGS)
+      .filter(([, b]) => !b.wrap)
       .map(([k, b]) => `<button type="button" role="radio" class="pic cloth" data-material="${k}" data-kind="${k}" style="--c:${cloth}" aria-checked="${k === now}" aria-label="${b.label}" title="${b.label}"></button>`)
       .join('');
   }
@@ -682,14 +710,13 @@ export class PanelUI {
     outline.forEach((o, i) => o.page && (meta.rtl ? o.page >= page : o.page <= page + 1) && (here = i));
     const flags = reading ? [] : flagsOf(meta);
     const { look } = meta;
-    const cloths = CLOTHS.includes(look.cloth) ? CLOTHS : [look.cloth, ...CLOTHS];
     const go = spread ? `Go on reading at page ${nums.name(page)}` : 'Open the book';
 
     const body = this.openPanel(
       'details',
       '',
       `<div class="this-book"><div id="d-cover"></div><div><h1>${esc(meta.title)}</h1>${meta.author ? `<p>${esc(meta.author)}</p>` : ''}</div></div>
-       <div class="goon">${reading ? '' : `<button type="button" class="btn main" data-act="open" aria-label="${go}" title="${go}">${ICON.open}${spread ? nums.name(page) : ''}</button>`}<div class="meter"><i style="width:${read({ ...meta, spread })}%"></i></div><span class="quiet">${reading ? `${nums.name(page)} / ` : ''}${reading ? nums.name(meta.rtl ? firstInside(fromOf(meta)) : meta.pages) : meta.pages}</span></div>
+       <div class="goon">${reading ? '' : `<button type="button" class="btn main" data-act="open" aria-label="${go}" title="${go}">${ICON.open}${spread ? nums.name(page) : ''}</button>`}<div class="meter"><i style="width:${read({ ...meta, spread })}%"></i></div><span class="quiet">${reading ? `${nums.name(page)} / ` : ''}${reading ? nums.name(meta.pages) : meta.pages}</span></div>
        <div class="seg" role="tablist" style="margin-top:22px"${reading ? ' hidden' : ''}><button type="button" role="tab" data-tab="reading" aria-label="Contents and marks" title="Contents and marks">${ICON.index}</button><button type="button" role="tab" data-tab="book" aria-label="The book itself" title="The book itself">${ICON.book}</button></div>
        <div data-pane="reading">
          <section id="d-flags"${flags.length ? '' : ' hidden'}><div class="chips">${flags.map((f) => `<button type="button" class="strip" data-page="${f.page}" aria-label="Bookmark, page ${esc(f.label)}">${esc(f.name || f.label)}</button>`).join('')}</div></section>
@@ -698,18 +725,20 @@ export class PanelUI {
        </div>
        <div data-pane="book">
          <section><div class="card"><input id="f-title" value="${esc(meta.title)}" aria-label="Title" autocomplete="off" enterkeyhint="done"><input id="f-author" value="${esc(meta.author)}" placeholder="Author" aria-label="Author" autocomplete="off" enterkeyhint="done"></div></section>
+         <section><div class="card"><div class="line"><input id="f-series" value="${esc(meta.facts?.series?.[0] || '')}" placeholder="Series" aria-label="Series" autocomplete="off" enterkeyhint="done"><input id="f-no" value="${esc(meta.facts?.series?.[1] ?? '')}" placeholder="No." aria-label="Its number in the series" inputmode="decimal" autocomplete="off" enterkeyhint="done" style="width:76px;flex:none"></div>
+           <select id="f-sub" aria-label="Subject"><option value="">Subject</option>${Object.entries(SUBJECTS).sort((a, b) => a[1].localeCompare(b[1])).map(([k, n]) => `<option value="${k}"${subjectOf(meta) === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div></section>
          <section><div class="card">
            <select id="f-shelf" aria-label="Shelf"><option value="">On no shelf</option>${app.shelves.map((x) => `<option value="${esc(x.id)}"${meta.shelf === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="__new">New shelf …</option></select>
            <input id="f-new-shelf" placeholder="Its name" aria-label="Name of the new shelf" autocomplete="off" enterkeyhint="done" hidden>
            <input id="f-section" value="${esc(meta.section || '')}" placeholder="Section" aria-label="Section" autocomplete="off" enterkeyhint="done" list="f-sections"${meta.shelf ? '' : ' hidden'}>
            <datalist id="f-sections">${sectionsOf(app.metas, meta.shelf).map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div></section>
-         <section><div class="cloths" role="radiogroup" aria-label="Colour">${cloths.map((c) => `<button type="button" role="radio" class="pic cloth" data-cloth="${c}" data-kind="${bindingKind(look)}" style="--c:${c}" aria-checked="${c === look.cloth}" aria-label="${CLOTH_NAMES[c] || 'Its own colour'}" title="${CLOTH_NAMES[c] || 'Its own colour'}"></button>`).join('')}</div></section>
-         <section><div class="kinds" role="radiogroup" aria-label="Bound in">${this.kinds(bindingKind(look), look.cloth)}<button type="button" class="btn" data-act="material-all">All books</button></div></section>
+         <section><div class="cloths" role="radiogroup" aria-label="Colour">${this.clothTiles(look)}</div></section>
+         <section><div class="kinds" role="radiogroup" aria-label="Bound in">${this.kinds(bindingKind(look), look.cloth)}<div class="confirm" data-ask="material-all"><button type="button" class="btn" data-act="material-all">All books</button><button type="button" class="btn" data-act="material-all-yes" aria-label="Bind all books like this" title="Bind all books like this" hidden>${ICON.check}</button><button type="button" class="btn" data-act="material-all-no" aria-label="Leave them" hidden>${ICON.close}</button></div></div></section>
          <section><div class="covers" id="d-covers"></div></section>
+         ${!meta.text && meta.pages > 1 ? `<section><div class="line"><span>Read right to left</span><button type="button" class="switch" id="d-rtl" role="switch" aria-checked="${!!(meta.turned || meta.rtl)}" aria-label="Read this book right to left"></button></div></section>` : ''}
          ${meta.text ? `<section><button type="button" class="more" data-act="type">${ICON.type}<span>Type</span>${ICON.right}</button></section>` : ''}
-         ${!meta.text && meta.pages > 1 ? `<section><div class="line"><span>Read right to left</span><button type="button" class="switch" data-act="rtl" role="switch" aria-checked="${!!meta.rtl}" aria-label="Read this book right to left"></button></div></section>` : ''}
          <section><h3>Paper</h3><div id="pe-book"></div><button type="button" class="btn" data-act="paper-lib"${meta.paper ? '' : ' hidden'}>Like the others</button></section>
-         <section><p class="quiet">${esc(meta.fileName || '')}<br>${bytes(meta.size)}, ${meta.pages} pages</p>
+         <section><p class="quiet">${esc(meta.fileName || '')}<br>${bytes(meta.size)}, ${meta.turned || meta.pages} pages</p>
            <div class="confirm" style="margin-top:12px"><button type="button" class="btn" data-act="export" aria-label="Export the PDF with its marks" title="Export the PDF with its marks" style="flex:1">${ICON.share}</button><div style="flex:1">${binRow('remove', 'Remove the book', 'Remove it, with its marks')}</div></div></section>
        </div>`,
     );
@@ -744,14 +773,16 @@ export class PanelUI {
       app.openBookById(this.detailsOf, p);
     });
     this.detailsOf = meta.id;
+    this.anew = () => {
+      const m = app.metas.find((x) => x.id === meta.id);
+      return m ? this.openDetails(m) : this.closePanel();
+    };
 
     const saveText = () => {
       const t = q('#f-title').value.trim();
       const a = q('#f-author').value.trim();
       if (!((t && t !== meta.title) || a !== (meta.author || ''))) return;
-      if (t) meta.title = t;
-      meta.author = a;
-      app.updateMeta(meta, { retexture: true });
+      app.renameBook(meta, t || meta.title, a);
       q('h1').textContent = meta.title;
       showCover();
       this.syncName();
@@ -760,6 +791,10 @@ export class PanelUI {
       q(id).addEventListener('change', saveText);
       typing(q(id));
     }
+    // (what you say of a book counts more than what anybody else does: facts.js)
+    const tell = () => app.tellOf(meta, { series: q('#f-series').value.trim() ? [q('#f-series').value.trim(), parseFloat(q('#f-no').value.replace(',', '.')) || null] : null, sub: q('#f-sub').value || null });
+    for (const id of ['#f-series', '#f-no']) (q(id).addEventListener('change', tell), typing(q(id)));
+    q('#f-sub').addEventListener('change', tell);
     const sel = q('#f-shelf');
     const sec = q('#f-section');
     sel.addEventListener('change', async () => {
@@ -768,7 +803,7 @@ export class PanelUI {
       if (fresh) return q('#f-new-shelf').focus();
       await app.setBookShelf(meta, sel.value || null);
       sec.hidden = !meta.shelf;
-      sec.value = '';
+      sec.value = meta.section || '';
       q('#f-sections').innerHTML = sectionsOf(app.metas, meta.shelf).map((x) => `<option value="${esc(x)}">`).join('');
     });
     typing(q('#f-new-shelf'), async () => {
@@ -778,23 +813,20 @@ export class PanelUI {
       this.openDetails(meta);
     });
     typing(sec);
-    sec.addEventListener('change', () => app.setBookSection(meta, sec.value));
+    sec.addEventListener('change', async () => {
+      await app.setBookSection(meta, sec.value);
+      sec.value = meta.section || ''; // (what is kept is what is seen)
+    });
     if (meta.text) q('[data-act="type"]').addEventListener('click', () => this.openType(meta));
     q('[data-act="export"]').addEventListener('click', () => app.exportBook(meta));
-    const rtlSwitch = q('[data-act="rtl"]');
-    if (rtlSwitch)
-      rtlSwitch.addEventListener('click', async () => {
-        rtlSwitch.disabled = true;
-        try {
-          if (reading) {
-            this.closePanel();
-            await app.turnBook(meta);
-          } else if (await app.turnBook(meta)) this.openDetails(meta);
-        } catch (e) {
-          console.warn('turn round', e);
-          rtlSwitch.disabled = false;
-        }
-      });
+    const rtl = q('#d-rtl');
+    if (rtl) rtl.addEventListener('click', async () => {
+      if (rtl.disabled) return;
+      rtl.disabled = true;
+      rtl.setAttribute('aria-checked', String(rtl.getAttribute('aria-checked') !== 'true'));
+      await app.turnBook(meta.id);
+      rtl.disabled = false;
+    });
     ask(body, 'remove', () => {
       this.closePanel();
       app.removeBook(meta);
@@ -810,18 +842,33 @@ export class PanelUI {
     box.innerHTML = `<div class="chips"><span style="align-self:center;color:var(--text2)">${ICON.mark}</span>${on.slice(0, 300).map((p) => `<button type="button" data-page="${p}" aria-label="Your marks on page ${esc(nums.name(p))}">${esc(nums.name(p))}</button>`).join('')}</div>`;
   }
 
+  /** The colours a binding comes in; one of its own stands first. */
+  clothTiles(look) {
+    const cloths = [...new Set([look.first, look.cloth])].filter((c) => c && !CLOTHS.includes(c)).concat(CLOTHS);
+    return cloths.map((c) => `<button type="button" role="radio" class="pic cloth" data-cloth="${c}" data-kind="${bindingKind(look)}" style="--c:${c}" aria-checked="${c === look.cloth}" aria-label="${CLOTH_NAMES[c] || 'Its own colour'}" title="${CLOTH_NAMES[c] || 'Its own colour'}"></button>`).join('');
+  }
+  cloths(box, look) {
+    box.innerHTML = this.clothTiles(look);
+  }
+
   /** How it is bound and what it is printed on. */
   bookLooks(meta, body, showCover) {
     const app = this.app;
     const q = (sel) => body.querySelector(sel);
     const box = q('#d-covers');
     let turn = 0;
-    // its own two covers (the PDF's first page, a stamped one), and its spine in the three ways there are
+    // its covers (the PDF's first page, a stamped one, a picture of yours), and its spine in the three ways there are
     const covers = async () => {
       const t = ++turn;
       const { look } = meta;
       const pics = [];
-      for (const [mode, name] of [['image', "The PDF's first page"], ['cloth', 'Stamped']]) pics.push([`data-cover="${mode}"`, name, look.coverMode === mode, await coverPic(app, meta, { ...look, coverMode: mode }, 104)]);
+      for (const [mode, name] of [['image', meta.text ? 'Its own cover' : "The PDF's first page"], ['cloth', 'Stamped']]) pics.push([`data-cover="${mode}"`, name, look.coverMode === mode, await coverPic(app, meta, { ...look, coverMode: mode }, 104)]);
+      const own = await store.getOwnCover(meta.id).catch(() => null);
+      const place = document.createElement('span');
+      if (own) place.append(await coverPic(app, meta, { ...look, coverMode: 'own' }, 104));
+      else place.style.width = pics[1][3].style.width;
+      place.insertAdjacentHTML('beforeend', ICON.picture);
+      pics.push([`data-cover="own" class="own${own ? '' : ' empty'}"`, 'A picture of your own', look.coverMode === 'own', place]);
       for (const s of SPINES) pics.push([`data-spine="${s.key}"`, s.label, look.spineStyle === s.key, await spinePic(app, meta, { ...look, spineStyle: s.key }, 104)]);
       if (t !== turn || this.panelMode !== 'details' || !document.contains(box)) return;
       box.replaceChildren(
@@ -831,7 +878,7 @@ export class PanelUI {
           const k = b.firstChild;
           nameIt(k, name);
           k.appendChild(pic);
-          if (i !== 2) return [k];
+          if (i !== 3) return [k];
           const gap = document.createElement('span');
           gap.className = 'gap';
           return [gap, k];
@@ -846,8 +893,26 @@ export class PanelUI {
     };
     box.addEventListener('click', (e) => {
       const b = e.target.closest('button');
+      // (yours, for the first time or once more: which picture?)
+      if (b && b.dataset.cover === 'own' && (b.classList.contains('empty') || b.getAttribute('aria-pressed') === 'true')) return $('cover-input').click();
       if (b) change(b.dataset.cover ? { coverMode: b.dataset.cover } : { spineStyle: b.dataset.spine });
     });
+    $('cover-input').onchange = async (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        await app.setOwnCover(meta, file);
+      } catch {
+        this.toast(`Can’t read ${file.name}`, 3000);
+        return;
+      }
+      if (this.panelMode !== 'details' || !document.contains(box)) return;
+      covers();
+      showCover();
+      this.cloths(q('.cloths'), meta.look);
+      q('.kinds').querySelectorAll('.pic').forEach((x) => x.style.setProperty('--c', meta.look.cloth));
+    };
     q('.cloths').addEventListener('click', (e) => {
       const b = e.target.closest('[data-cloth]');
       if (!b) return;
@@ -862,7 +927,10 @@ export class PanelUI {
       choose(q('.kinds'), 'material', b.dataset.material);
       q('.cloths').querySelectorAll('.pic').forEach((x) => (x.dataset.kind = b.dataset.material));
     });
-    q('[data-act="material-all"]').addEventListener('click', () => app.setMaterialAll(bindingKind(meta.look)));
+    ask(body, 'material-all', (open) => {
+      open(false);
+      app.setMaterialAll(bindingKind(meta.look));
+    });
 
     // its paper: the library's, until changed here
     const back = q('[data-act="paper-lib"]');
@@ -881,7 +949,7 @@ export class PanelUI {
   }
 
   onOutline() {
-    if (this.panelMode === 'details') this.openDetails(this.app.currentMeta());
+    if (this.panelMode === 'details') this.openDetails(this.app.meantMeta());
   }
 
   dismissZoneHint(immediate = false) {
@@ -909,6 +977,8 @@ export class PanelUI {
   onOpened() {
     this.pokeChrome();
     this.dismissZoneHint(true);
+    // Do not show tap-zone rectangles when opening directly into a saved zoomed spot
+    if (this.app.reader.nearSpot || this.app.reader.zoomed) return;
     const el = document.getElementById('zone-hint');
     if (!el) return;
     const box = this.app.reader.openBookScreenBounds && this.app.reader.openBookScreenBounds();
@@ -938,14 +1008,16 @@ const draw = (d) => `<svg viewBox="0 0 74 52" fill="none" stroke="currentColor" 
 const tip = (x, y) => `<circle cx="${x}" cy="${y}" r="5" fill="currentColor" stroke="none"/>`;
 const HOW = `<section><div class="how">
   ${draw(`${tip(61, 29)}<path d="M53 29H33M38 24l-5 5 5 5"/>`)}<span>Swipe, tap a side, or take the page by a corner</span>
-  ${draw('<path opacity=".45" stroke-dasharray="2.5 2.5" d="M40 21h24M40 34h24"/><circle cx="52" cy="16" r="2.6" fill="currentColor" stroke="none"/><circle cx="52" cy="39" r="2.6" fill="currentColor" stroke="none"/><path d="M56 27.5H45M49 24l-4 3.5 4 3.5"/>')}<span>Tap top or bottom to zoom; middle to turn</span>
   ${draw(`${tip(37, 27)}<circle cx="37" cy="27" r="9.5"/>`)}<span>Tap the middle to show or hide the buttons</span>
   ${draw(`${tip(28, 34)}${tip(46, 20)}<path d="M23 38l-5 4M51 16l5-4"/>`)}<span>Pinch, or tap the text twice</span>
   ${draw(`<path d="M16 24h12M54 24h12"/><path d="M30 16h22v16H30z" fill="currentColor" fill-opacity=".3" stroke="none"/><path d="M34 24h14"/>${tip(43, 31)}`)}<span>Hold a word to copy, mark or look it up; draw on for more</span>
   ${draw(`<path d="M37 14C42 5 50 2 58 4c-7 7-12 17-21 42"/>${tip(54, 12)}`)}<span>Touch a page in the air and it stops</span>
   ${draw('<path d="M50 12V3h6v8" fill="var(--flag)" stroke="none"/><path d="M50 12V3h6v8" stroke="var(--flag)"/>')}<span>Tap a flag, then once more to go there</span>
   ${draw('<path d="M17 34c4-6 7-6 9-2s5 1 7-1"/><path d="M33 31l3-6L52 9l4 4-16 16z"/>')}<span>Hold a tool for its colours and more</span>
-  ${draw(`<path d="M30 16h9v26h-9z" fill="var(--panel)"/>${tip(34.5, 29)}<path d="M21 29h-7M17 25l-4 4 4 4M48 29h8M53 25l4 4-4 4"/>`)}<span>Hold a book to move it along the shelf</span>
+  ${draw(`<path d="M22 14v22M19 14h6M19 36h6"/><path d="M31 31c3-6 6-6 7-2s4 2 6-2 5-3 6 1 4 1 7-2"/>`)}<span>Pen in hand, tap the paper and type</span>
+  ${draw(`<path d="M30 16h9v26h-9z" fill="var(--panel)"/>${tip(34.5, 29)}<path d="M21 29h-7M17 25l-4 4 4 4M48 29h8M53 25l4 4-4 4"/>`)}<span>Hold a book, a folder’s card or a box, and carry it to its place</span>
+  ${draw(`<path d="M18 12h40v11H18z" fill="var(--panel)"/><path d="M18 12v32M23 17.5h9"/><path d="M35.5 15v5"/>${tip(52, 30)}`)}<span>Hold a card, or the bare wood, and let go to write on it</span>
+  ${draw(`${tip(28, 27)}${tip(46, 27)}<path d="M31 8h11a5 5 0 0 1 0 10h-5M34 4.500l-4 3.500 4 3.500"/>`)}<span>In the bookcase, tap with two fingers to undo</span>
 </div></section>
 <section class="keys">${[
   ['← →', 'Page, or book'],
@@ -953,7 +1025,7 @@ const HOW = `<section><div class="how">
   ['Esc', 'Close'],
   ['H P G E', 'Highlighter, pen, pencil, eraser'],
   ['⌘ F', 'Search'],
-  ['⌘ Z', 'Undo; with ⇧, redo'],
+  ['⌘ Z', 'Undo, on the shelves too; with ⇧, redo'],
   ['B', 'Bookmark'],
   ['R', 'Back to where you were'],
   ['+ − 0', 'Zoom'],

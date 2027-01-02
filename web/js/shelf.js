@@ -1,7 +1,7 @@
-// The shelf: books standing on a plank, spines to camera, the selected one turned face-out and pulled forward.
+// The table: books standing in a row, spines to camera, the selected one turned face-out and pulled forward.
 //
-// What stands where comes from arrange.js: one row (optionally in sections, each named by a brass label on
-// the plank's edge) or a bookcase of rows, one per shelf, stacked — swipe up and down between them. Books keep
+// What stands where comes from arrange.js: one row (optionally in sections, each behind a card with its name: marks.js) or a row for each
+// of your shelves — swipe up and down, and the books of one go and those of the next come; the table stays. Books keep
 // their 3D models when the arrangement changes and glide to their new places. A book can be lifted (press and
 // hold) and carried along its row to a new place.
 
@@ -13,7 +13,8 @@ import { PAGE_EDGE } from './bookmats.js';
 import { seedOf } from './years.js';
 import { coverPicture, printedTexture } from './textures.js';
 import { coverArt, spineArt } from './stamping.js';
-import { makeLabel, makePlank, labelText, PLANK_T } from './shelfdeco.js';
+import { Mark, SHEET, STRIP } from './marks.js';
+import { bare, plates } from './places.js';
 import { fromOf, leavesOf } from './leaves.js';
 import { flagsOf, shelfFlagMesh, flagScreenBox, pickBox } from './markers.js';
 
@@ -24,13 +25,11 @@ export const SHELF_Z = -36; // spine plane
 const FACE_PULL = 5; // face-out book comes forward this much
 const SPINE_GAP = 0.36;
 const FACE_GAP = 0.7;
-const SECTION_GAP = 2.6; // between sections of a row
+const SECTION_GAP = 1.9; // between sections of a row: the card that marks the next one stands there
 const S = SHELF_SCALE;
-export const BASE_Y = -9.35; // the plank's top: books stand on it
-export const ROW_SPACING = 24.5; // shelf to shelf in the bookcase
-const FRONT_Z = SHELF_Z + FACE_PULL + 0.55; // the plank's front edge, just in front of a face-out cover
-const BACK_Z = SHELF_Z - 14.2;
-const LABEL_H = 0.92;
+export const BASE_Y = -9.35; // the table's top: books stand on it
+const ROW_SPACING = 24.5; // so far a finger goes from one of your shelves to the next
+const GONE = { back: 46, near: 20, low: 15 }; // where the books of the shelves you aren't at have gone
 
 // Only the books near where a row stands are built (their model, materials and spine): BUILD_NEAR either side,
 // nearest first, a few a frame; built ones further than BUILD_FAR are let go. Every title keeps a cheap entry (its
@@ -42,16 +41,20 @@ const BUILD_PER_FRAME = 2;
 // a few a frame, nearest first (manageCovers), instead of the whole handful in the frame the library appears.
 const COVER_PER_FRAME = 2;
 
-const BLACK = new THREE.Color(0);
 
 function newRow(src = {}) {
   return { key: 'all', label: '', shelfId: null, entries: [], sections: null, editableSections: false, p: 0, pTarget: 0, pv: { v: 0 }, selected: -1, deco: null, ...src };
 }
 
+const COVER = 8.8; // cm: half as wide as the book in front, as most are
+const NEAR = 17.5; // cm: a lamp this far from its middle shines as it is
+
 export class Shelf {
   constructor(app) {
     this.app = app;
     this.group = new THREE.Group();
+    this.deco = new THREE.Group(); // the cards between them
+    this.group.add(this.deco);
     this.group.name = 'shelf';
     app.scene.add(this.group);
     this.all = new Map(); // book id → entry, kept across arrangements
@@ -73,7 +76,6 @@ export class Shelf {
     this.onRowChange = null;
     this.ghosts = [];
     this.raycaster = new THREE.Raycaster();
-    this.plankStyle = 'none';
     this.rowSpacing = ROW_SPACING;
     this.dark = false;
     this.lift = null;
@@ -253,11 +255,11 @@ export class Shelf {
     const want = [];
     for (let ri = 0; ri < this.rows.length; ri++) {
       const row = this.rows[ri];
-      const near = Math.abs(ri - this.r) <= 1 ? (ri === this.r ? BUILD_NEAR : BUILD_NEAR / 2) : -1;
+      const near = Math.abs(ri - this.r) <= 1 ? BUILD_NEAR : -1; // (of the shelves above and below you see as much)
       row.entries.forEach((e, i) => {
-        const dist = Math.abs(i - row.p) + (ri === this.r ? 0 : 4);
+        const dist = Math.abs(i - row.p);
         if (keep.has(e) || dist <= near) {
-          if (!e.model) want.push({ e, dist: keep.has(e) ? -1 : dist });
+          if (!e.model) want.push({ e, dist: keep.has(e) ? -1 : dist + (ri === this.r ? 0 : 4) });
         } else if (e.model && (near < 0 || dist > BUILD_FAR)) this.dropModel(e);
       });
     }
@@ -270,14 +272,11 @@ export class Shelf {
 
   /**
    * Covers for the books near the middle of the current shelf, nearest first, a few a frame; a book shows its
-   * plain binding until its cover comes (buildModel). Returns whether any are still waiting. This used to be
-   * asked of every near book in updateRow, and ensureCover built the model on the spot too — so the frame the
-   * library appeared stamped some nine spines and covers in one go, however few a frame manageBuilt allowed.
+   * plain binding until its cover comes (buildModel). Returns whether any are still waiting.
    */
   manageCovers() {
     const row = this.row;
     const pc = clamp(row.p, 0, Math.max(0, row.entries.length - 1));
-    // pre-stamp covers for visible books near the middle so clicking any spine turns a finished cover
     const reach = 4.5;
     const want = [];
     row.entries.forEach((e, i) => {
@@ -337,8 +336,10 @@ export class Shelf {
   headroom() {
     const tall = this.entries.reduce((h, e) => Math.max(h, e.d.Hc), 0) || 23.3;
     const { cameraBase, camera, height } = this.app;
-    const z = cameraBase.z - (SHELF_Z + FACE_PULL);
-    return height / 2 - ((BASE_Y + tall * S - cameraBase.y) / (z * Math.tan((camera.fov * Math.PI) / 360))) * (height / 2);
+    const up = (cm, z) => height / 2 - ((BASE_Y + cm * S - cameraBase.y) / ((cameraBase.z - z) * Math.tan((camera.fov * Math.PI) / 360))) * (height / 2);
+    const books = up(tall, SHELF_Z + FACE_PULL);
+    // (the names on the cards stand over them)
+    return this.rows.some((r) => r.deco && r.deco.marks.length) ? Math.min(books, up(SHEET.high + STRIP, SHELF_Z) + 4) : books;
   }
 
   /** A book's pages lie on other leaves now (leaves.js); it looks the same shut, but its flags may have moved by one. */
@@ -432,62 +433,29 @@ export class Shelf {
     return hit ? { entry: e, flag: hit.flag } : null;
   }
 
-  // ------------------------------------------------------------------ the furniture
-  /** Plank style ('none' | 'painted' | 'oak' | 'glass') and theme (the painted plank follows it). */
-  setPlank(style, dark) {
-    if (style === this.plankStyle && dark === this.dark) return;
-    this.plankStyle = style;
-    this.dark = dark;
-    for (const r of this.rows) {
-      this.disposeDeco(r);
-      this.buildDeco(r);
-    }
-    this.update(0, true);
-  }
-
   buildDeco(row) {
-    const deco = { plank: makePlank(this.plankStyle, this.dark, BACK_Z, FRONT_Z, this.app), ends: [], labels: [] };
-    if (deco.plank) this.group.add(deco.plank);
-    // (no bookends: they cut through the first and last book when it opened)
-    // section labels (a row in sections, or the named sections of one of your shelves) and the shelf's name
-    // plate (the bookcase). They are fixed to a plank's edge: with no plank there are none (the shelves are still
-    // in Arrange's list), and the books on no shelf of yours never get a plate.
-    const labelled = this.plankStyle !== 'none';
-    if (labelled && row.sections && (row.sections.length > 1 || row.editableSections)) {
+    // a card before every section (of the one row, or the named ones of one of your shelves), made when it comes near
+    const said = row.sections && row.editableSections ? plates(row.sections.map((s) => s.label).filter(Boolean)) : null;
+    const deco = { marks: [] };
+    if (row.sections && (row.sections.length > 1 || row.editableSections))
       row.sections.forEach((s, i) => {
-        if (!s.label) return; // a shelf's books outside any section stand first, unlabelled
-        const m = makeLabel(labelText(s.label), LABEL_H);
-        m.userData.tab = { section: i };
-        this.group.add(m);
-        deco.labels.push(m);
+        if (!s.label) return; // a shelf's books outside any section stand first, by themselves
+        const [name, ...of] = said ? said.get(s.label).split(' · ') : [s.label];
+        deco.marks.push({ section: i, name, sub: of.join(' · '), x: 0, mark: null });
       });
-    }
-    if (labelled && this.mode === 'case' && row.shelfId) {
-      const m = makeLabel(labelText(row.label) || 'Shelf', LABEL_H * 1.15, { strong: true });
-      m.userData.plate = { row };
-      this.group.add(m);
-      deco.plate = m;
-    }
     row.deco = deco;
   }
 
+  dropMark(m) {
+    if (!m.mark) return;
+    this.deco.remove(m.mark.group);
+    m.mark.dispose();
+    m.mark = null;
+  }
   disposeDeco(row) {
     const d = row.deco;
     if (!d) return;
-    if (d.plank) {
-      this.group.remove(d.plank);
-      d.plank.traverse((o) => o.geometry && o.geometry.dispose());
-      for (const m of d.plank.userData.mats) m.dispose();
-    }
-    for (const b of d.ends) this.group.remove(b);
-    for (const l of d.labels) {
-      this.group.remove(l);
-      l.userData.dispose();
-    }
-    if (d.plate) {
-      this.group.remove(d.plate);
-      d.plate.userData.dispose();
-    }
+    for (const m of d.marks) this.dropMark(m);
     row.deco = null;
   }
 
@@ -505,11 +473,11 @@ export class Shelf {
       e.coverState = 'ready';
       this.app.invalidate();
     };
-    // a typeset cover is stamped into the binding; a PDF's own cover is printed on it
+    // a typeset cover is stamped into the binding; a PDF's own cover, or a picture of yours, is printed on it
     const typeset = () => finish(coverArt(e.meta, e.look, e.d.Wc, e.d.Hc, this.app.maxAniso));
-    if (e.look.coverMode === 'image') {
-      store
-        .getCover(e.meta.id)
+    if (e.look.coverMode === 'image' || e.look.coverMode === 'own') {
+      const own = e.look.coverMode === 'own';
+      (own ? store.getOwnCover(e.meta.id) : store.getCover(e.meta.id))
         .then((blob) => (blob ? createImageBitmap(blob) : null))
         .then((img) => {
           if (img) {
@@ -537,28 +505,37 @@ export class Shelf {
    */
   lampFrame() {
     const { cameraBase, camera, width, height } = this.app;
-    const F = (this._lamps ||= { s: S, M: new THREE.Matrix4(), stand: new THREE.Vector3(0, 1, 0), center: new THREE.Vector3(0, 12, 0), at: new THREE.Vector3(), aim: (l, side, v) => v.set(-0.1 * side, -1, -0.34).normalize() });
+    const F = (this._lamps ||= { s: S, M: new THREE.Matrix4(), stand: new THREE.Vector3(0, 1, 0), center: new THREE.Vector3(0, 12, 0), at: new THREE.Vector3(), aim: (l, side, v) => v.set(-side * (0.1 + 0.02 * Math.max(0, l.aside - 18)), -1, -0.34).normalize() });
     const z = SHELF_Z + FACE_PULL;
     F.M.makeScale(S, S, S).setPosition(cameraBase.x, BASE_Y, z);
     F.foot = (l, side) => {
-      // well in front of the book, beside its cover, never past the edge of the screen; with planks, on a table before the
-      // shelf, its foot just under the bottom of the screen
-      const out = this.standing ? 11 : 12;
+      // Well in front of the books and out of the way of those you look at: beside the cover and the next few. Where the
+      // screen has no room for that, half of it is out of the picture; before the cover it never stands.
+      const out = 11;
       const half = (Math.tan((camera.fov * Math.PI) / 360) * (cameraBase.z - z - out * S)) / S;
-      const x = Math.min(8.3 + 1.6 * l.foot, (half * width) / height - l.foot - 0.6);
-      return F.at.set(side * x, this.standing ? 0 : (cameraBase.y - BASE_Y) / S - half - 0.7, out);
+      const x = Math.max(COVER + 0.4, Math.min(COVER + 8.5, (half * width) / height - 1.15 * l.girth)) + l.girth;
+      l.aside = x;
+      // (from further off it shines the brighter, or the book in front would lie in the dark)
+      l.apart = ((x * x + 185) / (NEAR * NEAR + 185)) ** 1.25;
+      return F.at.set(side * x, 0, out);
     };
     return F;
   }
 
-  /** The books stand on the open ground (no plank, no bookcase). */
+
+  /** The books stand on the open table (not stepped back in the 3D bookcase). */
   get standing() {
-    return this.plankStyle === 'none' && this.mode === 'row';
+    return !this.app.bookcase?.on;
   }
 
   // ------------------------------------------------------------------ navigation
   get count() {
     return this.entries.length;
+  }
+
+  /** The book that is in front, or will be once the row stands still: the one meant, not the one passing by (`selected`). */
+  get front() {
+    return clamp(Math.round(this.pTarget), 0, Math.max(0, this.entries.length - 1));
   }
 
   select(i, { instant = false } = {}) {
@@ -762,6 +739,7 @@ export class Shelf {
 
   // ------------------------------------------------------------------ frame
   update(dt, force = false) {
+    if (this.app.bookcase?.on) return false; // (you have stepped back: it places the books)
     let geomMoving = force;
     let reflowMoving = false;
     this._maxYawStep = 0;
@@ -815,8 +793,9 @@ export class Shelf {
     const reach = (Math.tan((app.camera.fov * Math.PI) / 360) * (cam.z - SHELF_Z) * app.width) / app.height + 7;
     const all = [];
     let sum = 0;
-    for (const row of this.rows) {
+    for (const [ri, row] of this.rows.entries()) {
       const seen = [];
+      const near = Math.abs(ri - this.rowPos) < 0.5; // (what has half gone leaves no shade)
       for (const e of row.entries) {
         const p = e.slot.position;
         if (!e.slot.visible && e !== this.hiddenEntry) continue;
@@ -836,7 +815,7 @@ export class Shelf {
         sum = (sum * 31 + p.x * 7.13 + p.y * 3.77 + p.z * 5.39 + yaw * 11.7 + h) % 1e9;
         // (the book in front stands a little before the others: no light gets through behind it)
         const behind = Math.max(0, Math.min(FACE_PULL, p.z - SHELF_Z - t + 0.6)) * Math.abs(c) * Math.abs(c);
-        if (Math.abs(p.x) < reach) all.push(behind > 0.05 ? { ...b, z: p.z - behind / 2, t: t + behind / 2 } : b);
+        if (near && Math.abs(p.x) < reach) all.push(behind > 0.05 ? { ...b, z: p.z - behind / 2, t: t + behind / 2 } : b);
       }
       seen.forEach((e, i) => {
         if (!e.mats) return;
@@ -868,31 +847,25 @@ export class Shelf {
     if (!force && sum === this.boxSum) return;
     this.boxSum = sum;
     all.sort((a, b) => Math.abs(a.x) - Math.abs(b.x));
-    const planks = this.rows.filter((r) => r.deco && r.deco.plank && r.deco.plank.visible).map((r) => r.deco.plank);
-    const board = (y1, thick) => all.unshift({ x: 0, z: (BACK_Z + FRONT_Z) / 2, yaw: 0, w: 300, t: (FRONT_Z - BACK_Z) / 2, y0: y1 - thick, y1, color: BLACK });
-    for (const p of planks) board(p.position.y, p.userData.thickness);
-    const rows = this.rows.map((r, i) => (this.rowPos - i) * this.rowSpacing + BASE_Y).filter((y, i) => Math.abs(i - this.rowPos) < 1.75);
-    const sweep = this.standing;
-    const ledge = sweep || planks.length ? 0 : PLANK_T; // (a bookcase without planks: its boards come out of the wall)
-    if (ledge) for (const y of rows) board(y, ledge);
-    app.stage.lay(sweep ? [...lamps, ...all] : all);
-    rows.sort((a, b) => Math.abs(a - BASE_Y) - Math.abs(b - BASE_Y));
-    app.stage.stand({ rows, sweep, back: sweep ? SHELF_Z : BACK_Z - 0.4, front: FRONT_Z, mirror: sweep ? 0.6 : planks.length ? 1 : 0, ledge });
+    app.stage.lay([...lamps, ...all]);
+    app.stage.stand(this.ground());
+  }
+  /** What the ground is, for its light (stage.js); so much lower. */
+  ground(down = 0) {
+    return { rows: [BASE_Y + down], sweep: true, back: SHELF_Z, front: SHELF_Z, mirror: 0.6 };
   }
 
   updateRow(row, ri, dt) {
     const n = row.entries.length;
     const current = ri === this.r;
-    const rowY = (this.rowPos - ri) * this.rowSpacing;
-    // the shelf below peeks in at the bottom; the one above stays out of the header until you go to it. On a
-    // tall screen the one below would run under the footer, so there it only shows while the bookcase moves;
-    // while a book is open only its own shelf stands (the reader bar sits where the next would peek in)
+    // The table stays where it is; the books of one shelf go and those of the next come: back into the depth, or from there; towards you and
+    // down, or from there (drawParting: out of focus, too). -1: gone back … 0: here … 1: not yet come
     const rel = ri - this.rowPos;
     const app = this.app;
-    const caseMoving = this.rowDragging || Math.abs(this.rowPos - this.r) > 0.02;
-    const below = app.reader && app.reader.isOpen ? 0.55 : caseMoving || app.width > app.height ? 1.7 : 0.55;
-    const visible = rel > -0.55 && rel < below;
-    this.updateDeco(row, rowY, visible);
+    const visible = Math.abs(rel) < 0.985;
+    const go = Math.abs(rel) * Math.abs(rel) * (3 - 2 * Math.min(1, Math.abs(rel)));
+    const offZ = rel < 0 ? -GONE.back * go : GONE.near * go;
+    const offY = rel < 0 ? 0 : -GONE.low * go;
     if (!n) return false;
     let moving = false;
     if (current) {
@@ -925,25 +898,28 @@ export class Shelf {
       const target = (Math.PI / 2) * (1 - f);
       const prev = e.yaw;
       e.yaw = dt > 0 ? smoothDamp(e.yaw, target, e.yawV, smoothT, dt) : target;
-      const yawStep = Math.abs(e.yaw - prev);
-      if (yawStep > this._maxYawStep) this._maxYawStep = yawStep;
-      // (a turn not yet finished keeps the loop awake: a frame where the yaw barely moved is not the end of it, and
-      // the loop naps between frames that say nothing is moving — which left a cover standing half-open)
-      if (yawStep > 1e-5 || Math.abs(e.yaw - target) > 1e-4) moving = true;
-      // covers for books near the centre are taken a few a frame (manageCovers); here they are only let go:
-      // the shelf you look at lets go of covers far from the middle too (before, only other shelves did, so
-      // browsing a long shelf kept every cover passed on the GPU)
+      const dy = Math.abs(e.yaw - prev);
+      if (dy > 1e-5) {
+        moving = true;
+        if (dy > this._maxYawStep) this._maxYawStep = dy;
+      }
+      // lazily release covers for books far from the centre of the current shelf (loading is paced in manageCovers)
       const dist = Math.abs(i - pc);
       if (e.coverState === 'ready' && (current ? dist > 8 : Math.abs(ri - this.rowPos) > 1.2)) this.releaseCover(e);
     }
 
     // footprints, with a gap between sections
-    const startsSection = new Set(row.sections ? row.sections.slice(1).map((s) => s.from) : []);
+    const starts = new Map(row.sections ? row.sections.map((s, k) => [s.from, k]) : []);
+    const marks = new Map(row.deco ? row.deco.marks.map((m) => [m.section, m]) : []);
     let x = 0;
     const centers = new Array(n);
     for (let i = 0; i < n; i++) {
       const e = row.entries[i];
-      if (startsSection.has(i)) x += SECTION_GAP;
+      if (starts.has(i)) {
+        const m = marks.get(starts.get(i));
+        if (i) x += SECTION_GAP;
+        if (m) m.x = x - 0.12;
+      }
       const c = Math.cos(e.yaw);
       const s = Math.sin(e.yaw);
       const face = c; // 1 when face-out
@@ -969,11 +945,11 @@ export class Shelf {
       const halfDepth = (Math.abs(Math.sin(e.yaw)) * e.d.closedW + Math.abs(face) * e.d.T) * 0.5 * S;
       e.x = xi;
       e.z = SHELF_Z + FACE_PULL * Math.max(0, face) - halfDepth;
-      let y = rowY + BASE_Y + (e.d.Hc * S) / 2;
+      let y = BASE_Y + offY + (e.d.Hc * S) / 2;
       let px = xi;
-      let pz = e.z;
+      let pz = e.z + offZ;
       if (this.lift && this.lift.entry === e) {
-        // carried: up off the plank, a little toward us, under the finger
+        // carried: up off the table, a little toward us, under the finger
         px = this.lift.x;
         y += 1.4;
         pz += 2.4;
@@ -983,86 +959,98 @@ export class Shelf {
       e.slot.rotation.y = e.meta.rtl ? Math.PI - e.yaw : e.yaw; // (read from the right: its front is where others have their back)
       e.slot.visible = visible && e !== this.hiddenEntry;
     }
-    // section labels sit on the plank's edge under their sections
-    const d = row.deco;
+    // the cards: each before its section, its name over it as far as that goes (over yours all of it, whatever comes after)
     const reading = !!(this.app.reader && this.app.reader.isOpen);
-    if (d && d.labels.length) {
-      const yL = rowY + BASE_Y - (d.plank ? d.plank.userData.thickness : 1.3) / 2;
-      const placed = [];
-      d.labels.forEach((m) => {
-        const s = row.sections[m.userData.tab.section];
-        if (!s || s.to <= s.from) return void (m.visible = false);
-        const a = row.entries[s.from];
-        const b = row.entries[s.to - 1];
-        const x0 = a.x - a.footprint / 2;
-        const x1 = b.x + b.footprint / 2;
-        let mid = (x0 + x1) / 2;
-        // the shelf's name plate (at the screen's left edge) keeps its place: a label reaching under it slides
-        // right while it can stay under its own books, and steps aside when it can't
-        const pl = d.plate && d.plate.visible ? d.plate : null;
-        let hide = false;
-        if (pl) {
-          const half = m.userData.width / 2;
-          const clear = pl.position.x + pl.userData.width / 2 + 0.3 + half;
-          if (mid < clear && mid + half > pl.position.x - pl.userData.width / 2 - 0.3) {
-            if (clear - half < x1 - 0.4) mid = clear;
-            else hide = true;
-          }
-        }
-        m.position.set(mid, yL, FRONT_Z + 0.03);
-        // while a book is open the labels step away (they would hang in front of it)
-        m.visible = visible && !hide && !reading;
-        if (m.visible) placed.push({ m, l: mid - m.userData.width / 2, r: mid + m.userData.width / 2, own: current && row.selected >= s.from && row.selected < s.to });
-      });
-      // labels wider than their sections (one-book sections, long names) would run into each other: the face-out
-      // book's label always shows, then the others from the middle out, each only if it touches none already shown
-      placed.sort((p, q) => (q.own ? 1 : 0) - (p.own ? 1 : 0) || Math.abs(p.l + p.r) - Math.abs(q.l + q.r));
-      const shown = [];
-      for (const p of placed) {
-        if (shown.some((q) => p.l < q.r + 0.35 && p.r > q.l - 0.35)) p.m.visible = false;
-        else shown.push(p);
+    const list = [...marks.values()];
+    const spot = (m) => m.x - cx + (gap > 0 ? (row.sections[m.section].from <= sel ? -gap : gap) : 0);
+    let covered = -Infinity;
+    list.forEach((m, k) => {
+      const at = spot(m);
+      const far = Math.abs(at) - this.halfWide;
+      if (m.mark && far > 40) this.dropMark(m);
+      if (!m.mark && visible && far < 12) {
+        m.mark = new Mark(m.name, m.sub);
+        m.mark.group.userData.tab = m;
+        for (const c of m.mark.group.children) c.userData.tab = m;
+        this.deco.add(m.mark.group);
       }
-    }
+      if (!m.mark) return;
+      const { group } = m.mark;
+      group.visible = visible && !reading && far < 12;
+      group.position.set(at, BASE_Y + offY, SHELF_Z + 0.05 + offZ);
+      if (!group.visible) return;
+      const { from, to } = row.sections[m.section];
+      const own = current && row.selected >= from && row.selected < to;
+      const next = list[k + 1] ? spot(list[k + 1]) - at : Infinity;
+      const wide = m.mark.fit(at < covered ? 0 : (next - 0.35) / S, own);
+      if (own) covered = at + wide * S + 0.3;
+    });
     return moving;
   }
 
-  updateDeco(row, rowY, visible) {
-    const d = row.deco;
-    if (!d) return;
-    if (d.plank) {
-      d.plank.position.y = rowY + BASE_Y;
-      d.plank.visible = visible;
+  /** Half of what is seen of the row. */
+  get halfWide() {
+    const { camera, cameraBase, width, height } = this.app;
+    return (Math.tan((camera.fov * Math.PI) / 360) * (cameraBase.z - SHELF_Z) * width) / height;
+  }
+
+  // ------------------------------------------------------------------ from one of your shelves to the next
+  /** Between two of them: the books of one go, those of the other come. */
+  get parting() {
+    return this.rows.length > 1 && Math.abs(this.rowPos - Math.round(this.rowPos)) > 0.004;
+  }
+  /** The picture then: the table as it is, and on it each row by itself, the further from its place the more out of focus. */
+  drawParting(renderer, scene, cam, bg) {
+    const { app } = this;
+    const { stage, titles, lamps } = app;
+    const others = [stage.mesh, titles.group];
+    const was = others.map((o) => o.visible);
+    const lit = lamps.group.visible;
+    const rows = this.rows.map((row, ri) => ({ rel: ri - this.rowPos, its: [...row.entries.map((e) => e.slot), ...(row.deco ? row.deco.marks.map((m) => m.mark && m.mark.group) : [])].filter((o) => o && o.visible) })).filter((r) => r.its.length);
+    const show = (r, on) => r.its.forEach((o) => (o.visible = on));
+    const over = () => {
+      renderer.autoClear = false;
+      renderer.clearDepth();
+      renderer.render(scene, cam);
+      renderer.autoClear = true;
+    };
+    rows.forEach((r) => show(r, false));
+    lamps.group.visible = false;
+    renderer.render(scene, cam);
+    others.forEach((o) => (o.visible = false));
+    rows.sort((a, b) => a.rel - b.rel); // (what has gone back is behind)
+    for (const r of rows) {
+      const far = Math.min(1, Math.abs(r.rel));
+      const soft = smoothstep(0.02, 0.9, far);
+      show(r, true);
+      if (soft < 0.25) over();
+      if (soft > 0) app.haze.layer(scene, cam, { soft: 0.0095 * soft, much: soft < 0.25 ? soft / 0.25 : 1 - smoothstep(0.45, 0.97, far), bg, area: [0, 0, 1, 1] });
+      show(r, false);
     }
-    if (d.plate) {
-      const app = this.app;
-      const halfW = Math.tan(((app.camera.fov * Math.PI) / 180) / 2) * (app.cameraBase.z - FRONT_Z) * (app.width / app.height);
-      const t = d.plank ? d.plank.userData.thickness : 1.3;
-      d.plate.position.set(app.cameraBase.x - halfW * 0.9 + d.plate.userData.width / 2, rowY + BASE_Y - t / 2, FRONT_Z + 0.04);
-      d.plate.visible = visible && Math.abs(this.rows.indexOf(row) - this.rowPos) < 0.6 && !(this.app.reader && this.app.reader.isOpen);
-    }
-    if (!row.entries.length) for (const b of d.ends) b.visible = false;
+    lamps.group.visible = lit;
+    if (lit) over();
+    rows.forEach((r) => show(r, true));
+    others.forEach((o, i) => (o.visible = was[i]));
   }
 
   // ------------------------------------------------------------------ picking
-  /** What is under the pointer: a book ({ entry }), a section label ({ tab }) or a shelf's plate ({ plate }). */
+  /** What is under the pointer: a book ({ entry }) or a section's card ({ tab }). */
   pick(ndc) {
     this.raycaster.setFromCamera(ndc, this.app.camera);
     const objs = [];
     for (const row of this.rows) {
       for (const e of row.entries) if (e.slot.visible && e.model) objs.push(...e.model.pickables());
       if (row.deco) {
-        for (const l of row.deco.labels) if (l.visible) objs.push(l);
-        if (row.deco.plate && row.deco.plate.visible) objs.push(row.deco.plate);
+        for (const m of row.deco.marks) if (m.mark && m.mark.group.visible) objs.push(...m.mark.group.children.filter((c) => c.visible));
       }
     }
     const hit = this.raycaster.intersectObjects(objs, false)[0];
     if (!hit) return null;
     const u = hit.object.userData;
     if (u.tab) {
-      const row = this.rows.find((r) => r.deco && r.deco.labels.includes(hit.object));
+      const row = this.rows.find((r) => r.deco && r.deco.marks.includes(u.tab));
       return { tab: { row, section: row.sections[u.tab.section] } };
     }
-    if (u.plate) return { plate: u.plate };
     return { entry: u.entry, object: hit.object, point: hit.point };
   }
 

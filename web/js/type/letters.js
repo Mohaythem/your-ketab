@@ -33,7 +33,14 @@ export function longS(text, lang, ends = null) {
 }
 
 /** Words all in capitals, for hands and types that cannot bear them: FAUST → Faust. (Numbers in letters stay.) */
-export const calmed = (t) => t.replace(/\p{Lu}[\p{Lu}\p{M}’']{2,}(?![\p{Ll}])/gu, (w) => (/^[IVXLCDM]+$/.test(w) ? w : w[0] + w.slice(1).toLowerCase()));
+const ROMAN = /^[IVXLCDM]+$/;
+const LITTLE = /^(?:OF|THE|AND|IN|TO|AN|FOR|BY|OR|ON|AT|WITH|FROM|DER|DIE|DAS|DEM|DEN|DES|UND|VON|ZU|IM|ZUM|ZUR|DE|DU|LA|LE|LES|ET|DI|DEL|E|Y)$/;
+const small = (w) => (ROMAN.test(w) && w !== 'DIM' ? w : w[0] + w.slice(1).toLowerCase());
+export const calmed = (t) =>
+  t
+    // (also the short words in a row of them: “EAT ME”)
+    .replace(/(?<![\p{L}\p{N}])\p{Lu}[\p{Lu}\p{M}’']+(?:[\s,.!-]+\p{Lu}[\p{Lu}\p{M}’']+)+(?![\p{Ll}])/gu, (row) => (/\p{Lu}{3}/u.test(row.replace(/[^\p{L}]/gu, '')) ? row.replace(/\p{Lu}[\p{Lu}\p{M}’']+/gu, (w, at) => (at && LITTLE.test(w) ? w.toLowerCase() : small(w))) : row))
+    .replace(/\p{Lu}[\p{Lu}\p{M}’']{2,}(?![\p{Ll}])/gu, small);
 
 /** »So«, as they were written by hand: „So“. */
 export const lowQuotes = (t) => t.replace(/»/g, '„').replace(/«/g, '“').replace(/›/g, '‚').replace(/‹/g, '‘');

@@ -94,24 +94,75 @@ export class Turning {
     return leaf;
   }
 
+  /** All leaves with their pages on: those that can be seen, and those that wait for the next turn. */
+  get dressed() {
+    return [...this.leafOf.values(), ...this.wings.values()];
+  }
+
   releaseLeaf(leaf) {
     if (leaf.mesh.parent) leaf.mesh.parent.remove(leaf.mesh);
     leaf.k = null;
     leaf.setPages(null, null, null, null);
     this.ageLeaf(leaf);
     this.pool.push(leaf);
+    this.thinned = true; // (its pages can go, too)
+  }
+
+  releaseLeaves() {
+    for (const leaf of this.dressed) this.releaseLeaf(leaf);
+    this.leafOf.clear();
+    this.wings.clear();
   }
 
   /** The leaf drawn for leaf k of the book, its pages on it. */
   leafFor(k) {
     let leaf = this.leafOf.get(k);
-    if (!leaf) {
-      leaf = this.acquireLeaf();
-      leaf.become(k);
-      this.leafOf.set(k, leaf);
-      this.assignLeafTextures(leaf);
-    }
+    if (leaf) return leaf;
+    leaf = this.wings.get(k);
+    if (leaf) {
+      this.wings.delete(k);
+      leaf.mesh.visible = true;
+    } else leaf = this.dressLeaf(k);
+    this.leafOf.set(k, leaf);
     return leaf;
+  }
+  dressLeaf(k) {
+    const leaf = this.acquireLeaf();
+    leaf.become(k);
+    this.assignLeafTextures(leaf);
+    return leaf;
+  }
+
+  /**
+   * The leaves the next turn uncovers, on or back, wait unseen under the two on top, with their pages and marks on: so a
+   * turn has nothing to fetch when it begins. One is got ready at a time, the one that way first in which you last turned;
+   * a tablet has room for that one only (a page full of marks takes 35 MB). right, left: the two on top.
+   */
+  readyWings(right, left) {
+    const { wings, d } = this;
+    const quiet = this.phase === 'reading' && !this.fan && !this.flights.length;
+    const next = [[1, right + 1], [-1, left - 1]].filter(([dir, k]) => k >= 0 && k < d.leaves && (dir === this.wentOn || !this.app.isTouch));
+    if (this.wentOn < 0) next.reverse();
+    // (also while leaves are in the air: who turns on and on leaves no quiet moment)
+    if (!this.fan)
+      for (const [k, leaf] of wings)
+        if (!next.some((x) => x[1] === k)) {
+          this.releaseLeaf(leaf);
+          wings.delete(k);
+        }
+    if (quiet) {
+      const [, k] = (!this.lifted && next.find((x) => !wings.has(x[1]))) || [];
+      if (k !== undefined) wings.set(k, this.dressLeaf(k));
+    } else if (this.flights.length === 1 && !this.app.isTouch && !this.fan) {
+      // (someone who turns quickly: the one after this is begun while it is in the air, if that takes no new canvas)
+      const [fl] = this.flights;
+      const k = fl.dir > 0 ? right + 1 : left - 1;
+      if (fl.mode === 'auto' && fl.age > 0.12 && k >= 0 && k < d.leaves && !wings.has(k) && this.sidesOf(k).filter((n) => n && this.ink.has(n)).length <= this.ink.spare.length) wings.set(k, this.dressLeaf(k));
+    }
+    for (const [k, leaf] of wings) {
+      leaf.mesh.visible = false;
+      if (quiet) leaf.rest(this.model.rest, k > right ? 0 : 1, d.Hp);
+    }
   }
 
   /** The leaves off their stacks, from the right-hand side to the left. */
@@ -119,6 +170,11 @@ export class Turning {
     const list = this.flights.slice();
     if (this.lifted) list.push(this.lifted);
     return list.sort((a, b) => b.k - a.k);
+  }
+
+  /** The spread it will be open at once the leaves in the air have come down. */
+  get bound() {
+    return this.fan ? this.fan.s1 : clamp(this.flights.reduce((s, fl) => s + fl.dir, this.s), 0, this.d.leaves);
   }
 
   /** Lay out every leaf that can be seen: the top one on either stack, and those in the air. */
@@ -179,9 +235,13 @@ export class Turning {
     }
     for (const [k, leaf] of this.leafOf)
       if (!keep.has(k)) {
-        this.releaseLeaf(leaf);
         this.leafOf.delete(k);
+        // (one just turned past is what a turn back uncovers)
+        if (!f && k >= 0 && (k === left - 1 || k === right + 1)) this.wings.set(k, leaf);
+        else this.releaseLeaf(leaf);
       }
+    this.readyWings(right, left);
+    if (this.thinned) this.evictPages();
   }
 
   /** Paste a leaf down on the board on side sd (as far out as the cloth turned in over the board). */
@@ -228,10 +288,38 @@ export class Turning {
     return this.step(-1);
   }
 
+  /** Which way a leaf in the air goes by itself: +1 to the left stack, −1 to the right one. */
+  heading(f) {
+    return this.flightCompletes(f) === f.dir > 0 ? 1 : -1;
+  }
+
+  /** A leaf you think better of: back to the side it came from (or on after all). */
+  turnRound(f) {
+    if (f.mode !== 'settle') {
+      const tau = clamp(f.age / f.dur, 0, 1);
+      f.tv = { v: (f.dir * Math.PI * Math.sin(Math.PI * tau)) / (2 * f.dur) }; // (as fast as it was going)
+      f.mode = 'settle';
+      f.goal = f.dir > 0 ? 1 : 0;
+      f.from = null;
+    }
+    f.goal = 1 - f.goal;
+    if (f.tip) f.tip.over = 0;
+    if (this.flightCompletes(f)) this.turning(f);
+    else if (this.zoomed && !this.alone) this.turning({ dir: -f.dir });
+    else this.returning(f);
+    this.app.ui.restChrome();
+    this.app.lighting.gust(this.heading(f), 0.6);
+    this.app.invalidate();
+    return true;
+  }
+
   turnOne(dir) {
     if (!this.canTurn()) return false;
-    if (this.flights.some((f) => f.dir !== dir || !this.flightCompletes(f))) return false;
-    const n = this.flights.length;
+    // a leaf still on its way to the other side turns round
+    const against = this.flights.filter((f) => f.mode !== 'drag' && this.heading(f) !== dir).sort((a, b) => (b.k - a.k) * -dir);
+    if (against.length) return this.turnRound(against[0]);
+    if (this.flights.some((f) => f.mode === 'drag')) return false;
+    const n = this.flights.filter((f) => f.dir === dir && this.flightCompletes(f)).length;
     const k = dir > 0 ? this.s + n : this.s - 1 - n;
     const end = k < 0 || k >= this.d.leaves;
     if (end || n >= MOST) {
@@ -239,11 +327,14 @@ export class Turning {
       return false;
     }
     this.dropPicked();
-    const before = this.flights[n - 1];
+    this.wentOn = dir;
+    this.quickly = this.app.clock - (this.turnedAt || 0) < 1.2; // (this one comes soon after the last)
+    this.turnedAt = this.app.clock;
+    const before = this.flights[this.flights.length - 1];
     const age = before && before.mode === 'auto' ? Math.min(0, before.age - APART) : 0;
     // a light leaf floats down a little longer, a heavy one falls sooner
     this.flights.push(this.flight(k, dir, 'auto', { age, dur: TURN * clamp(1 + 0.12 * (this.phys.airy - 1), 0.88, 1.2), curl: uncurled(-0.3, 0.6) }));
-    this.turning(this.flights[n]);
+    this.turning(this.flights[this.flights.length - 1]);
     this.app.ui.restChrome(); // reading on: the bars step aside
     this.app.lighting.gust(dir, 0.8);
     this.prefetchSpread(dir > 0 ? k + 1 : k, 1);
@@ -374,7 +465,10 @@ export class Turning {
       // a caught leaf's brake: its own time slows
       fl.speed += ((fl.brake ? 0 : 1) - fl.speed) * (1 - Math.exp(-dt / (fl.brake ? CATCH.brake : CATCH.resume)));
       if (fl.speed > 0.999 && !fl.brake) fl.speed = 1;
-      const d = dt * fl.speed;
+      let d = dt * fl.speed;
+      // (a screen that asks for a picture every 8 ms would show it as good as lying still in the first: it is a sixtieth of a second on its way at least)
+      if (!fl.off && fl.mode === 'auto' && dt > 0) d = Math.max(d, 1 / 60);
+      fl.off = true;
       let held = null; // the edge's held shape (null: free)
       if (fl.mode === 'fan') {
         fl.age += d;
@@ -544,6 +638,7 @@ export class Turning {
     });
     this.peelFlight(fl, 0);
     this.dropPicked();
+    this.wentOn = dir;
     this.flights.push(fl);
     if (this.solo) this.riding = fl; // (the view goes with it)
     this.lifted = null;

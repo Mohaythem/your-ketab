@@ -49,7 +49,73 @@ function closes(t, from, d) {
  * may come again in every chapter, so each note belongs to the last call before it that has none yet, or, if they are all
  * gathered at the end, to the calls in their order.
  */
+/** Spaces that no line may be broken at: before “!” and “?” in French; three points with spaces between them are one sign. */
+export function closeUp(story) {
+  const fr = /^fr/.test(story.lang || '');
+  const every = [...story.blocks, ...[...story.notes.values()].flat()].flatMap((b) => [b.runs, b.cap, ...(b.rows || []).flat().map((c) => c.runs)]).filter(Boolean);
+  for (const runs of every) for (const r of runs) {
+    if (!r.t) continue;
+    if (/\. \. ?\./.test(r.t)) r.t = r.t.replace(/\s?\. \. ?\.(?! ?\.)/g, '…');
+    if (fr) r.t = r.t.replace(/(?<=\S)[ \u00a0]+(?=[!?;»])/g, '\u202f').replace(/(?<=\S) (?=:(?:\s|$))/g, '\u00a0').replace(/«[ \u00a0]+/g, '«\u202f');
+  }
+}
+
+const HIGH = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const low = (t) => [...t].map((c) => HIGH.indexOf(c)).join('');
+/**
+ * “1. …”, “(1) …”, “¹ …” one under the other after “Notes”, and [1], (1) or ¹ in the text: as if all of them were written
+ * [1]. Only where nearly every number is called, in its order.
+ */
+function likeOthers(story) {
+  const { blocks } = story;
+  const LIST = /^\W*(?:foot|end)?(?:notes?|notizen|fu(?:ß|ss)noten|anmerkungen|note|notas|примечания|przypisy|noten|noter|references)\W*$/i;
+  const NO = /^\s*(?:\((\d{1,3})\)|(\d{1,3})[.)]|([⁰¹²³⁴-⁹]{1,3})[.)]?)\s*(?:\^\s*)?/;
+  const HAS = /[⁰¹²³⁴-⁹]/;
+  const no = (m) => (m ? +(m[1] || m[2] || low(m[3])) : 0);
+  for (let i = 0; i < blocks.length; i++) {
+    if (!blocks[i].runs || said(blocks[i]).length > 30 || !LIST.test(said(blocks[i]))) continue;
+    // (from here on: 1, 2, 3 …)
+    const own = [];
+    let k = i + 1;
+    for (; k < blocks.length && blocks[k].k === 'p' && blocks[k].runs; k++) {
+      const m = said(blocks[k]).match(NO);
+      if (m && no(m) === (own.length ? own[own.length - 1].n + 1 : no(m))) own.push({ n: no(m), k, cut: m[0].length });
+      else if (!own.length || said(blocks[k]).length > 1500) break;
+    }
+    if (own.length < 2) continue;
+    let from = i - 1;
+    while (from > 0 && !(blocks[from].runs && LIST.test(said(blocks[from])) && said(blocks[from]).length < 30)) from--;
+    const text = blocks.slice(Math.max(0, from), i).filter((b) => b.k === 'p' && b.runs);
+    const all = text.map(said).join('\n');
+    const ways = [[/\[(\d{1,3})\]/g, (m) => +m[1]], [/([⁰¹²³⁴-⁹]{1,3})/g, (m) => +low(m[1])], [/(?<=[\p{L}.,;:!?”"’'»])\s?\((\d{1,3})\)/gu, (m) => +m[1]]];
+    const want = new Set(own.map((o) => o.n));
+    const way = ways.find(([re, val]) => new Set([...all.matchAll(re)].map(val).filter((n) => want.has(n))).size >= 0.75 * want.size);
+    if (!way) continue;
+    if (way !== ways[0]) for (const b of text) b.runs = b.runs.map((r) => (r.t ? { ...r, t: r.t.replace(way[0], (...m) => (want.has(way[1](m)) ? `[${way[1](m)}]` : m[0])) } : r));
+    for (const o of own) {
+      const b = blocks[o.k];
+      blocks[o.k] = { k: 'p', runs: [{ t: `[${o.n}] `, s: 0 }, ...trimmed(part(b.runs, o.cut))] };
+    }
+    i = k - 1;
+  }
+  // (one under the other without such a line before them: only the raised ones are sure)
+  if (blocks.some((b) => b.k === 'p' && b.runs && /^\s*[⁰¹²³⁴-⁹]{1,3}\s*\p{Lu}/u.test(said(b)))) {
+    const own = new Map(blocks.map((b, i) => [i, b.k === 'p' && b.runs ? said(b).match(/^\s*([⁰¹²³⁴-⁹]{1,3})\s*(?=\S)/) : null]).filter(([, m]) => m));
+    const want = new Set([...own.values()].map((m) => +low(m[1])));
+    const got = new Set(blocks.filter((b, i) => b.k === 'p' && b.runs && !own.has(i)).flatMap((b) => [...said(b).matchAll(/[⁰¹²³⁴-⁹]{1,3}/g)].map((m) => +low(m[0]))));
+    if (own.size > 1 && [...want].filter((n) => got.has(n)).length >= 0.75 * want.size) {
+      blocks.forEach((b, i) => {
+        if (b.k !== 'p' || !b.runs || !HAS.test(said(b))) return;
+        const m = own.get(i);
+        if (m) b.runs = [{ t: `[${+low(m[1])}] `, s: 0 }, ...trimmed(part(b.runs, m[0].length))];
+        b.runs = b.runs.map((r) => (r.t ? { ...r, t: r.t.replace(/[⁰¹²³⁴-⁹]{1,3}/g, (q) => (want.has(+low(q)) ? `[${+low(q)}]` : q)) } : r));
+      });
+    }
+  }
+}
+
 export function gatherNotes(story) {
+  likeOthers(story);
   const { blocks } = story;
   const bodies = []; // { id, from, to (blocks), notes: [block] }
   const isRuns = (b) => b.k === 'p' && b.runs;
@@ -84,6 +150,22 @@ export function gatherNotes(story) {
   // “* Man hört …” under the paragraph in which a word has a star
   const STAR = /^(\*{1,4}|[†‡])\)?\s*(?=[\p{Lu}„“"‘«_\d])/u;
   const starred = new Map();
+  // “f(1) Philocles, a tragic poet, …” under the paragraph with “(1)”
+  const F = /^f?\((\d{1,3})\)\s+(?=\S)/;
+  const under = blocks.filter((b) => isRuns(b) && F.test(said(b)));
+  if (under.length > 5 && under.filter((b) => said(b)[0] === 'f').length > 0.8 * under.length) blocks.forEach((b, i) => {
+    const m = isRuns(b) && !inBody.has(i) && said(b).match(F);
+    if (!m) return;
+    for (let k = i - 1; k >= 0 && k > i - 16; k--) {
+      if (!blocks[k].runs || inBody.has(k)) continue;
+      const at = said(blocks[k]).lastIndexOf(`(${m[1]})`);
+      if (at < 0 || starred.has(k + '|' + m[1])) continue;
+      starred.set(k + '|' + m[1], 1);
+      inBody.add(i);
+      direct.push({ x: { i, to: i, blocks: [{ ...b, runs: trimmed(part(b.runs, m[0].length)) }] }, c: { i: k, at, len: m[1].length + 2 } });
+      break;
+    }
+  });
   blocks.forEach((b, i) => {
     if (!isRuns(b) || inBody.has(i)) return;
     const m = said(b).match(STAR);
@@ -192,13 +274,33 @@ export function dropEmptyHeads(story) {
 
 /** [217], [218] … running on through a text: the pages of the edition it was taken from. */
 export function oldPages(story) {
+  // (“« 63 »”, as a heading between two paragraphs)
+  const ALONE = /^\s*[«[({|–—-]\s*(?:p(?:age|\.)?\s*)?(\d{1,4})\s*[»\])}|–—-]\s*$/i;
+  const lone = story.blocks.filter((b) => b.runs && (b.k === 'h' || b.k === 'p') && ALONE.test(said(b)));
+  const no = (b) => +said(b).match(ALONE)[1];
+  if (lone.length > 7 && lone.filter((b, i) => i && no(b) > no(lone[i - 1]) && no(b) - no(lone[i - 1]) < 4).length > 0.8 * (lone.length - 1)) {
+    let wait = null;
+    const gone = new Set(lone);
+    story.blocks = story.blocks.filter((b) => {
+      if (gone.has(b)) return (wait = String(no(b))), false;
+      if (wait && b.k === 'p' && b.runs && b.runs.some((r) => r.t)) (b.runs = [{ t: wait, s: SUP | LNUM, sec: 1 }, { t: '\u2009', s: 0, sec: 1 }, ...b.runs]), (wait = null);
+      return true;
+    });
+  }
   const seen = [];
   const re = /\[(\d{1,4})\]/g;
   for (const b of story.blocks) if (b.k === 'p' && b.runs) for (const m of said(b).matchAll(re)) seen.push(+m[1]);
-  if (seen.length < 8) return;
+  // (every fifth line of a printed page or chapter, counted anew in each: [5] … [10] … [5])
+  const fives = seen.length >= (story.eul ? 1 : 8) && seen.filter((n) => n % 5 === 0).length > 0.97 * seen.length;
+  if (seen.length < 8 && !fives) return;
   let up = 0;
   for (let i = 1; i < seen.length; i++) if (seen[i] - seen[i - 1] >= 0 && seen[i] - seen[i - 1] <= 3) up++;
-  if (up < 0.8 * (seen.length - 1)) return;
+  if (!fives && up < 0.8 * (seen.length - 1)) return;
+  // (it has its sections already: two kinds of numbers side by side say nothing)
+  if (fives && story.blocks.filter((b) => b.runs && b.runs.some((r) => r.sec === 1 && r.t.trim())).length > 3) {
+    for (const b of story.blocks) if (b.runs) for (const r of b.runs) if (r.t && !r.sec) r.t = r.t.replace(/ ?\[\d*[05]\](?= )|\[\d*[05]\] ?/g, '');
+    return;
+  }
   let last = -1;
   for (const b of story.blocks) {
     if (b.k !== 'p' || !b.runs || !/\[\d{1,4}\]/.test(said(b))) continue;
@@ -416,20 +518,60 @@ export function ownContents(story) {
       const k = flat(t.replace(/[\s.]*[\divxlc]+\s*$/, ''));
       return !k || heads.has(k) || heads.has(flat(t)) || [...heads].some((h) => h.length > 4 && (h.startsWith(k.slice(0, 24)) || (k.length > 8 && h.includes(k)) || k.includes(h)));
     };
+    // (the list was dropped already, or stands in one paragraph)
+    const names = [...heads].filter((h) => h.length > 4 && !CONTENTS.test(h) && flat(rows.join(' ')).includes(h)).length;
+    if (!rows.join('').trim() || (rows.length < 3 && rows.join('').length < 9000 && names > 0 && flat(rows.join(' ')).length < 1.6 * [...heads].filter((h) => flat(rows.join(' ')).includes(h)).join('').length + 20)) {
+      blocks.splice(i, e - i);
+      return;
+    }
     if (rows.length > 1 && rows.filter(like).length >= 0.6 * rows.length && rows.join('').length < 9000) blocks.splice(i, e - i);
     return;
   }
 }
 
 /** The title once more, “by …”, over the first chapter: that is on the title page. */
+/** “E-text prepared by …”: whoever typed it. */
+export const TYPED_BY = /^[\s*_—-]*(?:(?:this\s+)?(?:e-?text|e-?book|file)\s+(?:was\s+)?)?(?:prepared|produced|transcribed|scanned|digiti[sz]ed)\s+(?:and\s+\w+\s+)?(?:by|from)\b/i;
+
+/** What a typed file says before the book begins (its title, “by Plato”, who typed it): the title page says it. */
+export function noTitleLines(story) {
+  const { blocks } = story;
+  const head = blocks.findIndex((b) => b.k === 'h' && !b.speaker);
+  const end = Math.min(blocks.length, head < 0 ? 4 : head, 9);
+  const [t, a] = [flat(story.title || ''), flat(story.author || '')];
+  for (let i = end - 1; i >= 0; i--) {
+    const b = blocks[i];
+    if (b.k !== 'p' || !b.runs || b.cls === 'verse') continue;
+    const words = said(b).trim();
+    const f = flat(words);
+    if (words.length > 140) continue;
+    const by = /^(?:translated|edited|übersetzt|traduit|herausgegeben) (?:by|von|par) (.{3,60})$/i.exec(words);
+    if (by && !(story.others || []).some((o) => flat(String(o)).includes(flat(by[1])))) (story.others ||= []).push(words);
+    if (by || TYPED_BY.test(words) || f === t || (a && (f === a || f === 'by' + a || f === t + 'by' + a || f === t + a))) blocks.splice(i, 1);
+  }
+}
+
 export function noTitleTwice(story) {
   const { blocks } = story;
+  noTitleLines(story);
+  // (“PERSONS OF THE DIALOGUE: Socrates, Phaedrus.”, all of it set as a heading: a list, no chapter)
+  blocks.forEach((b, i) => {
+    const m = b.k === 'h' && b.runs && said(b).trim().match(/^((?:τα )?προσωπα(?: του (?:διαλογου|δραματος))?|persons of the dialogue|dramatis person(?:ae|æ)|personen(?: des dialogs)?|personnages)\s*[:.]?\s+(\S.*)$/iu);
+    if (m) blocks[i] = { k: 'p', cls: 'small', align: 'center', gap: true, runs: [{ t: m[1] + ': ' + m[2].replace(/^[-–—,]\s*/, ''), s: 0 }] };
+  });
   const [t, s, a] = [story.title, story.subtitle || '', story.author || ''].map(flat);
-  const known = (k) => !k || [t, s, a, t + s, 'by' + a, t + 'by' + a, t + s + 'by' + a, 'von' + a, 'par' + a, 'di' + a].includes(k) || (k.length > 5 && t.length > 5 && (t.startsWith(k) || k.startsWith(t)) && Math.abs(k.length - t.length) < 40);
+  const known = (k) => !k || /^(?:by|von|par|di|de|door|af)$/.test(k) || [t, s, a, t + s, 'by' + a, t + 'by' + a, t + s + 'by' + a, 'von' + a, 'par' + a, 'di' + a].includes(k) || (k.length > 5 && t.length > 5 && (t.startsWith(k) || k.startsWith(t)) && Math.abs(k.length - t.length) < 40);
   let i = 0;
   // (“The Tragedy of Hamlet, Prince of Denmark”, and nothing under it but who wrote it: Folio's own title page says so)
   const first = blocks[0] && blocks[0].k === 'h' ? flat(said(blocks[0])) : '';
   if (first && t.length > 3 && first.includes(t) && first.length < t.length + 60 && blocks[1] && blocks[1].k === 'h' && (blocks[2] || {}).k === 'h' && known(flat(said(blocks[1])))) blocks.splice(0, 1);
+  // (“Translated by Benjamin Jowett”, on a line of its own: that belongs on the title page too)
+  const by = blocks.slice(0, 5).findIndex((b) => b.k === 'h' && /^(?:translated|edited|translation|illustrated|übersetzt|herausgegeben|traduit|traduction|tradotto|traducido|traduzione)\b.{3,80}$/i.test(said(b).trim()));
+  if (by >= 0 && blocks.slice(0, by).every((b) => b.k === 'h') && blocks.filter((b) => b.k === 'h').length > 1) {
+    const who = said(blocks[by]).trim().replace(/^\S+(?: (?:into|from|in|du|de|aus|dal|del)\b.*?)? (?:by|von|par|da|por)\s+/i, '');
+    if (who.length < 60 && !story.others.some((o) => flat(o) === flat(who))) story.others.push(who);
+    blocks.splice(by, 1);
+  }
   while (i < blocks.length && i < 6 && blocks[i].k === 'h' && known(flat(said(blocks[i]))) && blocks.filter((b) => b.k === 'h').length > 1) blocks.splice(i, 1);
   if (blocks[0]?.k === 'h' && blocks[0].join) Object.assign(blocks[0], { join: false, open: true });
 }
@@ -440,9 +582,14 @@ export function talkers(story) {
   if (story.han || blocks.some((b) => b.speaker)) return;
   const NAME = /^\p{Lu}[\p{Lu}\p{M} .,’'&()-]{1,40}[.:]?$/u;
   const count = new Map();
+  const acts = new Map();
   const head = (b) => {
     if ((b.k !== 'p' && b.k !== 'h') || !b.runs || b.toc) return '';
     const l = lines(b);
+    // (“CYRANO (à part):”)
+    const act = l.length ? l[0].match(/^(.*?[^\s])\s*((?:\([^()]{1,160}\)|\[[^[\]]{1,160}\]))\s*[.:]?$/) : null;
+    if (act && /\p{Ll}/u.test(act[2])) l[0] = act[1];
+    acts.set(b, act && /\p{Ll}/u.test(act[2]) ? act[2] : '');
     return l.length && l[0].length < 42 && NAME.test(l[0]) && /\p{Lu}{2}/u.test(l[0]) && !/^(?:ACT|SCENE|CHAPTER|BOOK|PART|THE END|[IVXLC]+)\b\.?/.test(l[0]) && (l.length > 1 || b.cls === 'verse' || b.k === 'h' || b.align === 'center') ? l[0].replace(/[.:]$/, '') : '';
   };
   for (const b of blocks) {
@@ -456,13 +603,15 @@ export function talkers(story) {
   story.blocks = blocks.flatMap((b) => {
     const n = head(b);
     if (!n || !count.has(n)) return [b];
-    const who = { k: 'h', speaker: 1, lvl: 1, open: false, runs: [{ t: n, s: 0 }] };
+    const who = { k: 'h', speaker: 1, lvl: 1, open: false, runs: [{ t: n + (acts.get(b) ? '\u0002' + acts.get(b) : ''), s: 0 }] };
     const cut = b.runs.findIndex((r) => r.br);
     const rest = cut >= 0 ? b.runs.slice(cut + 1) : [];
     if (!rest.some((r) => (r.t || '').trim())) return [who];
     // (one line of a play in verse is a verse)
     const parts = [[]];
     for (const r of rest) r.br ? parts.push([]) : parts[parts.length - 1].push(r);
+    for (const p of parts) if (p[0] && p[0].t !== undefined) p[0] = { ...p[0], t: p[0].t.trimStart() };
+    for (let q = parts.length; q--; ) if (parts.length > 1 && !parts[q].some((r) => r.n || r.im || (r.t || '').trim())) parts.splice(q, 1);
     if (parts.length > 1 || (mostly && said({ runs: rest }).length < 62)) return [who, ...parts.map((runs) => ({ k: 'p', cls: 'verse', in: 0, runs }))];
     return [who, { ...b, k: 'p', runs: rest }];
   });

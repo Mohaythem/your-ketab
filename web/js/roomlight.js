@@ -28,6 +28,7 @@ export const roomLight = {
   key: vec(...DAY.key), // on a surface square to the window
   flameP: { value: [new THREE.Vector4(0, 0, 50, 1), new THREE.Vector4(0, 0, 50, 1)] }, // where, and how large
   flameC: { value: [new THREE.Vector3(), new THREE.Vector3()] }, // colour × what it gives one unit away
+  tube: vec(0, 0, 0), // lamp 1 may be long (the light of a shelf in a bookcase): half its length, the way it lies
   shadeDir: vec(0, -1, 0), // lamp 1 may have a shade: which way it opens …
   shadeCone: { value: new THREE.Vector2(-3, -2) }, // … the cosines where its light ends and where it is full
   beamT: { value: null }, // … or be a window, throwing its pattern
@@ -104,6 +105,13 @@ uniform vec3 keyDir;
 uniform vec3 key;
 uniform vec4 flameP[2];
 uniform vec3 flameC[2];
+#ifdef NICHE
+uniform vec3 tube;
+vec4 caseVis = vec4(1.0); // what a bookcase lets through of the room, the window, lamp 1 and lamp 0 (niche.js)
+#define PAST_CASE(c) * caseVis.c
+#else
+#define PAST_CASE(c)
+#endif
 uniform vec3 shadeDir;
 uniform vec2 shadeCone;
 uniform sampler2D beamT;
@@ -113,9 +121,20 @@ uniform vec4 gateC[${GATES * 2}];
 uniform vec2 gateT[${GATES}];
 uniform float foot;
 
+#ifdef NICHE
+// (in a bookcase lamp 1 hangs over every shelf anew, and burns only where you look: niche.js)
+uniform float caseOn;
+vec3 lampAt = vec3(0.0);
+float lampLit = 1.0;
+#define LAMP1 mix(flameP[1].xyz, lampAt, caseOn)
+#define LIT1 * mix(1.0, lampLit, caseOn)
+#else
+#define LAMP1 flameP[1].xyz
+#define LIT1
+#endif
 /** How much of lamp 1 goes this way: past its shade, through its window's pattern. */
 float lampWay(vec3 p) {
-  float k = smoothstep(shadeCone.x, shadeCone.y, dot(normalize(p - flameP[1].xyz), shadeDir));
+  float k = smoothstep(shadeCone.x, shadeCone.y, dot(normalize(p - LAMP1), shadeDir));
   if (beamOn < 0.5) return k;
   vec4 q = beamM * vec4(p, 1.0);
   vec2 uv = q.xy / q.w;
@@ -145,7 +164,10 @@ vec3 roomLightAt(vec3 p, vec3 n, vec3 ng, vec3 eyeward, float rough, out vec2 ga
   float ak = atan(keyDir.x, keyDir.z);
   float ek = asin(keyDir.y);
   vec3 d0 = flameP[0].xyz - p;
-  vec3 d1 = flameP[1].xyz - p;
+  vec3 d1 = LAMP1 - p;
+#ifdef NICHE
+  if (dot(tube, tube) > 0.0) d1 += tube * clamp(-dot(d1, tube) / dot(tube, tube), -1.0, 1.0);
+#endif
   vec2 rf = vec2(length(d0.xz), length(d1.xz));
   vec2 af = vec2(atan(d0.x, d0.z), atan(d1.x, d1.z));
   // each light comes in between two angles, narrowed by whatever stands to the left and to the right
@@ -190,10 +212,14 @@ vec3 roomLightAt(vec3 p, vec3 n, vec3 ng, vec3 eyeward, float rough, out vec2 ga
   float open = 0.5 * max(0.0, sin(clamp(gate.y - an, -HALF_PI, HALF_PI)) - sin(clamp(gate.x - an, -HALF_PI, HALF_PI)));
   open = mix(open, 0.35 + 0.65 * open, up);
   open *= 1.0 - 0.32 * exp(-max(0.0, p.y - foot) * 1.3) * (1.0 - up); // the ground in front of its foot is in its shade
+#ifdef NICHE
+  open *= caseVis.x;
+  gate = mix(vec2(an), gate, 0.25 + 0.75 * caseVis.x);
+#endif
   vec3 E = dome * open * (1.0 + 0.667 * (0.27 * n.y - 0.22 * n.x));
   float s = 0.33;
   float vk = clamp((min(gk.y, ak + s) - max(gk.x, ak - s)) / (2.0 * s), 0.0, 1.0);
-  E += key * softCos(dot(n, keyDir), 0.3) * vk * vk * (3.0 - 2.0 * vk);
+  E += key * softCos(dot(n, keyDir), 0.3) * vk * vk * (3.0 - 2.0 * vk) PAST_CASE(y);
   float l0 = length(d0);
   float l1 = length(d1);
   vec2 sz = clamp(vec2(flameP[0].w / l0, flameP[1].w / l1), 0.02, 0.6);
@@ -201,12 +227,12 @@ vec3 roomLightAt(vec3 p, vec3 n, vec3 ng, vec3 eyeward, float rough, out vec2 ga
   glint = vec3(0.0);
   vec3 lamps = vec3(0.0);
   if (flameC[0].x > 0.0) {
-    vec3 e = flameC[0] * softCos(dot(n, d0) / l0, sz.x) / (l0 * l0) * v.x;
+    vec3 e = flameC[0] * softCos(dot(n, d0) / l0, sz.x) / (l0 * l0) * v.x PAST_CASE(w);
     lamps += e;
     glint += e * glintOf(n, d0 / l0, eyeward, min(1.0, rough + sz.x * 0.3));
   }
   if (flameC[1].x + flameC[1].z > 0.0) {
-    vec3 e = flameC[1] * softCos(dot(n, d1) / l1, sz.y) / (l1 * l1) * v.y * lampWay(p);
+    vec3 e = flameC[1] * softCos(dot(n, d1) / l1, sz.y) / (l1 * l1) * v.y * lampWay(p) PAST_CASE(z) LIT1;
     if (beamOn > 0.5) E += e;
     else lamps += e;
     glint += e * glintOf(n, d1 / l1, eyeward, min(1.0, rough + sz.y * 0.3));

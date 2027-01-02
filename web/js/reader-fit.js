@@ -135,7 +135,7 @@ export class ReaderFit {
   openBookScreenBounds() {
     if (!this.active || !this.model) return null;
     const { app, d } = this;
-    const { left: pLeft, right: pRight } = this.spreadPages();
+    const { left: pLeft, right: pRight } = this.spreadPages(this.sTarget ?? this.s);
     const hasLeft = pLeft != null;
     const hasRight = pRight != null;
     const single = !(hasLeft && hasRight);

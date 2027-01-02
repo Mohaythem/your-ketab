@@ -13,6 +13,7 @@
 
 import * as THREE from 'three';
 import * as store from './store.js';
+import { notesOn } from './textmarks.js';
 
 // ------------------------------------------------------------------ inks & settings
 export const PEN_COLORS = [
@@ -195,6 +196,8 @@ export function makeStroke(tool, settings = inkSettings) {
 // and ink creeps along them.
 const WIDE = 1600;
 const FINE = 2560;
+const SPARE = 2; // layers kept for the next pages with marks: a new one takes 40 ms to make and to hand to the graphics chip
+const STRIP = 200; // rows of a layer handed over in one go, when nobody waits for it (2–3 ms)
 
 export class InkLayer {
   constructor(bookId, pageAspect, onTexture, onDirty = null, { ephemeral = false } = {}) {
@@ -202,10 +205,14 @@ export class InkLayer {
     this.ephemeral = !!ephemeral;
     this.aspect = pageAspect; // width / height of the page box
     this.marks = new Map(); // page → strokes[]
-    this.layers = new Map(); // page → { canvas, ctx, base, bctx, tex, dirty, baseDirty }; base: the marks without the one being written
+    // page → { canvas, ctx, base, bctx, tex, dirty, baseDirty, drawn }; base: the marks without the one being written; drawn: how
+    // much of it is there, on a page that is still to come (`ahead`)
+    this.layers = new Map();
+    this.spare = [];
     this.fine = new Set(); // the pages drawn finer
     this.finds = new Map(); // page → what a search found there: [{ x0, x1, y0, y1, on }] (words.js)
     this.over = null; // what is picked up, or about to be highlighted: { page, wash: [boxes], ends, strokes, box }
+    this.beside = null; // … and on the page beside it, where a highlight goes on there
     this.undoStack = [];
     this.redoStack = [];
     this.live = null; // { page, stroke, kind, sens, k, su, sv, sp, ru, rv, rp }
@@ -228,36 +235,52 @@ export class InkLayer {
     return n;
   }
 
+  has(page) {
+    const list = this.marks.get(page);
+    return (!!list && list.length > 0) || this.finds.has(page);
+  }
+
   pagesWithMarks() {
     return [...this.marks.keys()].filter((p) => this.marks.get(p).length).sort((a, b) => a - b);
   }
 
   /** Overlay texture for a page, or null when the page has no ink. */
   texture(page) {
-    const strokes = this.marks.get(page);
     const live = this.live && this.live.page === page;
-    if ((!strokes || !strokes.length) && !live && !this.finds.has(page) && !(this.over && this.over.page === page)) {
+    if (!this.has(page) && !live && !this.overOn(page)) {
       const l = this.layers.get(page);
-      if (l) {
-        l.tex.dispose();
-        this.layers.delete(page);
-      }
+      if (l) this.retire(page, l);
       return null;
     }
     let l = this.layers.get(page);
     if (!l) {
-      const canvas = document.createElement('canvas');
-      canvas.width = this.fine.has(page) ? FINE : WIDE;
-      canvas.height = Math.round(canvas.width / this.aspect);
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 8;
-      // read back in small pieces while writing (see flush): keep it where reading back is cheap
-      l = { canvas, ctx: canvas.getContext('2d', { willReadFrequently: true }), base: null, bctx: null, tex, dirty: true, baseDirty: true, full: true, rect: null };
+      const width = this.fine.has(page) ? FINE : WIDE;
+      l = (width === WIDE && this.spare.pop()) || this.newLayer(width);
+      Object.assign(l, { base: null, bctx: null, dirty: true, baseDirty: true, full: true, rect: null, drawn: null });
       this.layers.set(page, l);
       this.onDirty && this.onDirty(page);
     }
     return l.tex;
+  }
+
+  newLayer(width) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = Math.round(width / this.aspect);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    // read back in small pieces while writing (see flush): keep it where reading back is cheap
+    return { canvas, ctx: canvas.getContext('2d', { willReadFrequently: true }), tex };
+  }
+
+  /** A page's layer is done with: kept for the next page that wants one, if there's room. */
+  retire(page, l) {
+    this.layers.delete(page);
+    this.dropBase(l);
+    if (this.spare.length < SPARE && l.canvas.width === WIDE) return void this.spare.push(l);
+    l.tex.dispose();
+    l.canvas.width = l.canvas.height = 1;
   }
 
   /** Zoomed in on some pages: draw their marks finer, and the others' as before. */
@@ -265,12 +288,13 @@ export class InkLayer {
     this.fine = new Set(pages);
     for (const [page, l] of this.layers) {
       const w = this.fine.has(page) ? FINE : WIDE;
-      if (l.canvas.width === w || (this.live && this.live.page === page) || (this.over && this.over.page === page)) continue;
+      if (l.canvas.width === w || (this.live && this.live.page === page) || this.overOn(page)) continue;
       l.canvas.width = w;
       l.canvas.height = Math.round(w / this.aspect);
       this.dropBase(l);
       l.tex.dispose(); // (its size on the graphics chip changes)
       l.dirty = l.full = l.baseDirty = true;
+      l.drawn = null;
       this.onDirty && this.onDirty(page);
     }
   }
@@ -297,15 +321,12 @@ export class InkLayer {
    */
   evict(keep) {
     for (const [page, l] of this.layers) {
-      if ((this.live && this.live.page === page) || (this.over && this.over.page === page)) continue;
+      if ((this.live && this.live.page === page) || this.overOn(page)) continue;
       if (keep.has(page)) {
         if (l.base && !this.writing(page)) this.dropBase(l);
         continue;
       }
-      l.tex.dispose();
-      l.canvas.width = l.canvas.height = 1;
-      this.dropBase(l);
-      this.layers.delete(page);
+      this.retire(page, l);
     }
   }
 
@@ -314,10 +335,16 @@ export class InkLayer {
    * only the few pixels around its newest part are redrawn, and `upload(tex, canvas, rect)` puts just those on the
    * GPU (returns false to fall back to a whole upload). Before, every Pencil sample (up to 240 a second) redrew
    * the whole page and sent all of it to the GPU, several times a frame.
+   * seen: (page) => can it be seen now? One that is still to come gets its marks a few at a time, `ms` a frame at most.
    */
-  flush(upload = null) {
+  flush(upload = null, seen = null, ms = 4) {
+    const until = performance.now() + ms;
     for (const [page, l] of this.layers) {
       if (!l.dirty) continue;
+      if (seen && !seen(page) && l.full && !l.base && !this.overOn(page)) {
+        if (!this.live && performance.now() < until) this.ahead(page, l, upload, until);
+        continue;
+      }
       const W = l.canvas.width;
       const H = l.canvas.height;
       if (l.full || l.baseDirty || !l.rect) this.redraw(page);
@@ -334,6 +361,35 @@ export class InkLayer {
       l.full = false;
       l.rect = null;
     }
+  }
+
+  /** Some more of a page nobody looks at yet: first its marks are drawn, then they go over to the graphics chip in strips. */
+  ahead(page, l, upload, until) {
+    const { ctx, canvas } = l;
+    const { width: W, height: H } = canvas;
+    const marks = this.marks.get(page) || [];
+    if (!l.drawn) {
+      ctx.clearRect(0, 0, W, H);
+      drawFinds(ctx, this.finds.get(page), W, H);
+      l.drawn = { marks: 0, rows: 0 };
+    }
+    const d = l.drawn;
+    while (d.marks < marks.length) {
+      if (performance.now() > until) return;
+      drawStroke(ctx, marks[d.marks++], W, H);
+      ctx.getImageData(0, 0, 1, 1); // (a canvas only takes note of what it is told, and does it all when it is looked at: a second, on an iPad)
+    }
+    while (d.rows < H) {
+      if (performance.now() > until) return;
+      const r = { x: 0, y: d.rows, w: W, h: Math.min(STRIP, H - d.rows) };
+      d.rows += r.h;
+      if (upload && upload(l.tex, canvas, r, d.rows === H)) continue;
+      // (it has never been there: all of it at once)
+      l.tex.needsUpdate = true;
+      break;
+    }
+    l.drawn = null;
+    l.dirty = l.full = l.baseDirty = false;
   }
 
   /** Redraw one rectangle of a page's layer: the committed marks under it, and the stroke being written. */
@@ -412,11 +468,17 @@ export class InkLayer {
     const W = canvas.width;
     const H = canvas.height;
     const live = this.live && this.live.page === page;
-    if (live || (this.over && this.over.page === page)) this.keepBase(l);
+    if (live || this.overOn(page)) this.keepBase(l);
+    const { drawn } = l;
+    l.drawn = null;
     const all = (x) => {
-      x.clearRect(0, 0, W, H);
-      drawFinds(x, this.finds.get(page), W, H);
-      for (const s of this.marks.get(page) || []) drawStroke(x, s, W, H);
+      const marks = this.marks.get(page) || [];
+      const from = drawn && x === ctx ? drawn.marks : 0; // (some of them are there already: uncovered sooner than it was ready)
+      if (!drawn || x !== ctx) {
+        x.clearRect(0, 0, W, H);
+        drawFinds(x, this.finds.get(page), W, H);
+      }
+      for (let i = from; i < marks.length; i++) drawStroke(x, marks[i], W, H);
     };
     if (l.base) {
       if (l.baseDirty) all(l.bctx);
@@ -439,6 +501,7 @@ export class InkLayer {
     if (l) {
       l.dirty = true;
       l.full = true;
+      l.drawn = null;
       if (strokes) l.baseDirty = true;
     }
     if (strokes || !l) this.onTexture && this.onTexture(page);
@@ -454,9 +517,9 @@ export class InkLayer {
   }
 
   /** What lies over a page's marks for now: { page, wash, ends, strokes }, or null. Only where it changed is redrawn. */
-  setOver(over) {
-    const was = this.over;
-    this.over = over;
+  setOver(over, as = 'over') {
+    const was = this[as];
+    this[as] = over;
     const box = over && overBox(over, this.aspect);
     if (over) over.box = box;
     if (was && (!over || was.page !== over.page)) {
@@ -481,21 +544,85 @@ export class InkLayer {
     this.onDirty && this.onDirty(over.page);
   }
 
+  overOn(page) {
+    return [this.over, this.beside].find((o) => o && o.page === page) || null;
+  }
+
   drawOver(page, ctx, W, H) {
-    const o = this.over;
-    if (!o || o.page !== page) return;
+    const o = this.overOn(page);
+    if (!o) return;
     for (const s of o.strokes || []) drawStroke(ctx, s, W, H);
     if (o.wash) drawWash(ctx, o.wash, o.ends, W, H);
   }
 
-  /** Several strokes at once: one thing to undo. */
-  addStrokes(page, strokes) {
-    if (!strokes.length) return;
-    this.marks.set(page, (this.marks.get(page) || []).concat(strokes));
-    this.did({ type: 'add', page, strokes });
+  /** Several strokes at once: one thing to undo. also: { page, strokes } on another page that belong to it. */
+  addStrokes(page, strokes, also = null) {
+    const parts = [{ page, strokes }, also].filter((p) => p && p.strokes.length);
+    if (!parts.length) return;
+    for (const p of parts) this.marks.set(p.page, (this.marks.get(p.page) || []).concat(p.strokes));
+    this.did({ type: 'add', ...parts[0], also: parts[1] });
+    this.last = { page: parts[0].page, at: performance.now() };
+    for (const p of parts) {
+      this.invalidate(p.page);
+      this.save(p.page);
+    }
+  }
+
+  /** Some of a page's strokes for others in their places (null: they go). */
+  swapStrokes(page, was, strokes) {
+    const list = this.marks.get(page) || [];
+    if (strokes) {
+      this.marks.set(page, exchange(list, was, strokes));
+      const last = this.undoStack[this.undoStack.length - 1];
+      if (last && last.type === 'swap' && last.strokes === was) last.strokes = strokes;
+      else this.did({ type: 'swap', page, was, strokes });
+    } else {
+      this.marks.set(page, list.filter((s) => !was.includes(s)));
+      this.did({ type: 'remove', page, strokes: was });
+    }
     this.last = { page, at: performance.now() };
+    const l = this.layers.get(page);
+    if (l) l.baseDirty = true;
     this.invalidate(page);
     this.save(page);
+  }
+
+  /** The typed note under a finger (note.js): its strokes, the first with the words; or null. */
+  noteAt(page, u, v) {
+    const list = this.marks.get(page) || [];
+    const hit = list.findLast((s) => s.n && s.pts && hitStroke(s, u, v / this.aspect, 0.009, this.aspect));
+    const all = hit ? list.filter((s) => s.n === hit.n) : [];
+    return all.length && all[0].txt ? all : null;
+  }
+
+  /** Off the page for as long as they are written on. */
+  lift(page, strokes) {
+    this.marks.set(page, exchange(this.marks.get(page) || [], strokes, []));
+    const l = this.layers.get(page);
+    if (l) l.baseDirty = true;
+    this.invalidate(page);
+  }
+
+  /** What was lifted (`was`) comes back as `strokes`: the same, others, or none. */
+  lay(page, was, strokes) {
+    if (!was.length && !strokes.length) return;
+    this.marks.set(page, (this.marks.get(page) || []).concat(strokes));
+    if (strokes !== was) this.did(!was.length ? { type: 'add', page, strokes } : strokes.length ? { type: 'swap', page, was, strokes } : { type: 'remove', page, strokes: was });
+    this.last = { page, at: performance.now() };
+    const l = this.layers.get(page);
+    if (l) l.baseDirty = true;
+    this.invalidate(page);
+    this.save(page);
+  }
+
+  /** The strokes of the highlight under a finger, or null. */
+  litAt(page, u, v, radius = 0.004) {
+    const list = this.marks.get(page) || [];
+    const a = this.aspect;
+    const lit = (s) => (TOOL_KIND[s.tool] || 'marker') === 'marker' && s.pts && s.pts.length > 3;
+    const hit = list.findLast((s) => lit(s) && hitStroke(s, u, v / a, radius + (s.w * maxOf(s.wf)) / 2, a));
+    const note = hit && notesOn(list.filter(lit), a).find((n) => n.strokes.includes(hit));
+    return note || null;
   }
 
   // -------------------------------------------------------------- drawing
@@ -664,11 +791,19 @@ export class InkLayer {
     const op = from.pop();
     if (!op) return null;
     to.push(op);
-    const list = this.marks.get(op.page) || [];
-    const own = new Set(op.strokes);
-    this.marks.set(op.page, op.type === take ? list.filter((s) => !own.has(s)) : list.concat(op.strokes));
-    this.invalidate(op.page);
-    this.save(op.page);
+    for (const p of [op, op.also]) {
+      if (!p) continue;
+      const list = this.marks.get(p.page) || [];
+      if (op.type === 'swap') {
+        const [out, back] = take === 'add' ? [op.strokes, op.was] : [op.was, op.strokes];
+        this.marks.set(p.page, exchange(list, out, back));
+      } else {
+        const own = new Set(p.strokes);
+        this.marks.set(p.page, op.type === take ? list.filter((s) => !own.has(s)) : list.concat(p.strokes));
+      }
+      this.invalidate(p.page);
+      this.save(p.page);
+    }
     return op.page;
   }
 
@@ -698,8 +833,9 @@ export class InkLayer {
   }
 
   dispose() {
-    for (const l of this.layers.values()) l.tex.dispose();
+    for (const l of [...this.layers.values(), ...this.spare]) l.tex.dispose();
     this.layers.clear();
+    this.spare.length = 0;
     this.saveNow();
   }
 }
@@ -759,6 +895,15 @@ function overBox(o, aspect) {
   for (const s of o.strokes || [])
     for (let i = 0; i < s.pts.length; i += 2) add({ x0: s.pts[i] - s.w, x1: s.pts[i] + s.w, y0: s.pts[i + 1] - s.w * aspect, y1: s.pts[i + 1] + s.w * aspect });
   return r || { x0: 0, x1: 0, y0: 0, y1: 0 };
+}
+
+/** `out` leaves the list, `back` takes its place. */
+function exchange(list, out, back) {
+  const gone = new Set(out);
+  const at = list.findIndex((s) => gone.has(s));
+  const rest = list.filter((s) => !gone.has(s));
+  rest.splice(at < 0 ? rest.length : at, 0, ...back);
+  return rest;
 }
 
 function round2(x) {

@@ -28,14 +28,27 @@ export class Thumbs {
     this.thumbs = this.thumbVisit = null;
   }
 
+  /** How high a small picture of page n is wanted; 0: there is one. */
+  thumbSize(n) {
+    return this.thumbVisit === this.visit && this.thumbs.has(n) ? 0 : HIGH;
+  }
+
   /** A page has been drawn for reading: keep a small picture of it, if there's none. */
   async keepThumb(n, canvas) {
     const { visit, meta } = this;
     if (this.thumbVisit === visit && this.thumbs.has(n)) return;
+    if (canvas.later) { // (a painter made one)
+      const { thumb } = await canvas.later;
+      const all = await this.thumbsOf();
+      if (!thumb || this.visit !== visit || all.has(n)) return;
+      all.set(n, URL.createObjectURL(thumb));
+      if (!meta.external) putThumb(meta.id, n, thumb);
+      return;
+    }
     const small = document.createElement('canvas');
     small.height = HIGH;
     small.width = Math.round((HIGH * canvas.width) / canvas.height);
-    const x = small.getContext('2d');
+    const x = small.getContext('2d', { willReadFrequently: true }); // (or the whole page would go to the graphics chip for it)
     x.imageSmoothingQuality = 'high';
     x.drawImage(canvas, 0, 0, small.width, small.height); // (at once: the large one is let go of)
     const all = await this.thumbsOf();
@@ -57,9 +70,11 @@ export class Thumbs {
         key: `${meta.id}:${n}:thumb`,
         thumb: true,
         priority: 40,
-        run: () => {
+        run: async (lane) => {
           if (this.visit !== visit || !this.doc) throw new Error('stale');
-          return renderPageToCanvas(this.doc, n, Math.round((HIGH * this.d.Wp) / this.d.Hp), HIGH);
+          const W = Math.round((HIGH * this.d.Wp) / this.d.Hp);
+          const painter = this.painters?.[lane] || this.painters?.[0];
+          return (painter && (await painter.page({ n, W, H: HIGH, thumb: HIGH }))) || renderPageToCanvas(this.doc, n, W, HIGH);
         },
       });
       await this.keepThumb(n, canvas);

@@ -69,7 +69,7 @@ test('all critical web/ files, assets, fonts, and vendor bundles exist', () => {
     'assets/light/rain.webp',
     'assets/light/sun.webp',
     'assets/ui/bindings.webp',
-    'assets/ui/boards.webp',
+    'assets/ui/tables.webp',
     'assets/ui/faces.webp',
     'assets/ui/lights.webp',
     'assets/ui/papers.webp',
@@ -167,16 +167,16 @@ test('v0.2.9 contract: version sync, DESIGN.md, WebView2 pinch disable, smooth t
   assert.ok(fs.readFileSync(designPath, 'utf8').length > 1000, 'DESIGN.md must be populated');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '0.3.0', 'package.json version should be 0.3.0');
+  assert.equal(pkg.version, '0.4.0', 'package.json version should be 0.4.0');
 
   const tauriConf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri/tauri.conf.json'), 'utf8'));
-  assert.equal(tauriConf.version, '0.3.0', 'src-tauri/tauri.conf.json version should be 0.3.0');
+  assert.equal(tauriConf.version, '0.4.0', 'src-tauri/tauri.conf.json version should be 0.4.0');
   const win = tauriConf.app?.windows?.[0];
   assert.ok(win && typeof win.additionalBrowserArgs === 'string' && win.additionalBrowserArgs.length > 0, 'tauri.conf.json window must define additionalBrowserArgs');
   assert.equal(win.zoomHotkeysEnabled, false, 'tauri.conf.json window must disable zoomHotkeysEnabled for touchpad pinch');
 
   const cargoToml = fs.readFileSync(path.join(rootDir, 'src-tauri/Cargo.toml'), 'utf8');
-  assert.match(cargoToml, /^version\s*=\s*"0\.3\.0"/m, 'src-tauri/Cargo.toml version should be 0.3.0');
+  assert.match(cargoToml, /^version\s*=\s*"0\.4\.0"/m, 'src-tauri/Cargo.toml version should be 0.4.0');
   assert.match(cargoToml, /\[target\.'cfg\(windows\)'\.dependencies\]/, 'src-tauri/Cargo.toml must declare Windows-only dependencies for WebView2 pinch control');
   assert.match(cargoToml, /webview2-com\s*=\s*"0\.39"/, 'src-tauri/Cargo.toml must depend on webview2-com 0.39 on Windows');
 
@@ -232,7 +232,7 @@ test('v0.2.9 contract: version sync, DESIGN.md, WebView2 pinch disable, smooth t
   assert.doesNotMatch(uiPanelJs, /!meta\.text\s*&&\s*meta\.pages\s*>\s*1\s*&&\s*!reading/, 'web/js/ui-panel.js must not gate Read right to left on !reading');
 
   // Clean single-row Settings Updater UI inside Storage & Backup section, no Home Screen hint under any name
-  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.3\.0'/, 'web/js/ui-panel.js APP_VERSION should be 0.3.0');
+  assert.match(uiPanelJs, /APP_VERSION\s*=\s*'0\.4\.0'/, 'web/js/ui-panel.js APP_VERSION should be 0.4.0');
   assert.doesNotMatch(uiPanelJs, /_zoneHintShown/, 'web/js/ui-panel.js must show #zone-hint on every book open (no once-per-session gate)');
   assert.match(uiPanelJs, /setTimeout\(\(\)\s*=>\s*this\.dismissZoneHint\(false\),\s*3000\)/, 'web/js/ui-panel.js must keep #zone-hint visible for 3000ms');
   assert.match(uiPanelJs, /addEventListener\('pointerdown',\s*this\._zhDismiss,\s*\{\s*once:\s*true,\s*capture:\s*true\s*\}\)/, 'web/js/ui-panel.js must dismiss #zone-hint on first pointerdown');
@@ -506,4 +506,14 @@ test('scripts/dev.mjs serves web/ with accurate MIME types and Cache-Control: no
     child.kill('SIGTERM');
     await new Promise((resolve) => child.once('exit', resolve));
   }
+});
+
+test('Release Notes button invokes Tauri open_external_url command', () => {
+  const uiPanel = fs.readFileSync(path.join(webDir, 'js/ui-panel.js'), 'utf8');
+  assert.match(uiPanel, /invoke\('open_external_url',\s*\{\s*url\s*\}\)/);
+  assert.match(uiPanel, /#up-notes.*openExternalUrl\(RELEASES_URL\)/);
+
+  const libRs = fs.readFileSync(path.join(rootDir, 'src-tauri/src/lib.rs'), 'utf8');
+  assert.match(libRs, /fn open_external_url\(url: String\)/);
+  assert.match(libRs, /generate_handler!\[[\s\S]*open_external_url,/);
 });

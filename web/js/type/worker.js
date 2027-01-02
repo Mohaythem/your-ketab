@@ -5,6 +5,9 @@ import { CURIOS, lookFor, suggest } from './styles.js';
 import { prepare } from './load.js';
 import { decodeText, noText, readTxt } from './txt.js';
 import { readEpub } from './epub.js';
+import { inflate } from './faces.js';
+import { haveScenes, setScenes } from './scenes.js';
+import { isReadingFile, isTei, readReadingFile, readTei } from './tei.js';
 import { Book, plainOf } from './compose.js';
 import { Columns } from './columns.js';
 
@@ -49,11 +52,15 @@ async function storyOf(key, file, step) {
   let s = stories.get(key);
   if (!s) {
     if (!file) return null;
-    const bytes = new Uint8Array(file.bytes);
+    let bytes = new Uint8Array(file.bytes);
     // (told by what is in it, not by its name)
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = await inflate(bytes);
     const zipped = bytes[0] === 0x50 && bytes[1] === 0x4b;
     if (!zipped && noText(bytes)) throw new Error('no text');
-    s = zipped ? await readEpub(bytes, { picture, step }) : readTxt(decodeText(bytes), file.name);
+    const plain = zipped ? '' : decodeText(bytes);
+    // (the plays, line by line: scenes.js)
+    if (!haveScenes() && (zipped || /[\u1f00-\u1fff]/.test(plain.slice(0, 200000)))) await text('scenes').then(setScenes, () => {});
+    s = zipped ? await readEpub(bytes, { picture, step }) : readPlain(plain, file.name);
     s.kind = zipped ? 'epub' : 'txt';
     if (!s.blocks.length) throw new Error('empty');
   }
@@ -63,6 +70,9 @@ async function storyOf(key, file, step) {
   return s;
 }
 
+/** A text, or an edition in XML or in one of The Greek Library's reading files. */
+const readPlain = (s, name) => (isTei(s) ? readTei(s, name) : isReadingFile(s) ? readReadingFile(s) : readTxt(s, name));
+
 /** What the shelf and the panel want to know about it. */
 const about = (s) => ({
   kind: s.kind,
@@ -71,6 +81,8 @@ const about = (s) => ({
   author: s.author || '',
   year: s.year || 0,
   lang: s.lang || '',
+  ...(s.series ? { series: s.series } : {}),
+  ...(s.subjects?.length ? { subjects: s.subjects } : {}),
   suits: Object.keys(CURIOS).filter((k) => !CURIOS[k].hidden && CURIOS[k].suits(s)),
   best: suggest(s),
   notes: s.notes.size,
@@ -97,13 +109,24 @@ function mapOf(made, story) {
   };
 }
 
-async function set({ key, file, choice, only = 0, cover = false }, step) {
+/** For readers that know nothing of a shelf (Galley): a book read from the right has its first page first, and says how it is read. */
+function firstFirst({ pdf, front }) {
+  const N = pdf.pages.length;
+  pdf.pages.reverse();
+  for (const o of pdf.outline) o.page = N - 1 - o.page;
+  pdf.labels = [...(front ? [{ from: 0, style: 'r', start: 1 }] : []), { from: front, style: 'D', start: 1 }];
+  pdf.leftward = true;
+}
+
+async function set({ key, file, choice, only = 0, cover = false, plain = false }, step) {
   const story = await storyOf(key, file, (x) => step(0.3 * x));
   if (!story) return { need: true };
   const look = lookFor(choice || {}, story);
   const { type, hyphens } = await prepare(look, story, { bin, text });
   const book = look.columnar ? new Columns(story, look, type) : new Book(story, look, type, hyphens);
   const made = book.make({ only, step: (x) => step(0.3 + 0.6 * x) });
+  const map = only || plain ? null : mapOf(made, story);
+  if (plain && made.rtl) firstFirst(made);
   const pdf = await made.pdf.save();
   return {
     pdf,
@@ -112,8 +135,9 @@ async function set({ key, file, choice, only = 0, cover = false }, step) {
     rtl: !!made.rtl,
     style: look.id,
     sheet: look.sheet || (look.paper ? { type: look.paper } : null),
-    ...(only ? {} : { map: mapOf(made, story), about: about(story) }),
-    ...(cover && story.cover && story.cover.bytes ? { cover: { type: story.cover.type, bytes: story.cover.bytes.slice() } } : {}),
+    ...(map && { map }),
+    ...(only ? {} : { about: about(story) }),
+    ...(cover && story.cover && story.cover.bytes ? { cover: { type: story.cover.type, bytes: story.cover.bytes.slice(), plain: !!story.cover.plain } } : {}),
   };
 }
 
