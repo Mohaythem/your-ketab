@@ -10,6 +10,7 @@
 //   marks  { key:"<id>|<page>", bookId, page, strokes[] }
 
 import { carryFiles, carryLibrary, forget, LIBRARY_STORES, oldFile } from './legacy.js';
+import { createFileMissingError, isDesktopLinkedEnv } from './linked-folders.js';
 import { drop } from './pagestore.js';
 import { drop as dropText } from './textstore.js';
 
@@ -87,6 +88,11 @@ const allBooks = () => tx(['books'], 'readonly', (t) => reqP(t.objectStore('book
 
 export const listBooks = () => allBooks().then((all) => all.filter((m) => !m.gone));
 
+/** Read a single book record by id. */
+export function getBook(id) {
+  return tx(['books'], 'readonly', (t) => reqP(t.objectStore('books').get(id)));
+}
+
 /** Books that were removed (meta.gone: when), and are kept for as long as that can be taken back. */
 export const goneBooks = () => allBooks().then((all) => all.filter((m) => m.gone));
 
@@ -112,10 +118,12 @@ export function putBooks(books) {
 
 /** made: { src, srcName, map }, for a book made here. */
 export async function addBook(book, fileBlob, coverBlob, made = null) {
+  const storeFile = fileBlob != null || Boolean(made);
+  const stores = storeFile ? ['books', 'files', 'covers'] : ['books', 'covers'];
   const add = () =>
-    tx(['books', 'files', 'covers'], 'readwrite', (t) => {
+    tx(stores, 'readwrite', (t) => {
       t.objectStore('books').put(book);
-      t.objectStore('files').put({ id: book.id, blob: fileBlob, ...(made || {}) });
+      if (storeFile) t.objectStore('files').put({ id: book.id, blob: fileBlob, ...(made || {}) });
       if (coverBlob) t.objectStore('covers').put({ id: book.id, blob: coverBlob });
     });
   try {
@@ -142,9 +150,23 @@ export function dropFiles(prefix) {
   return tx(['files'], 'readwrite', (t) => void t.objectStore('files').delete(IDBKeyRange.bound(prefix, prefix + '\uffff')));
 }
 
-export function getFile(id) {
-  return tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id)))
-    .then(async (r) => (r && r.blob) || (await oldFile(id))?.blob || undefined); // (one still being copied: read where it was kept)
+export async function getFile(id) {
+  const r = await tx(['files'], 'readonly', (t) => reqP(t.objectStore('files').get(id)));
+  const blob = (r && r.blob) || (await oldFile(id))?.blob || undefined; // (one still being copied: read where it was kept)
+  if (blob) return blob;
+
+  const book = await getBook(id);
+  if (book && book.externalPath && isDesktopLinkedEnv()) {
+    try {
+      const raw = await window.__TAURI__.core.invoke('read_file_bytes', { filePath: book.externalPath });
+      if (raw == null) throw new Error('Empty file response');
+      const bytes = raw instanceof Uint8Array ? raw : raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw);
+      return new Blob([bytes], { type: 'application/pdf' });
+    } catch (err) {
+      throw createFileMissingError(book.externalPath, err);
+    }
+  }
+  return undefined;
 }
 
 /** … with what it was made from, if it was made here. */
@@ -200,6 +222,17 @@ export function putNote(name, note) {
 export async function getNote(name) {
   const r = await tx(['covers'], 'readonly', (t) => reqP(t.objectStore('covers').get(`|${name}`)));
   return r ? r.note : null;
+}
+
+/** Map of linked folders keyed by shelfId: { [shelfId]: { path, lastSyncAt? } }. */
+export async function getLinkedFolders() {
+  const saved = await getNote('linkedFolders');
+  return saved && typeof saved === 'object' ? saved : {};
+}
+
+/** Persist the linked folders map. */
+export function putLinkedFolders(map) {
+  return putNote('linkedFolders', map || {});
 }
 
 /** The picture you put on a book yourself. */

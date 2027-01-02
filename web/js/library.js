@@ -9,6 +9,7 @@ import { strokePolygons, strokeLook } from './ink.js';
 import { fromFor, realPage, startOf } from './leaves.js';
 import { turnAround } from './turned.js';
 import * as store from './store.js';
+import { normalizePath, isDesktopLinkedEnv, yieldToFrame } from './linked-folders.js';
 import { COVER_V, analyseCover, coverCut, judgeCover } from './cover.js';
 import { loadPdf } from './pdfcrypt.js';
 import { coverOf, isText, newChoice, printOf, saidOf, typeset } from './textbook.js';
@@ -29,37 +30,70 @@ function newId() {
  *   known: files that were already in the library, with the book they are; twins: those that came twice just now, with the book the first
  *   of them has become, and when (at) it would have come here
  */
-export async function importFiles(files, existing, onProgress, { shelf = null, shelfName = null, order = null, sectionFor = null, externalPathFor = null, onAdded = null, about = null, news = false } = {}) {
+export async function importFiles(files, existing, onProgress, { shelf = null, shelfName = null, order = null, sectionFor = null, externalPathFor = null, onAdded = null, about = null, news = false, forceCopy = false } = {}) {
   const added = [];
   const skipped = [];
   const failed = [];
   const already = [];
+  const byPath = new Map();
+  for (const m of existing) {
+    if (m && m.externalPath) {
+      const norm = normalizePath(m.externalPath);
+      if (norm && !byPath.has(norm)) byPath.set(norm, m);
+    }
+  }
   const byPrint = new Map(existing.filter((m) => m.fingerprint).map((m) => [m.fingerprint, m]));
   const twins = [];
   const fresh = new Map(); // what has come in just now: print → book
+  const freshPaths = new Map(); // what has come in just now: normalized externalPath → book
   const list = [...files];
   for (let i = 0; i < list.length; i++) {
-    const file = list[i];
-    const extPath = (externalPathFor && externalPathFor(file)) || (typeof file.externalPath === 'string' && file.externalPath.trim()) || null;
-    const pdf = isPdf(file) || (await file.slice(0, 5).text().catch(() => '')) === '%PDF-'; // (whatever it calls itself)
-    const text = !pdf && isText(file);
-    if (!text && !pdf) {
-      failed.push(file.name);
+    if (i > 0) await yieldToFrame();
+    const rawEntry = list[i];
+    const extPath = (externalPathFor && externalPathFor(rawEntry)) || (typeof rawEntry.externalPath === 'string' && rawEntry.externalPath.trim()) || null;
+    const normPath = normalizePath(extPath);
+    if (normPath && (byPath.has(normPath) || freshPaths.has(normPath))) {
+      skipped.push(rawEntry.name);
+      if (byPath.has(normPath)) already.push({ meta: await cameFrom(byPath.get(normPath), about), file: rawEntry });
+      else twins.push({ meta: freshPaths.get(normPath), file: rawEntry, at: { addedAt: Date.now() + i, ...(order != null ? { order: order + i } : {}) } });
       continue;
     }
-    onProgress && onProgress(i, list.length, file.name);
+
+    onProgress && onProgress(i, list.length, rawEntry.name);
     let doc = null;
     try {
-      const buf = await file.arrayBuffer();
+      const file = typeof rawEntry.loadFile === 'function' ? await rawEntry.loadFile() : rawEntry;
+      if (!file) {
+        failed.push(rawEntry.name);
+        continue;
+      }
+      const fileName = file.name || rawEntry.name;
+      let pdf = isPdf(file);
+      let text = !pdf && isText(file);
+      let buf = null;
+      if (!pdf && !text) {
+        if (typeof file.slice === 'function') {
+          pdf = (await file.slice(0, 5).text().catch(() => '')) === '%PDF-'; // (whatever it calls itself)
+        } else if (typeof file.loadBytes === 'function') {
+          buf = await readEntryBytes(file);
+          pdf = isPdfHeader(buf);
+        }
+      }
+      if (!text && !pdf) {
+        failed.push(fileName);
+        continue;
+      }
+      if (!buf) buf = await readEntryBytes(file);
+      const fileSize = typeof file.size === 'number' ? file.size : buf.byteLength;
       if (text) {
         const fp = await printOf(buf);
         if (byPrint.has(fp) || fresh.has(fp)) {
-          skipped.push(file.name);
+          skipped.push(fileName);
           if (byPrint.has(fp)) already.push({ meta: await cameFrom(byPrint.get(fp), about), file });
           else twins.push({ meta: fresh.get(fp), file, at: { addedAt: Date.now() + i, ...(order != null ? { order: order + i } : {}) } });
           continue;
         }
-        const { meta, pdf, cover, made } = await makeBook(file, buf, fp, (x) => onProgress && onProgress(i + x - 0.5, list.length, file.name));
+        const { meta, pdf, cover, made } = await makeBook({ name: fileName }, buf, fp, (x) => onProgress && onProgress(i + x - 0.5, list.length, fileName));
         Object.assign(meta, {
           addedAt: Date.now() + i,
           ...(about && { source: about.source }),
@@ -67,29 +101,30 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
           ...(about && about.author && (about.sure || !meta.author) && { author: about.author }),
           shelf,
           shelfName,
-          section: (shelf && sectionFor && sectionFor(file)) || null,
+          section: (shelf && sectionFor && sectionFor(rawEntry)) || null,
           ...(news ? { fresh: true } : {}),
           ...(extPath ? { externalPath: extPath } : {}),
           ...(order != null ? { order: order + i } : {}),
         });
         await store.addBook(meta, pdf, cover, made);
         fresh.set(fp, meta);
+        if (normPath) freshPaths.set(normPath, meta);
         added.push(meta);
         onAdded && onAdded(meta);
         continue;
       }
       doc = await openPdf(buf);
-      let fp = `${(doc.fingerprints && doc.fingerprints[0]) || ''}:${file.size}`;
+      let fp = `${(doc.fingerprints && doc.fingerprints[0]) || ''}:${fileSize}`;
       const had = byPrint.get(fp) || fresh.get(fp);
       // (two forms from one program may begin alike and be as long: then what is in them counts)
       if (had && !(await sameFile(await store.getFile(had.id).catch(() => null), buf))) fp += `:${await digest(buf)}`;
       if (byPrint.has(fp) || fresh.has(fp)) {
-        skipped.push(file.name);
+        skipped.push(fileName);
         if (byPrint.has(fp)) already.push({ meta: await cameFrom(byPrint.get(fp), about), file });
         else twins.push({ meta: fresh.get(fp), file, at: { addedAt: Date.now() + i, ...(order != null ? { order: order + i } : {}) } });
         continue;
       }
-      const m = await readMeta(doc, file.name);
+      const m = await readMeta(doc, fileName);
       if (about && about.sure) Object.assign(m, { title: curly(about.title || m.title), author: about.author || m.author });
       const outline = await readOutline(doc);
       const coverW = 1024;
@@ -99,6 +134,7 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
       cover.width = cover.height = 1;
       const id = newId();
       const look = chooseLook(id, m.title, analysis);
+      const linkOnDisk = Boolean(extPath && isDesktopLinkedEnv() && !forceCopy);
       const meta = {
         id,
         title: m.title,
@@ -107,8 +143,8 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
         aspect: m.aspect,
         pageW: m.pageW,
         pageH: m.pageH,
-        size: file.size,
-        fileName: file.name,
+        size: fileSize,
+        fileName,
         addedAt: Date.now() + i,
         openedAt: 0,
         spread: 0,
@@ -120,9 +156,10 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
         coverV: COVER_V,
         shelf,
         shelfName,
-        section: (shelf && sectionFor && sectionFor(file)) || null,
+        section: (shelf && sectionFor && sectionFor(rawEntry)) || null,
         ...(news ? { fresh: true } : {}),
         ...(extPath ? { externalPath: extPath } : {}),
+        ...(linkOnDisk ? { linked: true, missing: false } : {}),
         ...(order != null ? { order: order + i } : {}),
       };
       if (m.about) learn(meta, { sub: aboutIn(m.about.words), lang: m.about.lang }, 'file');
@@ -130,19 +167,36 @@ export async function importFiles(files, existing, onProgress, { shelf = null, s
       else if (look.coverMode === 'image') meta.cut = await coverCut(doc).catch(() => undefined);
       if (fromFor(meta) > 1) meta.from = fromFor(meta);
       await namePages(meta, doc);
-      if ((about && about.rtl) || (m.pages > 1 && (await readsRightToLeft(doc, [m.title, m.author, file.name, ...outline.map((o) => o.title)].join(' ')).catch(() => false)))) turnAround(meta);
-      await store.addBook(meta, new Blob([buf], { type: 'application/pdf' }), coverBlob);
+      if ((about && about.rtl) || (m.pages > 1 && (await readsRightToLeft(doc, [m.title, m.author, fileName, ...outline.map((o) => o.title)].join(' ')).catch(() => false)))) turnAround(meta);
+      await store.addBook(meta, linkOnDisk ? null : new Blob([buf], { type: 'application/pdf' }), coverBlob);
       fresh.set(fp, meta);
+      if (normPath) freshPaths.set(normPath, meta);
       added.push(meta);
       onAdded && onAdded(meta);
     } catch (err) {
-      console.error('import failed', file.name, err);
-      failed.push(file.name);
+      console.error('import failed', rawEntry.name, err);
+      failed.push(rawEntry.name);
     } finally {
       if (doc) doc.destroy();
     }
   }
   return { added, skipped, failed, known: already, twins };
+}
+
+async function readEntryBytes(file) {
+  if (typeof file.loadBytes === 'function') {
+    const raw = await file.loadBytes();
+    if (raw instanceof ArrayBuffer) return raw;
+    if (ArrayBuffer.isView(raw)) return raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+    return new Uint8Array(raw).buffer;
+  }
+  return file.arrayBuffer();
+}
+
+function isPdfHeader(buf) {
+  if (!buf || buf.byteLength < 5) return false;
+  const b = new Uint8Array(buf, 0, 5);
+  return b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46 && b[4] === 0x2d;
 }
 
 /** Is that the file we have? Looked at in many places, not in all of a large one. (No file to compare with: it is taken for the same.) */
@@ -170,7 +224,7 @@ async function cameFrom(meta, about) {
 
 /** “Alice's”, as it is printed: “Alice’s”. */
 const curly = (t) => String(t).replace(/(?<=\p{L})'(?=\p{L}|\s|$)/gu, '’');
-const isPdf = (f) => /pdf/i.test(f.type) || /\.pdf$/i.test(f.name);
+const isPdf = (f) => Boolean(f && (/pdf/i.test(f.type || '') || /\.pdf$/i.test(f.name || '')));
 
 function hashPathId(str) {
   let h = 2166136261;
