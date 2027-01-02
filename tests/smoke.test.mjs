@@ -507,3 +507,13 @@ test('scripts/dev.mjs serves web/ with accurate MIME types and Cache-Control: no
     await new Promise((resolve) => child.once('exit', resolve));
   }
 });
+
+test('Release Notes button invokes Tauri open_external_url command', () => {
+  const uiPanel = fs.readFileSync(path.join(webDir, 'js/ui-panel.js'), 'utf8');
+  assert.match(uiPanel, /invoke\('open_external_url',\s*\{\s*url\s*\}\)/);
+  assert.match(uiPanel, /#up-notes.*openExternalUrl\(RELEASES_URL\)/);
+
+  const libRs = fs.readFileSync(path.join(rootDir, 'src-tauri/src/lib.rs'), 'utf8');
+  assert.match(libRs, /fn open_external_url\(url: String\)/);
+  assert.match(libRs, /generate_handler!\[[\s\S]*open_external_url,/);
+});

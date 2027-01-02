@@ -21,6 +21,11 @@ const APP_VERSION = '0.3.0';
 const RELEASES_URL = 'https://github.com/Mohaythem/your-ketab/releases';
 const ver = (v) => (v ? `v${String(v).replace(/^v/i, '')}` : '');
 const openExternalUrl = (url) => {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (typeof invoke === 'function') {
+    Promise.resolve(invoke('open_external_url', { url })).catch(() => window.open(url, '_blank', 'noopener'));
+    return;
+  }
   const opener = window.__TAURI__?.opener?.openUrl;
   if (typeof opener === 'function') {
     Promise.resolve(opener(url)).catch(() => window.open(url, '_blank', 'noopener'));
